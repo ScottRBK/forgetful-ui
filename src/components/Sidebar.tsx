@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import type { AppRoute } from '../router'
-import { dashboardHref, filesHref, memoriesHref } from '../router'
+import { dashboardHref, filesHref, memoriesHref, searchHref } from '../router'
 import {
   CodeIcon,
   DashboardIcon,
@@ -11,6 +11,7 @@ import {
   MemoriesIcon,
   PlansIcon,
   ProjectsIcon,
+  SearchIcon,
   SkillsIcon,
   TimelineIcon,
 } from './Icons'
@@ -74,6 +75,12 @@ function navItems(
       href: dashboardHref(),
       active: route.kind === 'dashboard',
       icon: DashboardIcon,
+    },
+    {
+      label: 'Search',
+      href: searchHref({ q: null }),
+      active: route.kind === 'search',
+      icon: SearchIcon,
     },
     {
       label: 'Memories',

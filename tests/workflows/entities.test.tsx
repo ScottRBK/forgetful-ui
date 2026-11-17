@@ -450,4 +450,193 @@ describe('Entities workflow', () => {
     expect(await screen.findByText('No relationships recorded.')).toBeInTheDocument()
     expect(relationshipAttempts).toBe(2)
   })
+
+  it('sends q with type and pagination on the list API and resets page on a new q', async () => {
+    window.history.replaceState(null, '', '/#/entities?q=acme&type=Organization&page=2')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/entities',
+        handler: (request) => {
+          const offset = Number(request.url.searchParams.get('offset') ?? 0)
+          return jsonResponse({
+            entities: offset === 20 ? [entityOldest] : pageOne,
+            total: 21,
+            limit: 20,
+            offset,
+          })
+        },
+      },
+    ])
+
+    render(<App />)
+    expect(await screen.findByText('Page 2 of 2')).toBeInTheDocument()
+    const initial = latestEntitiesListRequest(fetcher)
+    expect(initial?.url.searchParams.get('q')).toBe('acme')
+    expect(initial?.url.searchParams.get('entity_type')).toBe('Organization')
+    expect(initial?.url.searchParams.get('limit')).toBe('20')
+    expect(initial?.url.searchParams.get('offset')).toBe('20')
+
+    const user = userEvent.setup()
+    await user.clear(screen.getByLabelText('Search entities by name'))
+    await user.type(screen.getByLabelText('Search entities by name'), 'beta')
+    await user.click(screen.getByRole('button', { name: 'Apply search' }))
+    expect(window.location.hash).toBe('#/entities?q=beta&type=Organization')
+    await waitFor(() => {
+      expect(latestEntitiesListRequest(fetcher)?.url.searchParams.get('q')).toBe('beta')
+    })
+    expect(latestEntitiesListRequest(fetcher)?.url.searchParams.get('offset')).toBe('0')
+  })
+
+  it('submits the entity name filter when Enter is pressed in the query field', async () => {
+    window.history.replaceState(null, '', '/#/entities')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/entities',
+        handler: (request) => {
+          const q = request.url.searchParams.get('q')
+          if (q === 'delta') {
+            return jsonResponse({
+              entities: [entityOldest],
+              total: 1,
+              limit: 20,
+              offset: 0,
+            })
+          }
+          return jsonResponse({ entities: pageOne, total: 21, limit: 20, offset: 0 })
+        },
+      },
+    ])
+
+    render(<App />)
+    const user = userEvent.setup()
+    const nameInput = await screen.findByLabelText('Search entities by name')
+    await user.type(nameInput, 'delta{Enter}')
+
+    expect(window.location.hash).toBe('#/entities?q=delta')
+    expect(await screen.findByRole('link', { name: /Entity on page two/ })).toBeInTheDocument()
+    expect(latestEntitiesListRequest(fetcher)?.url.searchParams.get('q')).toBe('delta')
+  })
+
+  it('preserves q on pagination and filter links on a normal list page', async () => {
+    window.history.replaceState(null, '', '/#/entities?q=acme&page=2')
+    installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/entities',
+        handler: () => jsonResponse({ entities: pageOne, total: 50, limit: 20, offset: 20 }),
+      },
+    ])
+
+    render(<App />)
+    expect(await screen.findByText('Page 2 of 3')).toBeInTheDocument()
+
+    expect(screen.getByRole('link', { name: 'Previous' })).toHaveAttribute(
+      'href',
+      '#/entities?q=acme',
+    )
+    expect(screen.getByRole('link', { name: 'Next page' })).toHaveAttribute(
+      'href',
+      '#/entities?q=acme&page=3',
+    )
+    expect(
+      within(screen.getByLabelText('Entity pages')).getByRole('link', { name: 'Page 1' }),
+    ).toHaveAttribute('href', '#/entities?q=acme')
+    expect(screen.getByRole('link', { name: /Entity page one 21/ })).toHaveAttribute(
+      'href',
+      '#/entities/21?q=acme&page=2',
+    )
+
+    await userEvent
+      .setup()
+      .selectOptions(screen.getByLabelText('Entity type filter'), 'Organization')
+    expect(window.location.hash).toBe('#/entities?q=acme&type=Organization')
+  })
+
+  it('preserves q on out-of-range pagination controls', async () => {
+    window.history.replaceState(null, '', '/#/entities?q=acme&type=Organization&page=5')
+    installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/entities',
+        handler: () => jsonResponse({ entities: [], total: 30, limit: 20, offset: 80 }),
+      },
+    ])
+
+    render(<App />)
+    expect(await screen.findByText('No entities on this page')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'First page' })).toHaveAttribute(
+      'href',
+      '#/entities?q=acme&type=Organization',
+    )
+    expect(screen.getByRole('link', { name: /Last page/ })).toHaveAttribute(
+      'href',
+      '#/entities?q=acme&type=Organization&page=2',
+    )
+    expect(screen.getByRole('link', { name: 'Clear type filter' })).toHaveAttribute(
+      'href',
+      '#/entities?q=acme',
+    )
+  })
+
+  it('preserves q on detail back and related-entity links', async () => {
+    window.history.replaceState(null, '', '/#/entities/21?q=acme&page=2')
+    installFetchStub([
+      ...entityContextRoutes(21, {
+        relationships: () =>
+          jsonResponse({
+            relationships: [
+              {
+                id: 3,
+                source_entity_id: 21,
+                target_entity_id: 30,
+                relationship_type: 'works_at',
+              },
+            ],
+            total: 1,
+          }),
+      }),
+      {
+        match: /^\/api\/v1\/entities\/30$/,
+        handler: () =>
+          jsonResponse({
+            id: 30,
+            name: 'Related entity target',
+            entity_type: 'Team',
+            notes: 'Related.',
+            tags: [],
+            aka: [],
+            project_ids: [1],
+          }),
+      },
+    ])
+
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { name: 'Entity page one 21', level: 3 }),
+    ).toBeInTheDocument()
+
+    const backLink = screen.getByRole('link', { name: 'Back to list' })
+    expect(backLink).toHaveAttribute('href', '#/entities?q=acme&page=2')
+
+    const relationLink = await within(screen.getByLabelText('Relationships')).findByRole('link', {
+      name: /Related entity target/,
+    })
+    expect(relationLink).toHaveAttribute('href', '#/entities/30?q=acme&page=2')
+  })
+
+  it('shows the filtered empty state when q is set and the list is empty', async () => {
+    window.history.replaceState(null, '', '/#/entities?q=acme')
+    installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/entities',
+        handler: () => jsonResponse({ entities: [], total: 0, limit: 20, offset: 0 }),
+      },
+    ])
+
+    render(<App />)
+    expect(await screen.findByText('No entities match the current filters.')).toBeInTheDocument()
+  })
 })

@@ -450,7 +450,7 @@ export function getSkillLinks(skillId: number, signal?: AbortSignal): Promise<Sk
 }
 
 export function listEntities(
-  params: { entityType: string | null; limit: number; offset: number },
+  params: { entityType: string | null; limit: number; offset: number; q: string | null },
   signal?: AbortSignal,
 ): Promise<EntityListResponse> {
   return getJson<EntityListResponse>(
@@ -458,6 +458,7 @@ export function listEntities(
       entity_type: params.entityType,
       limit: params.limit,
       offset: params.offset,
+      q: params.q,
     }),
     signal,
   )

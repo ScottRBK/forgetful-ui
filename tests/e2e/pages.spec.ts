@@ -239,12 +239,20 @@ async function installBaseApi(page: Page, options: PageApiOptions = {}) {
       return
     }
     if (url.pathname === '/api/v1/memories') {
+      const q = url.searchParams.get('q')
+      const all = (options.memories ?? []).filter((item) => {
+        if (q === null) return true
+        const title = (item as { title?: string }).title ?? ''
+        return title.toLowerCase().includes(q.toLowerCase())
+      })
+      const limit = Number(url.searchParams.get('limit') ?? 20)
+      const offset = Number(url.searchParams.get('offset') ?? 0)
       await route.fulfill(
         json({
-          memories: options.memories ?? [],
-          total: options.memories?.length ?? 0,
-          limit: Number(url.searchParams.get('limit') ?? 20),
-          offset: Number(url.searchParams.get('offset') ?? 0),
+          memories: all.slice(offset, offset + limit),
+          total: all.length,
+          limit,
+          offset,
         }),
       )
       return
@@ -456,11 +464,17 @@ async function installBaseApi(page: Page, options: PageApiOptions = {}) {
     }
     if (url.pathname === '/api/v1/entities') {
       const entityType = url.searchParams.get('entity_type')
+      const q = url.searchParams.get('q')
       const all = (options.entities ?? [syntheticEntity])
         .filter(
           (item) =>
             entityType === null || (item as { entity_type?: string }).entity_type === entityType,
         )
+        .filter((item) => {
+          if (q === null) return true
+          const name = (item as { name?: string }).name ?? ''
+          return name.toLowerCase().includes(q.toLowerCase())
+        })
         .sort(
           (left, right) =>
             String((right as { updated_at?: string }).updated_at ?? '').localeCompare(
@@ -3808,4 +3822,60 @@ test('documents reports the rendered row count on a short page', async ({ page }
   await expect(page.getByText('Showing 41–44 of 45')).toBeVisible()
   await expect(page.getByText('Showing 41–45 of 45')).toHaveCount(0)
   await expect(page.getByText(/NaN/)).toHaveCount(0)
+})
+
+test('global search loads both sections, See all opens filtered entities, and uses GET only', async ({
+  page,
+}) => {
+  const nonGet: string[] = []
+  page.on('request', (request) => {
+    const method = request.method()
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      nonGet.push(`${method} ${request.url()}`)
+    }
+  })
+
+  await installBaseApi(page, {
+    memories: Array.from({ length: 11 }, (_, index) => ({
+      ...syntheticMemory,
+      id: 900 + index,
+      title: index === 1 ? 'Acme dashboard memory' : `Acme synthetic memory ${index}`,
+    })),
+    entities: Array.from({ length: 11 }, (_, index) => ({
+      ...syntheticEntity,
+      id: 80 + index,
+      name: index === 0 ? 'Acme Global entity' : `Acme entity ${index}`,
+      updated_at:
+        index === 0
+          ? '2099-01-01T00:00:00Z'
+          : `2026-01-${String(index).padStart(2, '0')}T00:00:00Z`,
+    })),
+  })
+
+  await page.goto('/#/dashboard')
+  await page.getByRole('link', { name: 'Search', exact: true }).click()
+  await expect(page).toHaveURL(/#\/search$/)
+
+  await page.goto('/#/search?q=acme')
+  await expect(page.getByRole('heading', { name: /Memories \(11\)/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Entities \(11\)/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Acme dashboard memory/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Acme Global entity/ })).toBeVisible()
+
+  await page
+    .locator('section[aria-labelledby="search-memories-heading"]')
+    .getByRole('link', { name: 'See all 11' })
+    .click()
+  await expect(page).toHaveURL(/#\/memories\?q=acme/)
+
+  await page.goto('/#/search?q=acme')
+  await expect(page.getByRole('link', { name: /Acme Global entity/ })).toBeVisible()
+  await page
+    .locator('section[aria-labelledby="search-entities-heading"]')
+    .getByRole('link', { name: 'See all 11' })
+    .click()
+  await expect(page).toHaveURL(/#\/entities\?q=acme$/)
+  await expect(page.getByRole('link', { name: /Acme Global entity/ })).toBeVisible()
+
+  expect(nonGet).toEqual([])
 })
