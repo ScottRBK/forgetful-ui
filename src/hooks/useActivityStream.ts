@@ -37,6 +37,10 @@ export function useActivityStream({
 
     setStatus('connecting')
     const lastSeqRef = { current: null as number | null }
+    // The server assigns seq before applying entity_type / action filters, so a
+    // filtered stream legitimately skips sequence numbers. Only detect gaps on
+    // unfiltered streams where every event is delivered.
+    const isFiltered = Boolean(entityType || action)
     const url = activityStreamUrl({ entityType, action })
     const source = new EventSource(url)
 
@@ -52,7 +56,7 @@ export function useActivityStream({
       try {
         const parsed = JSON.parse(message.data) as ActivityEventRecord
         if (typeof parsed.seq === 'number') {
-          if (lastSeqRef.current !== null && parsed.seq > lastSeqRef.current + 1) {
+          if (!isFiltered && lastSeqRef.current !== null && parsed.seq > lastSeqRef.current + 1) {
             onGapRef.current?.()
           }
           lastSeqRef.current = parsed.seq
