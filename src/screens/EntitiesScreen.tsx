@@ -244,8 +244,16 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
       listEntities({ entityType: route.entityType, limit: PAGE_SIZE, offset, q: route.q }, signal),
   )
 
-  const entities = list.state.status === 'ready' ? list.state.data.entities : []
-  const total = list.state.status === 'ready' ? list.state.data.total : 0
+  const entities =
+    list.state.status === 'ready' && Array.isArray(list.state.data.entities)
+      ? list.state.data.entities
+      : []
+  const total =
+    list.state.status === 'ready' &&
+    typeof list.state.data.total === 'number' &&
+    Number.isFinite(list.state.data.total)
+      ? list.state.data.total
+      : entities.length
   // Names for related entities come from this page's summaries, never a fetch.
   const summaries = new Map(entities.map((entity) => [entity.id, entity]))
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))

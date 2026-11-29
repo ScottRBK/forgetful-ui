@@ -33,11 +33,11 @@ function MemoryResultRow({ memory, q }: { memory: MemoryRecord; q: string }) {
   )
 }
 
-function EntityResultRow({ entity }: { entity: EntityRecord }) {
+function EntityResultRow({ entity, q }: { entity: EntityRecord; q: string }) {
   return (
     <li>
       <a
-        href={entitiesHref({ entityId: entity.id })}
+        href={entitiesHref({ entityId: entity.id, q })}
         className={`
           block rounded px-3 py-2 hover:bg-canvas/70
           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-300
@@ -128,8 +128,23 @@ export default function SearchScreen({ route }: { route: SearchRoute }) {
     )
   }
 
-  const memoryTotal = memories.state.status === 'ready' ? memories.state.data.total : null
-  const entityTotal = entities.state.status === 'ready' ? entities.state.data.total : null
+  const memoriesData = memories.state.status === 'ready' ? memories.state.data : null
+  const memoryItems = Array.isArray(memoriesData?.memories) ? memoriesData.memories : []
+  const memoryTotal =
+    memories.state.status === 'ready'
+      ? typeof memoriesData?.total === 'number' && Number.isFinite(memoriesData.total)
+        ? memoriesData.total
+        : memoryItems.length
+      : null
+
+  const entitiesData = entities.state.status === 'ready' ? entities.state.data : null
+  const entityItems = Array.isArray(entitiesData?.entities) ? entitiesData.entities : []
+  const entityTotal =
+    entities.state.status === 'ready'
+      ? typeof entitiesData?.total === 'number' && Number.isFinite(entitiesData.total)
+        ? entitiesData.total
+        : entityItems.length
+      : null
 
   return (
     <div className="p-4 sm:p-6">
@@ -162,12 +177,12 @@ export default function SearchScreen({ route }: { route: SearchRoute }) {
               />
             </div>
           )}
-          {memories.state.status === 'ready' && memories.state.data.memories.length === 0 && (
+          {memories.state.status === 'ready' && memoryItems.length === 0 && (
             <p className="mt-3 text-[12px] text-muted">No memories match</p>
           )}
-          {memories.state.status === 'ready' && memories.state.data.memories.length > 0 && (
+          {memories.state.status === 'ready' && memoryItems.length > 0 && (
             <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
-              {memories.state.data.memories.map((memory) => (
+              {memoryItems.map((memory) => (
                 <MemoryResultRow key={memory.id} memory={memory} q={q} />
               ))}
             </ul>
@@ -200,13 +215,13 @@ export default function SearchScreen({ route }: { route: SearchRoute }) {
               />
             </div>
           )}
-          {entities.state.status === 'ready' && entities.state.data.entities.length === 0 && (
+          {entities.state.status === 'ready' && entityItems.length === 0 && (
             <p className="mt-3 text-[12px] text-muted">No entities match</p>
           )}
-          {entities.state.status === 'ready' && entities.state.data.entities.length > 0 && (
+          {entities.state.status === 'ready' && entityItems.length > 0 && (
             <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
-              {entities.state.data.entities.map((entity) => (
-                <EntityResultRow key={entity.id} entity={entity} />
+              {entityItems.map((entity) => (
+                <EntityResultRow key={entity.id} entity={entity} q={q} />
               ))}
             </ul>
           )}

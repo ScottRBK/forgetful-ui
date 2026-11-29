@@ -114,8 +114,41 @@ describe('Global search screen', () => {
     expect(within(memoryLink).getByText('8')).toBeInTheDocument()
 
     const entityLink = screen.getByRole('link', { name: /Acme Corp/ })
-    expect(entityLink).toHaveAttribute('href', entitiesHref({ entityId: 7 }))
+    expect(entityLink).toHaveAttribute('href', entitiesHref({ entityId: 7, q: 'acme' }))
     expect(within(entityLink).getByText('Organization')).toBeInTheDocument()
+  })
+
+  it('hides See all links when section total equals 10', async () => {
+    window.history.replaceState(null, '', '/#/search?q=acme')
+    installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: () =>
+          jsonResponse({
+            memories: Array.from({ length: 10 }, (_, index) =>
+              memory(100 + index, { title: `Memory ${index}` }),
+            ),
+            total: 10,
+            limit: 10,
+            offset: 0,
+          }),
+      },
+      {
+        match: '/api/v1/entities',
+        handler: () =>
+          jsonResponse({
+            entities: [syntheticEntity(1, 'Entity at ten')],
+            total: 10,
+            limit: 10,
+            offset: 0,
+          }),
+      },
+    ])
+
+    render(<App />)
+    await screen.findByRole('heading', { name: /Memories \(10\)/ })
+    expect(screen.queryByRole('link', { name: /See all/ })).not.toBeInTheDocument()
   })
 
   it('shows See all links only when a section total exceeds 10', async () => {
@@ -452,6 +485,108 @@ describe('Global search screen', () => {
     await user.click(screen.getByRole('button', { name: 'Apply search' }))
     expect(window.location.hash).toBe('#/search')
     expect(await screen.findByText('Type to search memories and entities')).toBeInTheDocument()
+  })
+
+  it('falls back to item count when total is missing from a 200 payload', async () => {
+    window.history.replaceState(null, '', '/#/search?q=acme')
+    installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: () =>
+          jsonResponse({
+            memories: [memory(20, { title: 'Counted memory' })],
+            limit: 10,
+            offset: 0,
+          }),
+      },
+      {
+        match: '/api/v1/entities',
+        handler: () =>
+          jsonResponse({
+            entities: [syntheticEntity(21, 'Counted entity')],
+            limit: 10,
+            offset: 0,
+          }),
+      },
+    ])
+
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: /Memories \(1\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Entities \(1\)/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Counted memory/ })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /Counted entity/ })).toBeInTheDocument()
+  })
+
+  it('syncs the search input when hashchange navigates between queries', async () => {
+    window.history.replaceState(null, '', '/#/search?q=alpha')
+    installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: () => jsonResponse({ memories: [], total: 0, limit: 10, offset: 0 }),
+      },
+      {
+        match: '/api/v1/entities',
+        handler: () => jsonResponse({ entities: [], total: 0, limit: 10, offset: 0 }),
+      },
+    ])
+
+    render(<App />)
+    const input = await screen.findByLabelText('Search memories and entities')
+    expect(input).toHaveValue('alpha')
+
+    window.history.replaceState(null, '', '/#/search?q=beta')
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    expect(await screen.findByDisplayValue('beta')).toBeInTheDocument()
+
+    window.history.replaceState(null, '', '/#/search?q=alpha')
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    expect(await screen.findByDisplayValue('alpha')).toBeInTheDocument()
+  })
+
+  it('URL-encodes special characters in q for API calls and navigation links', async () => {
+    const rawQ = 'a&b+c%20'
+    window.history.replaceState(null, '', `/#/search?q=${encodeURIComponent(rawQ)}`)
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: () =>
+          jsonResponse({
+            memories: [],
+            total: 11,
+            limit: 10,
+            offset: 0,
+          }),
+      },
+      {
+        match: '/api/v1/entities',
+        handler: () =>
+          jsonResponse({
+            entities: [syntheticEntity(30, 'Special entity')],
+            total: 1,
+            limit: 10,
+            offset: 0,
+          }),
+      },
+    ])
+
+    render(<App />)
+    await waitFor(() => {
+      expect(apiRequests(fetcher, '/api/v1/memories')[0]?.url.searchParams.get('q')).toBe(rawQ)
+      expect(apiRequests(fetcher, '/api/v1/entities')[0]?.url.searchParams.get('q')).toBe(rawQ)
+    })
+
+    expect(screen.getByRole('link', { name: 'See all 11' })).toHaveAttribute(
+      'href',
+      memoriesHref({ q: rawQ }),
+    )
+    expect(screen.getByRole('link', { name: /Special entity/ })).toHaveAttribute(
+      'href',
+      entitiesHref({ entityId: 30, q: rawQ }),
+    )
+    expect(window.location.hash).toBe(`#/search?q=${encodeURIComponent(rawQ)}`)
   })
 
   it('places Search second in the sidebar and marks it active on the search route', async () => {
