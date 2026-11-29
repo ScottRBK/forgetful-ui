@@ -3800,8 +3800,12 @@ test('selects a visible canvas node by clicking it', async ({ page }) => {
   })
 
   const canvas = page.locator('canvas')
+  const graphContainer = page.locator('[data-graph-engine]')
   await page.goto('/#/graph?memory=1301')
-  await expect(canvas).toBeVisible()
+  await expect(canvas).toBeVisible({ timeout: 15_000 })
+  await expect(graphContainer).toHaveAttribute('data-graph-engine', 'stopped', {
+    timeout: 15_000,
+  })
   const target = await findStableCopperCentroid(page)
   const box = await canvas.boundingBox()
   if (!box || !target) throw new Error('Canvas entity node not found')
