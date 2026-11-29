@@ -23,6 +23,11 @@ There are no write controls, no login flow, and no session screen. Login and Ses
   `http://127.0.0.1:8022`.
 - No Python changes and no Node.js production server.
 
+On a system where the prebuilt Biome and Playwright binaries cannot start, `nix develop` provides
+Node, the lockfile dependencies and both tools at their pinned versions. See
+[docs/nix.md](./docs/nix.md) for the environment and the checks; the commands below are unchanged
+either way.
+
 ## Install and run
 
 ```bash
@@ -54,12 +59,15 @@ cd forgetful-ui && npm run dev
 | `npm run build`         | Type check and production build into `dist/`          |
 | `npm run preview`       | Preview the built assets on `127.0.0.1:4174`          |
 
-Playwright is configured to use Firefox. The browser is not installed by `npm ci`; on a fresh
-machine, download the pinned browser once:
+Playwright is configured to use Firefox. The browser is not installed by `npm ci`. Without the
+Nix shell, download the pinned browser once on the machine that will run the tests:
 
 ```bash
 npx playwright install firefox
 ```
+
+Inside the Nix shell the browser comes from the store, and `PLAYWRIGHT_BROWSERS_PATH` points at
+it, so that download is neither needed nor possible there.
 
 Playwright starts its own development server on `127.0.0.1:5174` and does not reuse an existing
 server. Stop any manual `npm run dev` before running `npm run test:e2e`.
