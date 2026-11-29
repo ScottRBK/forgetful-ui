@@ -139,6 +139,8 @@ export interface CapabilitySet {
   skills: boolean | null
   files: boolean | null
   activityStream: boolean | null
+  /** Whether this instance offers write controls. Null when it does not say. */
+  writes: boolean | null
 }
 
 export interface ProjectRecord {

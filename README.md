@@ -1,6 +1,6 @@
 # Forgetful UI mock-up
 
-This is an experimental, read-only UI mock-up for
+This is an experimental UI mock-up for
 [Forgetful](https://github.com/ScottRBK/forgetful). It connects to a real Forgetful instance for
 layout and workflow testing. It is not production-ready and is not yet part of Forgetful.
 
@@ -13,7 +13,10 @@ The mock-up includes:
   **Files**, **Skills**.
 - **Timeline**: server-paginated stored activity history.
 
-There are no write controls, no login flow, and no session screen. Login and Sessions stay hidden.
+Writes are off by default and the UI behaves as a read-only viewer unless write mode is enabled.
+With it on, the memory detail offers editing, marking a memory obsolete with a reason, and linking
+or unlinking memories; a banner stays visible while it is on. There is no login flow and no session
+screen. Login and Sessions stay hidden.
 
 ## Requirements
 
