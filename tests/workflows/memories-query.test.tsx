@@ -326,7 +326,7 @@ describe('Graph filter context', () => {
 
     const openGraph = screen.getByRole('link', { name: 'Open graph' })
     const openGraphHref = openGraph.getAttribute('href') ?? ''
-    expect(openGraphHref.startsWith('#/graph?memory=101&')).toBe(true)
+    expect(openGraphHref.startsWith('#/graph?node=memory_101&')).toBe(true)
     expectFilterContext(openGraphHref)
 
     const user = userEvent.setup()
@@ -355,7 +355,7 @@ describe('Graph filter context', () => {
     await user.click(await screen.findByRole('button', { name: /Synthetic context row/ }))
     const focus = await screen.findByRole('link', { name: 'Focus neighbourhood' })
     const focusHref = focus.getAttribute('href') ?? ''
-    expect(focusHref.startsWith('#/graph?memory=101&')).toBe(true)
+    expect(focusHref.startsWith('#/graph?node=memory_101&')).toBe(true)
     expectFilterContext(focusHref)
 
     // The initial page-2 request carries the same filters, so asserting on the
