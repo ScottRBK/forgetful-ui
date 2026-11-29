@@ -23,7 +23,7 @@ There are no write controls, no login flow, and no session screen. Login and Ses
   resource-list pagination that v0.8.0 introduced. The default address is
   `http://127.0.0.1:8022`.
 - Entity name search (`#/search`, `#/entities?q=`) needs a Forgetful core with the `q` filter on
-  `GET /api/v1/entities` (upstream commit SHA: pending merge).
+  `GET /api/v1/entities` (upstream commit SHA: ca2e775).
 - No Python changes and no Node.js production server.
 
 On a system where the prebuilt Biome and Playwright binaries cannot start, `nix develop` provides
