@@ -67,6 +67,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// The list can render before capability discovery finishes and the stream opens,
+// so reading the mock immediately after the first row is a race. Wait for the
+// stream to exist before asserting on it. Pattern from twstagg/forgetful-ui@ffd5dca.
+async function waitForStream(eventSource: ReturnType<typeof installEventSourceMock>) {
+  await waitFor(() => expect(eventSource.instances.length).toBeGreaterThan(0))
+  const source = eventSource.last()
+  if (!source) throw new Error('Expected an activity stream to be opened')
+  return source
+}
+
 describe('Timeline live activity stream', () => {
   it('does not connect when activity_stream is false', async () => {
     window.history.replaceState(null, '', '/#/timeline')
@@ -88,8 +98,7 @@ describe('Timeline live activity stream', () => {
     render(<App />)
 
     await screen.findByText('updated memory #901')
-    const source = eventSource.last()
-    expect(source).toBeDefined()
+    const source = await waitForStream(eventSource)
     expect(source?.url).toContain('/api/v1/activity/stream')
     source?.dispatch('open')
     source?.dispatch('activity', JSON.stringify(liveEvent))
@@ -108,7 +117,7 @@ describe('Timeline live activity stream', () => {
 
     render(<App />)
     await screen.findByText('updated memory #901')
-    const first = eventSource.last()
+    const first = await waitForStream(eventSource)
     expect(first?.url).not.toContain('entity_type=')
 
     await userEvent.selectOptions(screen.getByLabelText('Entity type filter'), 'memory')
@@ -125,8 +134,7 @@ describe('Timeline live activity stream', () => {
 
     render(<App />)
     await screen.findByText('updated memory #901')
-    const connected = eventSource.last()
-    expect(connected).toBeDefined()
+    const connected = await waitForStream(eventSource)
 
     await userEvent.click(screen.getByRole('button', { name: 'Pause live stream' }))
     await waitFor(() => expect(connected?.closed).toBe(true))
@@ -166,8 +174,8 @@ describe('Timeline live activity stream', () => {
 
     render(<App />)
     await screen.findByText('read memory #902')
-    const source = eventSource.last()
-    source?.dispatch('open')
+    const source = await waitForStream(eventSource)
+    source.dispatch('open')
     source?.dispatch('activity', JSON.stringify(liveEvent))
     expect(screen.queryByText('created memory #902')).not.toBeInTheDocument()
     expect(await screen.findByText(/1 new live event/)).toBeInTheDocument()
@@ -204,8 +212,8 @@ describe('Timeline live activity stream', () => {
 
     render(<App />)
     await screen.findByText('updated memory #901')
-    const source = eventSource.last()
-    source?.dispatch('open')
+    const source = await waitForStream(eventSource)
+    source.dispatch('open')
     source?.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 10 }))
     source?.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 12 }))
     await waitFor(() =>
@@ -223,8 +231,8 @@ describe('Timeline live activity stream', () => {
 
     const view = render(<App />)
     await screen.findByText('updated memory #901')
-    const source = eventSource.last()
-    expect(source?.closed).toBe(false)
+    const source = await waitForStream(eventSource)
+    expect(source.closed).toBe(false)
     view.unmount()
     expect(source?.closed).toBe(true)
   })
