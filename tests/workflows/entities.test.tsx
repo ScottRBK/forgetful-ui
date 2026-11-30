@@ -582,7 +582,7 @@ describe('Entities workflow', () => {
 
   it('preserves q on detail back and related-entity links', async () => {
     window.history.replaceState(null, '', '/#/entities/21?q=acme&page=2')
-    installFetchStub([
+    const fetcher = installFetchStub([
       ...entityContextRoutes(21, {
         relationships: () =>
           jsonResponse({
@@ -597,19 +597,6 @@ describe('Entities workflow', () => {
             total: 1,
           }),
       }),
-      {
-        match: /^\/api\/v1\/entities\/30$/,
-        handler: () =>
-          jsonResponse({
-            id: 30,
-            name: 'Related entity target',
-            entity_type: 'Team',
-            notes: 'Related.',
-            tags: [],
-            aka: [],
-            project_ids: [1],
-          }),
-      },
     ])
 
     render(<App />)
@@ -621,9 +608,12 @@ describe('Entities workflow', () => {
     expect(backLink).toHaveAttribute('href', '#/entities?q=acme&page=2')
 
     const relationLink = await within(screen.getByLabelText('Relationships')).findByRole('link', {
-      name: /Related entity target/,
+      name: /Entity #30/,
     })
     expect(relationLink).toHaveAttribute('href', '#/entities/30?q=acme&page=2')
+    expect(fetcher.requests.some((request) => request.url.pathname === '/api/v1/entities/30')).toBe(
+      false,
+    )
   })
 
   it('shows the filtered empty state when q is set and the list is empty', async () => {
