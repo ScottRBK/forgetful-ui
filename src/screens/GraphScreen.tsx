@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError, getGraphOverview, getNodeDetail, getSubgraph, isAbortError } from '../api/client'
 import type {
   GraphNodeRecord,
@@ -11,7 +11,9 @@ import type {
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { AlertIcon, ArrowLeftIcon, RefreshIcon } from '../components/Icons'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
+import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
 import { asString, asStringList, nodeNumber } from '../lib/format'
+import { graphNodeHref } from '../lib/graphNodeLinks'
 import {
   CORE_GRAPH_NODE_TYPES,
   GRAPH_NODE_TYPES,
@@ -514,6 +516,7 @@ function GraphViewBody({
   hiddenEdgeCount?: number
 }) {
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? null
+  const resourceLink = selectedNode ? graphNodeHref(selectedNode) : null
   const selectedFocusHref = selectedNode && focusHref ? focusHref(selectedNode) : null
   const types = Array.from(new Set(nodes.map((node) => node.type)))
 
@@ -569,6 +572,13 @@ function GraphViewBody({
                 nodeType={selectedNode.type}
                 onRetry={onRetryDetail}
               />
+              {resourceLink && (
+                <div className="border-t border-line p-3">
+                  <a href={resourceLink.href} className="btn-secondary">
+                    {resourceLink.label}
+                  </a>
+                </div>
+              )}
               {selectedFocusHref !== null && (
                 <div className="border-t border-line p-3">
                   <a href={selectedFocusHref} className="btn-secondary">
@@ -648,6 +658,8 @@ function OverviewGraphView({
   })
   const [refreshToken, setRefreshToken] = useState(0)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const clearNodeSelection = useCallback(() => setSelectedNodeId(null), [])
+  useGraphInspectorClear(clearNodeSelection)
 
   const capabilityResolved = capabilities.status !== 'loading'
   const effectiveTypes = useMemo(() => {
@@ -1069,6 +1081,8 @@ function UnavailableFocusPanel({
 function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFocus }) {
   const [graphState, setGraphState] = useState<GraphState>({ status: 'loading' })
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const clearNodeSelection = useCallback(() => setSelectedNodeId(null), [])
+  useGraphInspectorClear(clearNodeSelection)
   const [refreshToken, setRefreshToken] = useState(0)
   const centerId = `${focus.type}_${focus.id}`
 
