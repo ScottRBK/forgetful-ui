@@ -3,8 +3,12 @@ import { ApiError, getMemory, isAbortError, listMemories } from '../api/client'
 import type { MemoryRecord, ProjectRecord } from '../api/types'
 import { EmptyPanel, ErrorPanel, LoadingRows } from '../components/Feedback'
 import { ArrowLeftIcon, ArrowRightIcon, ExternalIcon, RefreshIcon } from '../components/Icons'
+import { MemoryArchive } from '../components/MemoryArchive'
+import { MemoryEditor } from '../components/MemoryEditor'
+import { MemoryLinks } from '../components/MemoryLinks'
 import { useProjectOptions } from '../hooks/useProjectOptions'
 import { useResizablePane } from '../hooks/useResizablePane'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate, formatShortDate, pluralMemories, safeHttpUrl } from '../lib/format'
 import {
   datetimeLocalValueToIso,
@@ -62,13 +66,18 @@ function DetailPane({
   memoryId,
   route,
   onRetry,
+  onMemoryChanged,
+  writesAdvertised,
 }: {
   state: DetailState
   projects: ProjectRecord[]
   memoryId: number | null
   route: MemoryRoute
   onRetry: () => void
+  onMemoryChanged: () => void
+  writesAdvertised: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
     [projects],
@@ -249,6 +258,14 @@ function DetailPane({
           {[memory.encoding_agent, memory.encoding_version].filter(Boolean).join(' · ') || '—'}
         </DetailField>
       </dl>
+
+      {writeMode && (
+        <section className="mt-4 space-y-3" aria-label="Write actions">
+          <MemoryEditor memory={memory} onSaved={onMemoryChanged} />
+          <MemoryLinks memory={memory} onChanged={onMemoryChanged} />
+          <MemoryArchive memory={memory} onChanged={onMemoryChanged} />
+        </section>
+      )}
     </div>
   )
 }
@@ -292,7 +309,13 @@ function SortHeader({
   )
 }
 
-export function MemoriesScreen({ route }: { route: MemoryRoute }) {
+export function MemoriesScreen({
+  route,
+  writesAdvertised,
+}: {
+  route: MemoryRoute
+  writesAdvertised: boolean
+}) {
   const [listState, setListState] = useState<ListState>({ status: 'loading' })
   const [detailState, setDetailState] = useState<DetailState>({ status: 'idle' })
   const projectOptions = useProjectOptions()
@@ -1053,6 +1076,8 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
           memoryId={route.memoryId}
           route={route}
           onRetry={retry}
+          onMemoryChanged={retry}
+          writesAdvertised={writesAdvertised}
         />
       </aside>
     </div>

@@ -65,10 +65,21 @@ export function apiRoot(pathname = window.location.pathname): string {
   return `${deploymentPrefix(pathname)}/api/v1`
 }
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
+
+async function requestJson<T>(
+  method: RequestMethod,
+  url: string,
+  body: unknown,
+  signal?: AbortSignal,
+): Promise<T> {
+  const hasBody = body !== undefined
   const response = await fetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
+    method,
+    headers: hasBody
+      ? { Accept: 'application/json', 'Content-Type': 'application/json' }
+      : { Accept: 'application/json' },
+    body: hasBody ? JSON.stringify(body) : undefined,
     signal,
   })
 
@@ -93,6 +104,10 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   }
 
   return (await response.json()) as T
+}
+
+function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  return requestJson<T>('GET', url, undefined, signal)
 }
 
 export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
@@ -196,6 +211,7 @@ export async function getCapabilities(signal?: AbortSignal): Promise<CapabilityS
     skills: asFlag(capabilities.skills),
     files: asFlag(capabilities.files),
     activityStream: asFlag(capabilities.activity_stream),
+    restWrites: asFlag(capabilities.rest_writes),
   }
 }
 
@@ -522,4 +538,87 @@ export function getNodeDetail(
   signal?: AbortSignal,
 ): Promise<NodeDetail> {
   return getJson<NodeDetail>(`${apiRoot()}/${detailPaths[type]}/${id}`, signal)
+}
+
+// Writes. These are only called from the write-mode UI, which is off by default.
+
+export interface MemoryWriteInput {
+  title?: string
+  content?: string
+  context?: string
+  keywords?: string[]
+  tags?: string[]
+  importance?: number
+}
+
+interface WriteWarnings {
+  plugin_warnings?: string[]
+}
+
+export type MemoryWriteResult = MemoryRecord & WriteWarnings
+
+export function updateMemory(
+  memoryId: number,
+  input: MemoryWriteInput,
+  signal?: AbortSignal,
+): Promise<MemoryWriteResult> {
+  return requestJson<MemoryWriteResult>('PUT', `${apiRoot()}/memories/${memoryId}`, input, signal)
+}
+
+export interface ObsoleteInput {
+  reason: string
+  superseded_by: number | null
+}
+
+export function markMemoryObsolete(
+  memoryId: number,
+  input: ObsoleteInput,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/memories/${memoryId}`,
+    input,
+    signal,
+  )
+}
+
+export function restoreMemory(
+  memoryId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'POST',
+    `${apiRoot()}/memories/${memoryId}/restore`,
+    undefined,
+    signal,
+  )
+}
+
+export type LinkResult = { linked_ids: number[] } & WriteWarnings
+
+export function linkMemories(
+  memoryId: number,
+  relatedIds: number[],
+  signal?: AbortSignal,
+): Promise<LinkResult> {
+  return requestJson<LinkResult>(
+    'POST',
+    `${apiRoot()}/memories/${memoryId}/links`,
+    { related_ids: relatedIds },
+    signal,
+  )
+}
+
+export function unlinkMemory(
+  memoryId: number,
+  targetId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/memories/${memoryId}/links/${targetId}`,
+    undefined,
+    signal,
+  )
 }

@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
-import { useCapabilities } from './hooks/useCapabilities'
+import { WriteModeBanner } from './components/WriteModeBanner'
+import { featureState, useCapabilities } from './hooks/useCapabilities'
 import type { ConnectionState } from './hooks/useConnection'
 import { useConnection } from './hooks/useConnection'
 import { nodeFocusLabel } from './lib/graphStyle'
@@ -165,6 +166,7 @@ export default function App() {
   const route = useHashRoute()
   const connection: ConnectionState = useConnection()
   const capabilityRoute =
+    route.kind === 'memories' ||
     route.kind === 'dashboard' ||
     route.kind === 'plans' ||
     route.kind === 'files' ||
@@ -173,6 +175,10 @@ export default function App() {
   const capabilityConnection =
     connection.status !== 'auth-required' && connection.status !== 'access-blocked'
   const capabilities = useCapabilities(capabilityRoute && capabilityConnection)
+  // Fail closed: only an explicit true in discovery lets write controls appear.
+  // The discovery key is rest_writes, not writes: the document describes the
+  // whole instance and the flag gates REST only.
+  const writesAdvertised = featureState(capabilities.state, 'restWrites') === 'enabled'
   const details = screenDetails(route)
   useEffect(() => {
     document.title = `${details.title} · Forgetful`
@@ -192,9 +198,15 @@ export default function App() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas md:h-dvh md:flex-row md:overflow-hidden">
-      <Sidebar route={route} graphHref={graphLink} />
+      <Sidebar route={route} graphHref={graphLink} writesAdvertised={writesAdvertised} />
       <div className="flex min-w-0 flex-1 flex-col md:overflow-hidden">
-        <Topbar title={details.title} subtitle={details.subtitle} connection={connection} />
+        <Topbar
+          title={details.title}
+          subtitle={details.subtitle}
+          connection={connection}
+          writesAdvertised={writesAdvertised}
+        />
+        <WriteModeBanner writesAdvertised={writesAdvertised} />
         <main className="min-w-0 flex-1 md:overflow-y-auto">
           {connection.status === 'checking' ? (
             <CheckingPanel />
@@ -203,7 +215,7 @@ export default function App() {
           ) : connection.status === 'access-blocked' ? (
             <AccessBlockedPanel reason={connection.reason} />
           ) : route.kind === 'memories' ? (
-            <MemoriesScreen route={route} />
+            <MemoriesScreen route={route} writesAdvertised={writesAdvertised} />
           ) : route.kind === 'dashboard' ? (
             <Suspense fallback={<ScreenFallback />}>
               <DashboardScreen
