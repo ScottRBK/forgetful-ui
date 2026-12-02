@@ -211,7 +211,7 @@ export async function getCapabilities(signal?: AbortSignal): Promise<CapabilityS
     skills: asFlag(capabilities.skills),
     files: asFlag(capabilities.files),
     activityStream: asFlag(capabilities.activity_stream),
-    writes: asFlag(capabilities.writes),
+    restWrites: asFlag(capabilities.rest_writes),
   }
 }
 

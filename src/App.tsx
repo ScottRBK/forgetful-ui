@@ -175,7 +175,9 @@ export default function App() {
     connection.status !== 'auth-required' && connection.status !== 'access-blocked'
   const capabilities = useCapabilities(capabilityRoute && capabilityConnection)
   // Fail closed: only an explicit true in discovery lets write controls appear.
-  const writesAdvertised = featureState(capabilities.state, 'writes') === 'enabled'
+  // The discovery key is rest_writes, not writes: the document describes the
+  // whole instance and the flag gates REST only.
+  const writesAdvertised = featureState(capabilities.state, 'restWrites') === 'enabled'
   const details = screenDetails(route)
   useEffect(() => {
     document.title = `${details.title} · Forgetful`

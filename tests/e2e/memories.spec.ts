@@ -1053,7 +1053,7 @@ test('write mode follows the server ceiling and keeps the draft after a rejected
           skills: true,
           files: true,
           activity_stream: false,
-          writes: true,
+          rest_writes: true,
         },
       }),
     ),

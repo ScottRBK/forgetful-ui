@@ -36,7 +36,7 @@ const connectionRoutes: RouteStub[] = [
   },
 ]
 
-function capabilitiesRoute(writes: boolean | null) {
+function capabilitiesRoute(restWrites: boolean | null) {
   return {
     match: '/.well-known',
     handler: () =>
@@ -47,16 +47,16 @@ function capabilitiesRoute(writes: boolean | null) {
           skills: true,
           files: true,
           activity_stream: false,
-          ...(writes === null ? {} : { writes }),
+          ...(restWrites === null ? {} : { rest_writes: restWrites }),
         },
       }),
   }
 }
 
-function routes(extra: RouteStub[] = [], writes: boolean | null = true): RouteStub[] {
+function routes(extra: RouteStub[] = [], restWrites: boolean | null = true): RouteStub[] {
   return [
     ...connectionRoutes,
-    capabilitiesRoute(writes),
+    capabilitiesRoute(restWrites),
     ...extra,
     {
       match: '/api/v1/memories/101',
@@ -111,7 +111,7 @@ describe('Write mode', () => {
     expect(screen.getByText(/Nothing is written/)).toBeInTheDocument()
   })
 
-  it('fails closed when discovery has no writes key', async () => {
+  it('fails closed when discovery has no rest_writes key', async () => {
     window.localStorage.setItem('forgetful-ui.write-mode', 'on')
     installFetchStub(routes([], null))
     window.history.replaceState(null, '', '/#/memories/101')
