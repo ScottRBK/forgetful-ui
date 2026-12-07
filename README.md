@@ -32,12 +32,11 @@ either way.
 
 ```bash
 npm ci --ignore-scripts
-cp .env.example .env    # optional; edit FORGETFUL_API_URL if needed
+cp .env.example .env    # optional; edit FORGETFUL_API_URL, FORGETFUL_UI_HOST or FORGETFUL_UI_PORT if needed
 npm run dev
 ```
 
-Open `http://127.0.0.1:5174/#/memories`. The server binds loopback only and uses a fixed
-port. `FORGETFUL_API_URL` is read by the Vite **server** and used for its development proxy.
+Open `http://127.0.0.1:5174/#/memories` (or your `FORGETFUL_UI_HOST`/`FORGETFUL_UI_PORT` when set). The server binds `127.0.0.1` and port `5174` by default and stays loopback-only unless you set `FORGETFUL_UI_HOST` explicitly. `FORGETFUL_API_URL` is read by the Vite **server** and used for its development proxy.
 It is not a browser variable and is never bundled.
 
 The start command for a browser review is:
@@ -48,16 +47,16 @@ cd forgetful-ui && npm run dev
 
 ## Commands
 
-| Command                 | Purpose                                               |
-| ----------------------- | ----------------------------------------------------- |
-| `npm run dev`           | Development server on `127.0.0.1:5174`                |
-| `npm run typecheck`     | Strict TypeScript check                               |
-| `npm run lint`          | Biome lint and format check                           |
-| `npm test`              | Vitest and React Testing Library workflows            |
-| `npm run test:e2e`      | Playwright browser workflows with synthetic HTTP      |
-| `npm run test:e2e:live` | Separate GET-only smoke test against the live backend |
-| `npm run build`         | Type check and production build into `dist/`          |
-| `npm run preview`       | Preview the built assets on `127.0.0.1:4174`          |
+| Command                 | Purpose                                                                                              |
+| ----------------------- | ---------------------------------------------------------------------------------------------------- |
+| `npm run dev`           | Development server on `127.0.0.1:5174` by default (`FORGETFUL_UI_HOST`/`FORGETFUL_UI_PORT` override) |
+| `npm run typecheck`     | Strict TypeScript check                                                                              |
+| `npm run lint`          | Biome lint and format check                                                                          |
+| `npm test`              | Vitest and React Testing Library workflows                                                           |
+| `npm run test:e2e`      | Playwright browser workflows with synthetic HTTP                                                     |
+| `npm run test:e2e:live` | Separate GET-only smoke test against the live backend                                                |
+| `npm run build`         | Type check and production build into `dist/`                                                         |
+| `npm run preview`       | Preview the built assets on `127.0.0.1:4174`                                                         |
 
 Playwright is configured to use Firefox. The browser is not installed by `npm ci`. Without the
 Nix shell, download the pinned browser once on the machine that will run the tests:
@@ -69,8 +68,9 @@ npx playwright install firefox
 Inside the Nix shell the browser comes from the store, and `PLAYWRIGHT_BROWSERS_PATH` points at
 it, so that download is neither needed nor possible there.
 
-Playwright starts its own development server on `127.0.0.1:5174` and does not reuse an existing
-server. Stop any manual `npm run dev` before running `npm run test:e2e`.
+Playwright starts its own development server on the configured address (default `127.0.0.1:5174`)
+when nothing is listening, and reuses an existing one locally. No need to stop a manual
+`npm run dev` first; set `FORGETFUL_UI_HOST`/`FORGETFUL_UI_PORT` for both when using custom values.
 
 ## Routing and API
 

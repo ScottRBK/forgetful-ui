@@ -1,4 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
+import { resolveDevServerAddress } from './uiAddress'
+
+const { baseURL } = resolveDevServerAddress()
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -8,15 +11,15 @@ export default defineConfig({
   reporter: [['list']],
   outputDir: '/tmp/forgetful-ui-playwright-results',
   use: {
-    baseURL: 'http://127.0.0.1:5174',
+    baseURL,
     trace: 'off',
     screenshot: 'off',
     video: 'off',
   },
   webServer: {
     command: 'npm run dev',
-    url: 'http://127.0.0.1:5174',
-    reuseExistingServer: false,
+    url: baseURL,
+    reuseExistingServer: !process.env.CI,
     timeout: 120_000,
   },
   projects: [
