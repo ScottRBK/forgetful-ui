@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react'
+import { useWriteGate } from '../hooks/useWriteMode'
 import type { AppRoute } from '../router'
 import { dashboardHref, filesHref, memoriesHref } from '../router'
 import {
@@ -18,6 +19,7 @@ import {
 interface SidebarProps {
   route: AppRoute
   graphHref: string
+  writesAdvertised: boolean
 }
 
 function navClass(active: boolean): string {
@@ -113,7 +115,8 @@ function navItems(
   ]
 }
 
-export function Sidebar({ route, graphHref }: SidebarProps) {
+export function Sidebar({ route, graphHref, writesAdvertised }: SidebarProps) {
+  const gate = useWriteGate(writesAdvertised)
   return (
     <aside
       className={`
@@ -134,7 +137,7 @@ export function Sidebar({ route, graphHref }: SidebarProps) {
             uppercase tracking-[0.12em] text-sidebar-muted md:hidden
           `}
         >
-          Read-only
+          {gate.allowed ? 'Writes on' : 'Read-only'}
         </span>
       </div>
 
@@ -159,10 +162,28 @@ export function Sidebar({ route, graphHref }: SidebarProps) {
       </nav>
 
       <div className="mt-auto hidden border-t border-sidebar-line px-5 py-4 md:block">
-        <p className="text-[11px] font-medium text-slate-300">Read-only preview</p>
-        <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
-          Browse and inspect records. Nothing is written.
-        </p>
+        {gate.allowed ? (
+          <>
+            <p className="text-[11px] font-medium text-slate-300">Write mode on</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
+              Edits, archives and links are sent to the connected instance.
+            </p>
+          </>
+        ) : gate.serverAllows ? (
+          <>
+            <p className="text-[11px] font-medium text-slate-300">Read-only in this browser</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
+              This instance allows writes, and this browser has them switched off.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-[11px] font-medium text-slate-300">Read-only preview</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
+              Browse and inspect records. Nothing is written.
+            </p>
+          </>
+        )}
       </div>
     </aside>
   )

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
+  ApiError,
   apiRoot,
   deploymentPrefix,
   getNodeDetail,
@@ -7,6 +8,9 @@ import {
   listDocuments,
   listMemories,
   listProjects,
+  TaskConflictError,
+  transitionTask,
+  transitionTaskWithRetry,
 } from '../../src/api/client'
 import type { GraphNodeType } from '../../src/api/types'
 import { installFetchStub, jsonResponse } from '../helpers/fetchStub'
@@ -99,6 +103,119 @@ describe('API client', () => {
 
     await getNodeDetail(type, id)
     expect(fetcher.requests[0]?.url.pathname).toBe(path)
+  })
+})
+
+describe('Task transition concurrency', () => {
+  function postedBodies(): unknown[] {
+    const calls = vi.mocked(globalThis.fetch).mock.calls
+    return calls.map((call) => {
+      const init = call[1] as RequestInit | undefined
+      return typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+    })
+  }
+
+  const doneTask = {
+    id: 7,
+    plan_id: 4,
+    title: 'Synthetic task',
+    state: 'doing',
+    version: 4,
+    plugin_warnings: [],
+  }
+
+  it('sends the held version with a state transition', async () => {
+    const fetcher = installFetchStub([
+      { match: '/api/v1/tasks/7/transition', handler: () => jsonResponse(doneTask) },
+    ])
+
+    await transitionTask(7, 'doing', 3)
+
+    expect(fetcher.requests).toHaveLength(1)
+    expect(fetcher.requests[0]?.method).toBe('POST')
+    expect(postedBodies()).toEqual([{ state: 'doing', version: 3 }])
+  })
+
+  it('surfaces a version mismatch as a conflict, keeping the server message', async () => {
+    const serverMessage = 'Version mismatch: expected 3, got 4. Task was modified by another agent.'
+    installFetchStub([
+      {
+        match: '/api/v1/tasks/7/transition',
+        handler: () => jsonResponse({ error: serverMessage }, 409),
+      },
+    ])
+
+    const caught = await transitionTask(7, 'doing', 3).catch((error: unknown) => error)
+    expect(caught).toBeInstanceOf(TaskConflictError)
+    expect(caught).toBeInstanceOf(ApiError)
+    expect((caught as ApiError).status).toBe(409)
+    expect((caught as Error).message).toBe(serverMessage)
+  })
+
+  it('passes non-conflict failures through untouched', async () => {
+    installFetchStub([
+      {
+        match: '/api/v1/tasks/7/transition',
+        handler: () => jsonResponse({ error: 'Cannot transition task' }, 422),
+      },
+    ])
+
+    const caught = await transitionTask(7, 'doing', 3).catch((error: unknown) => error)
+    expect(caught).toBeInstanceOf(ApiError)
+    expect(caught).not.toBeInstanceOf(TaskConflictError)
+    expect((caught as ApiError).status).toBe(422)
+  })
+
+  it('retries once on the fresh version after a conflict', async () => {
+    let transitions = 0
+    const fetcher = installFetchStub([
+      {
+        match: '/api/v1/tasks/7/transition',
+        handler: () => {
+          transitions += 1
+          if (transitions === 1) {
+            return jsonResponse({ error: 'Version mismatch: expected 3, got 4.' }, 409)
+          }
+          return jsonResponse(doneTask)
+        },
+      },
+      {
+        match: '/api/v1/tasks/7',
+        handler: () => jsonResponse({ ...doneTask, state: 'todo' }),
+      },
+    ])
+
+    const result = await transitionTaskWithRetry(7, 'doing', 3)
+
+    expect(result.state).toBe('doing')
+    expect(postedBodies()).toEqual([
+      { state: 'doing', version: 3 },
+      undefined,
+      { state: 'doing', version: 4 },
+    ])
+    expect(fetcher.requests.map((request) => request.method)).toEqual(['POST', 'GET', 'POST'])
+  })
+
+  it('surfaces the conflict instead of looping when the retry also conflicts', async () => {
+    let transitions = 0
+    const fetcher = installFetchStub([
+      {
+        match: '/api/v1/tasks/7/transition',
+        handler: () => {
+          transitions += 1
+          return jsonResponse({ error: `Version mismatch: attempt ${transitions}.` }, 409)
+        },
+      },
+      {
+        match: '/api/v1/tasks/7',
+        handler: () => jsonResponse({ ...doneTask, state: 'todo' }),
+      },
+    ])
+
+    const caught = await transitionTaskWithRetry(7, 'doing', 3).catch((error: unknown) => error)
+    expect(caught).toBeInstanceOf(TaskConflictError)
+    expect(transitions).toBe(2)
+    expect(fetcher.requests).toHaveLength(3)
   })
 })
 
