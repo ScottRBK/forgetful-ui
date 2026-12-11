@@ -1,11 +1,12 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useCallback, useEffect } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { useCapabilities } from './hooks/useCapabilities'
 import type { ConnectionState } from './hooks/useConnection'
 import { useConnection } from './hooks/useConnection'
+import { FORGETFUL_CLEAR_GRAPH_SELECTION, useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { nodeFocusLabel } from './lib/graphStyle'
-import { graphHref, memoriesHref, useHashRoute } from './router'
+import { detailEscapeHref, graphHref, memoriesHref, navigate, useHashRoute } from './router'
 import { MemoriesScreen } from './screens/MemoriesScreen'
 
 const GraphScreen = lazy(() => import('./screens/GraphScreen'))
@@ -187,6 +188,21 @@ export default function App() {
       )
     }
   }, [])
+
+  const shortcutsEnabled = connection.status === 'online'
+
+  const handleEscape = useCallback(() => {
+    const href = detailEscapeHref(route)
+    if (href !== null) {
+      navigate(href)
+      return
+    }
+    if (route.kind === 'graph') {
+      window.dispatchEvent(new CustomEvent(FORGETFUL_CLEAR_GRAPH_SELECTION))
+    }
+  }, [route])
+
+  useKeyboardShortcuts({ onEscape: handleEscape }, shortcutsEnabled)
 
   const graphLink = graphHref({})
 
