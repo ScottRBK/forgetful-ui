@@ -348,6 +348,7 @@ export interface EntityRelationshipsResponse {
 
 export interface ActivityEventRecord {
   id: number
+  seq?: number
   entity_type: string
   entity_id: number
   action: string
@@ -358,6 +359,22 @@ export interface ActivityEventRecord {
   metadata?: Record<string, unknown> | null
   created_at?: string
 }
+
+/** SSE `activity` frames: ActivityEvent fields plus monotonic `seq` (no persisted `id`). */
+export interface ActivityStreamFrame {
+  seq: number
+  entity_type: string
+  entity_id: number
+  action: string
+  changes?: Record<string, unknown> | null
+  snapshot?: Record<string, unknown> | null
+  actor?: string | null
+  actor_id?: string | null
+  metadata?: Record<string, unknown> | null
+  created_at?: string
+}
+
+export type TimelineDisplayEvent = ActivityEventRecord | ActivityStreamFrame
 
 export interface ProjectListResponse {
   projects: ProjectRecord[]
