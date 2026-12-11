@@ -7,6 +7,7 @@ layout and workflow testing. It is not production-ready and is not yet part of F
 The mock-up includes:
 
 - **Dashboard**: connection, feature status, bounded recent memories and activity.
+- **Search**: parallel read-only queries across memories and entities.
 - **Memories**: paginated list, filters, full memory detail, resize/expand.
 - **Graph**: a paginated all-memory overview, plus bounded memory-centred neighbourhoods.
 - **Projects**, **Plans** (a full-page Kanban board for each plan), **Documents**, **Code**,
@@ -21,6 +22,8 @@ There are no write controls, no login flow, and no session screen. Login and Ses
 - A running Forgetful HTTP instance, version **0.8.0 or newer**. This UI uses the bounded
   resource-list pagination that v0.8.0 introduced. The default address is
   `http://127.0.0.1:8022`.
+- Entity name search (`#/search`, `#/entities?q=`) needs a Forgetful core with the `q` filter on
+  `GET /api/v1/entities` (upstream commit SHA: ca2e775).
 - No Python changes and no Node.js production server.
 
 On a system where the prebuilt Biome and Playwright binaries cannot start, `nix develop` provides
@@ -77,6 +80,7 @@ server. Stop any manual `npm run dev` before running `npm run test:e2e`.
 The app uses hash routing:
 
 - `#/dashboard`
+- `#/search?q=<text>`
 - `#/memories`
 - `#/memories/<id>?page=<n>&project=<id>&sort=...&order=...&importance=...&max=...&q=...&from=...&to=...`
 - `#/graph?project=<id>&types=<comma-separated>&hide=<memory,project>`
@@ -88,7 +92,8 @@ The app uses hash routing:
 - `#/code?page=<n>&project=...&language=...` and `#/code/<id>?page=<n>&...`
 - `#/files?page=<n>&project=...&mime=...` and `#/files/<id>?page=<n>&...`
 - `#/skills?page=<n>&project=...&importance=...` and `#/skills/<id>?page=<n>&...`
-- `#/entities/<id>?page=<n>&type=...`
+- `#/entities?q=<text>&page=<n>&type=...`
+- `#/entities/<id>?q=<text>&page=<n>&type=...`
 - `#/timeline?page=<n>&entity=...&action=...`
 
 The browser calls the API on the same server. In development, Vite proxies `/api`, `/health`,

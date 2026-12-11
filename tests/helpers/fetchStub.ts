@@ -74,3 +74,20 @@ export function pagedResponse<T>(items: T[], request: StubRequest, key: string):
     offset,
   })
 }
+
+/** Returns the given rows with pagination metadata echoed from the request URL. */
+export function echoPageResponse<T>(
+  items: T[],
+  request: StubRequest,
+  key: string,
+  total?: number,
+): Response {
+  const limit = Number(request.url.searchParams.get('limit') ?? 20)
+  const offset = Number(request.url.searchParams.get('offset') ?? 0)
+  return jsonResponse({
+    [key]: items,
+    total: total ?? items.length,
+    limit,
+    offset,
+  })
+}
