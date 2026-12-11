@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
@@ -40,7 +40,6 @@ const historicalEvent = {
 }
 
 const liveEvent = {
-  id: 88,
   seq: 11,
   entity_type: 'memory',
   entity_id: 902,
@@ -90,7 +89,7 @@ describe('Timeline live activity stream', () => {
     expect(screen.getByText(/Live streaming is unavailable on this backend/i)).toBeInTheDocument()
   })
 
-  it('prepends live events on page 1 and deduplicates ids', async () => {
+  it('prepends live events on page 1 and deduplicates seq', async () => {
     window.history.replaceState(null, '', '/#/timeline')
     const eventSource = installEventSourceMock()
     installFetchStub([...connectionRoutes, capabilitiesRoute(true), activityRoute()])
@@ -100,14 +99,27 @@ describe('Timeline live activity stream', () => {
     await screen.findByText('updated memory #901')
     const source = await waitForStream(eventSource)
     expect(source?.url).toContain('/api/v1/activity/stream')
-    source?.dispatch('open')
-    source?.dispatch('activity', JSON.stringify(liveEvent))
+    await act(async () => {
+      source?.dispatch('open')
+      source?.dispatch('activity', JSON.stringify(liveEvent))
+    })
     await screen.findByText('created memory #902')
     expect(screen.getByText('2 events')).toBeInTheDocument()
 
-    source?.dispatch('activity', JSON.stringify({ ...liveEvent, id: 88 }))
+    await act(async () => {
+      source?.dispatch('activity', JSON.stringify(liveEvent))
+    })
     expect(screen.getAllByText(/created memory #902/)).toHaveLength(1)
     expect(screen.getByText('2 events')).toBeInTheDocument()
+
+    await act(async () => {
+      source?.dispatch(
+        'activity',
+        JSON.stringify({ ...liveEvent, seq: 12, entity_id: 903, action: 'deleted' }),
+      )
+    })
+    await screen.findByText('deleted memory #903')
+    expect(screen.getByText('3 events')).toBeInTheDocument()
   })
 
   it('reopens the stream when filters change', async () => {
@@ -175,8 +187,10 @@ describe('Timeline live activity stream', () => {
     render(<App />)
     await screen.findByText('read memory #902')
     const source = await waitForStream(eventSource)
-    source.dispatch('open')
-    source?.dispatch('activity', JSON.stringify(liveEvent))
+    await act(async () => {
+      source.dispatch('open')
+      source.dispatch('activity', JSON.stringify(liveEvent))
+    })
     expect(screen.queryByText('created memory #902')).not.toBeInTheDocument()
     expect(await screen.findByText(/1 new live event/)).toBeInTheDocument()
 
@@ -213,15 +227,20 @@ describe('Timeline live activity stream', () => {
     render(<App />)
     await screen.findByText('updated memory #901')
     const source = await waitForStream(eventSource)
-    source.dispatch('open')
-    source?.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 10 }))
-    source?.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 12 }))
+    await act(async () => {
+      source.dispatch('open')
+      source.dispatch(
+        'activity',
+        JSON.stringify({ ...liveEvent, seq: 10, entity_id: 888, action: 'updated' }),
+      )
+      source.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 12 }))
+    })
     await waitFor(() =>
       expect(requests.filter((url) => url.pathname === '/api/v1/activity').length).toBeGreaterThan(
-        1,
+        2,
       ),
     )
-    await screen.findByText('created memory #902')
+    expect(screen.getAllByText('created memory #902')).toHaveLength(1)
   })
 
   it('does not trigger catch-up GET on skipped seq numbers when a filter is active', async () => {
@@ -249,12 +268,14 @@ describe('Timeline live activity stream', () => {
     await screen.findByText('updated memory #901')
     const source = await waitForStream(eventSource)
     expect(source.url).toContain('entity_type=memory')
-    source.dispatch('open')
-    source.dispatch('activity', JSON.stringify({ ...liveEvent, id: 88, seq: 10 }))
-    source.dispatch('activity', JSON.stringify({ ...liveEvent, id: 89, entity_id: 903, seq: 15 }))
+    await act(async () => {
+      source.dispatch('open')
+      source.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 10 }))
+      source.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 15, entity_id: 903 }))
+    })
 
     await screen.findByText('created memory #903')
-    expect(requests.filter((url) => url.pathname === '/api/v1/activity')).toHaveLength(1)
+    expect(requests.filter((url) => url.pathname === '/api/v1/activity').length).toBe(2)
   })
 
   it('closes EventSource on unmount', async () => {

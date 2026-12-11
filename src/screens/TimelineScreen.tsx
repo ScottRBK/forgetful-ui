@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listActivity } from '../api/client'
-import type { ActivityEventRecord } from '../api/types'
+import type { ActivityEventRecord, ActivityStreamFrame, TimelineDisplayEvent } from '../api/types'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { type ActivityStreamStatus, useActivityStream } from '../hooks/useActivityStream'
 import { useApiData } from '../hooks/useApiData'
@@ -50,6 +50,8 @@ function streamStatusLabel(status: ActivityStreamStatus): string {
       return 'Reconnecting live stream'
     case 'paused':
       return 'Live stream paused'
+    case 'closed':
+      return 'Live stream unavailable'
     default:
       return 'Live stream disabled'
   }
@@ -64,12 +66,39 @@ function streamStatusTone(status: ActivityStreamStatus): { badge: string; dot: s
       return { badge: 'bg-warn-soft text-warn-ink', dot: 'bg-warn' }
     case 'paused':
       return { badge: 'bg-slate-100 text-muted', dot: 'bg-slate-400' }
+    case 'closed':
+      return { badge: 'bg-warn-soft text-warn-ink', dot: 'bg-warn' }
     default:
       return { badge: 'bg-slate-100 text-muted', dot: 'bg-slate-400' }
   }
 }
 
-function eventLink(event: ActivityEventRecord): { href: string; label: string } | null {
+function timelineEventKey(event: TimelineDisplayEvent): string {
+  if ('id' in event && typeof event.id === 'number') {
+    return `id-${event.id}`
+  }
+  return `seq-${event.seq}`
+}
+
+function seqSet(rows: TimelineDisplayEvent[]): Set<number> {
+  const set = new Set<number>()
+  for (const row of rows) {
+    if ('seq' in row && typeof row.seq === 'number') {
+      set.add(row.seq)
+    }
+  }
+  return set
+}
+
+function liveRowsAheadOfHistory(
+  live: ActivityStreamFrame[],
+  history: ActivityEventRecord[],
+): ActivityStreamFrame[] {
+  const historySeqs = seqSet(history)
+  return live.filter((frame) => !historySeqs.has(frame.seq))
+}
+
+function eventLink(event: TimelineDisplayEvent): { href: string; label: string } | null {
   switch (event.entity_type) {
     case 'memory':
       return {
@@ -119,7 +148,7 @@ function eventLink(event: ActivityEventRecord): { href: string; label: string } 
   }
 }
 
-function EventRow({ event }: { event: ActivityEventRecord }) {
+function EventRow({ event }: { event: TimelineDisplayEvent }) {
   const link = eventLink(event)
   const title =
     asString(event.snapshot?.title) ??
@@ -198,11 +227,13 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
 
   const [paused, setPaused] = useState(false)
   const [pendingLiveCount, setPendingLiveCount] = useState(0)
-  const [livePrepended, setLivePrepended] = useState<ActivityEventRecord[]>([])
+  const [livePrepended, setLivePrepended] = useState<ActivityStreamFrame[]>([])
   const [liveTotalBoost, setLiveTotalBoost] = useState(0)
   const [catchUp, setCatchUp] = useState<{ events: ActivityEventRecord[]; total: number } | null>(
     null,
   )
+  const [streamRetryNonce, setStreamRetryNonce] = useState(0)
+  const catchUpAbortRef = useRef<AbortController | null>(null)
 
   const offset = (route.page - 1) * PAGE_SIZE
   const query = useApiData(
@@ -227,9 +258,41 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
   eventsRef.current = events
   const livePrependedRef = useRef(livePrepended)
   livePrependedRef.current = livePrepended
+  const routeKeyRef = useRef('')
+  routeKeyRef.current = `${route.page}|${route.entityType ?? ''}|${route.action ?? ''}`
+
+  const applyPage1Refresh = useCallback(
+    (data: { events: ActivityEventRecord[]; total: number }, routeKey: string) => {
+      if (routeKeyRef.current !== routeKey) return
+      const kept = liveRowsAheadOfHistory(livePrependedRef.current, data.events)
+      setCatchUp({ events: data.events, total: data.total })
+      setLivePrepended(kept)
+      setLiveTotalBoost(kept.length)
+    },
+    [],
+  )
+
+  const fetchPage1Snapshot = useCallback(
+    (routeKey: string, signal?: AbortSignal) => {
+      return listActivity(
+        {
+          limit: PAGE_SIZE,
+          offset: 0,
+          entityType: route.entityType,
+          action: route.action,
+        },
+        signal,
+      ).then((data) => {
+        applyPage1Refresh(data, routeKey)
+      })
+    },
+    [applyPage1Refresh, route.entityType, route.action],
+  )
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset live overlay when route filters change
   useEffect(() => {
+    catchUpAbortRef.current?.abort()
+    catchUpAbortRef.current = null
     setPendingLiveCount(0)
     setLivePrepended([])
     setLiveTotalBoost(0)
@@ -237,16 +300,13 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
   }, [route.page, route.entityType, route.action])
 
   const handleLiveEvent = useCallback(
-    (event: ActivityEventRecord) => {
+    (event: ActivityStreamFrame) => {
       if (route.page !== 1) {
         setPendingLiveCount((count) => count + 1)
         return
       }
-      const knownIds = new Set([
-        ...eventsRef.current.map((item) => item.id),
-        ...livePrependedRef.current.map((item) => item.id),
-      ])
-      if (knownIds.has(event.id)) return
+      const knownSeqs = seqSet([...eventsRef.current, ...livePrependedRef.current])
+      if (knownSeqs.has(event.seq)) return
       setLivePrepended((prev) => [event, ...prev])
       setLiveTotalBoost((boost) => boost + 1)
     },
@@ -255,36 +315,40 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
 
   const handleGap = useCallback(() => {
     if (route.page !== 1) return
-    void listActivity({
-      limit: PAGE_SIZE,
-      offset: 0,
-      entityType: route.entityType,
-      action: route.action,
+    const routeKey = routeKeyRef.current
+    catchUpAbortRef.current?.abort()
+    const controller = new AbortController()
+    catchUpAbortRef.current = controller
+    void fetchPage1Snapshot(routeKey, controller.signal).catch(() => {
+      // Silent catch-up: keep the current list visible on failure.
     })
-      .then((data) => {
-        setCatchUp({ events: data.events, total: data.total })
-        setLivePrepended([])
-        setLiveTotalBoost(0)
-      })
-      .catch(() => {
-        // Silent catch-up: keep the current list visible on failure.
-      })
-  }, [route.page, route.entityType, route.action])
+  }, [route.page, fetchPage1Snapshot])
+
+  const handleSubscribe = useCallback(() => {
+    if (route.page !== 1) return
+    const routeKey = routeKeyRef.current
+    void fetchPage1Snapshot(routeKey).catch(() => {
+      // Keep current rows if subscribe refresh fails.
+    })
+  }, [route.page, fetchPage1Snapshot])
 
   const streamStatus = useActivityStream({
     enabled: activityStreamEnabled && query.state.status === 'ready',
     paused,
     entityType: route.entityType ?? undefined,
     action: route.action ?? undefined,
+    retryNonce: streamRetryNonce,
     onEvent: handleLiveEvent,
     onGap: handleGap,
+    onSubscribe: handleSubscribe,
   })
 
-  const renderedEvents = useMemo(() => {
+  const renderedEvents = useMemo((): TimelineDisplayEvent[] => {
     if (route.page !== 1) return events
-    const seen = new Set(events.map((item) => item.id))
-    const extras = livePrepended.filter((item) => !seen.has(item.id))
-    return [...extras, ...events]
+    const seenSeqs = seqSet(events)
+    const extras = livePrepended.filter((item) => !seenSeqs.has(item.seq))
+    const merged: TimelineDisplayEvent[] = [...extras, ...events]
+    return merged.length > PAGE_SIZE ? merged.slice(0, PAGE_SIZE) : merged
   }, [events, livePrepended, route.page])
 
   const renderedTotal = route.page === 1 ? total + liveTotalBoost : total
@@ -364,6 +428,15 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
               >
                 {paused ? 'Resume live stream' : 'Pause live stream'}
               </button>
+              {streamStatus === 'closed' && (
+                <button
+                  type="button"
+                  className="field px-2 py-1 text-[10px]"
+                  onClick={() => setStreamRetryNonce((value) => value + 1)}
+                >
+                  Retry live stream
+                </button>
+              )}
             </>
           )}
           <span className="ml-auto text-[10px] text-muted">
@@ -413,7 +486,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
           />
         )}
         {query.state.status === 'ready' &&
-          events.length === 0 &&
+          renderedEvents.length === 0 &&
           (total > 0 ? (
             <EmptyPanel title="No activity events on this page">
               <p>
@@ -464,7 +537,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
         {renderedEvents.length > 0 && (
           <ul aria-label="Activity events">
             {renderedEvents.map((event) => (
-              <EventRow key={event.id} event={event} />
+              <EventRow key={timelineEventKey(event)} event={event} />
             ))}
           </ul>
         )}

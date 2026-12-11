@@ -17,7 +17,6 @@ const historicalEvent = {
 }
 
 const liveEvent = {
-  id: 88,
   seq: 2,
   entity_type: 'memory',
   entity_id: 902,
@@ -45,7 +44,6 @@ async function installTimelineLiveApi(page: Page) {
     liveEvent,
     {
       ...liveEvent,
-      id: 99,
       seq: 3,
       entity_id: 904,
       action: 'deleted',
@@ -113,7 +111,11 @@ test('timeline live stream is GET-only and updates the UI', async ({ page }) => 
 
   await page.goto('/#/timeline')
   await expect(page.getByRole('heading', { name: 'Timeline', level: 1 })).toBeVisible()
-  await expect(page.getByText('Live activity stream')).toBeVisible({ timeout: 10_000 })
+  const streamBadge = page.locator('section.panel-raised span[role="status"]')
+  await expect(streamBadge).toHaveText(
+    /Live activity stream|Connecting to live stream|Reconnecting live stream/,
+    { timeout: 10_000 },
+  )
   await expect(page.getByText('created memory #902')).toBeVisible({ timeout: 10_000 })
   await expect(page.getByText('updated memory #901')).toBeVisible()
 

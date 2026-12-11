@@ -1,16 +1,25 @@
 import { useEffect, useRef, useState } from 'react'
 import { activityStreamUrl } from '../api/client'
-import type { ActivityEventRecord } from '../api/types'
+import type { ActivityStreamFrame } from '../api/types'
 
-export type ActivityStreamStatus = 'disabled' | 'paused' | 'connecting' | 'live' | 'reconnecting'
+export type ActivityStreamStatus =
+  | 'disabled'
+  | 'paused'
+  | 'connecting'
+  | 'live'
+  | 'reconnecting'
+  | 'closed'
 
 export interface UseActivityStreamParams {
   enabled: boolean
   paused: boolean
   entityType?: string
   action?: string
-  onEvent: (event: ActivityEventRecord) => void
+  retryNonce?: number
+  onEvent: (event: ActivityStreamFrame) => void
   onGap?: () => void
+  /** Fires whenever a new EventSource connection opens (initial, resume, reconnect). */
+  onSubscribe?: () => void
 }
 
 export function useActivityStream({
@@ -18,17 +27,22 @@ export function useActivityStream({
   paused,
   entityType,
   action,
+  retryNonce = 0,
   onEvent,
   onGap,
+  onSubscribe,
 }: UseActivityStreamParams): ActivityStreamStatus {
   const [status, setStatus] = useState<ActivityStreamStatus>(
     !enabled ? 'disabled' : paused ? 'paused' : 'connecting',
   )
   const onEventRef = useRef(onEvent)
   const onGapRef = useRef(onGap)
+  const onSubscribeRef = useRef(onSubscribe)
   onEventRef.current = onEvent
   onGapRef.current = onGap
+  onSubscribeRef.current = onSubscribe
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: retryNonce forces a fresh EventSource subscription
   useEffect(() => {
     if (!enabled || paused || typeof EventSource === 'undefined') {
       setStatus(!enabled ? 'disabled' : 'paused')
@@ -46,21 +60,25 @@ export function useActivityStream({
 
     const handleOpen = () => {
       setStatus('live')
+      onSubscribeRef.current?.()
     }
 
     const handleError = () => {
+      if (source.readyState === EventSource.CLOSED) {
+        setStatus('closed')
+        return
+      }
       setStatus('reconnecting')
     }
 
     const handleActivity = (message: MessageEvent<string>) => {
       try {
-        const parsed = JSON.parse(message.data) as ActivityEventRecord
-        if (typeof parsed.seq === 'number') {
-          if (!isFiltered && lastSeqRef.current !== null && parsed.seq > lastSeqRef.current + 1) {
-            onGapRef.current?.()
-          }
-          lastSeqRef.current = parsed.seq
+        const parsed = JSON.parse(message.data) as ActivityStreamFrame
+        if (typeof parsed.seq !== 'number') return
+        if (!isFiltered && lastSeqRef.current !== null && parsed.seq > lastSeqRef.current + 1) {
+          onGapRef.current?.()
         }
+        lastSeqRef.current = parsed.seq
         onEventRef.current(parsed)
       } catch {
         // Ignore malformed SSE frames.
@@ -77,7 +95,7 @@ export function useActivityStream({
       source.removeEventListener('activity', handleActivity)
       source.close()
     }
-  }, [enabled, paused, entityType, action])
+  }, [enabled, paused, entityType, action, retryNonce])
 
   return status
 }
