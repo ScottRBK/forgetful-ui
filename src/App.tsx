@@ -261,7 +261,12 @@ export default function App() {
             </Suspense>
           ) : route.kind === 'search' ? (
             <Suspense fallback={<ScreenFallback />}>
-              <SearchScreen route={route} />
+              <SearchScreen
+                route={route}
+                forgetfulVersion={
+                  connection.status === 'online' ? connection.forgetfulVersion : null
+                }
+              />
             </Suspense>
           ) : route.kind === 'timeline' ? (
             <Suspense fallback={<ScreenFallback />}>

@@ -3,6 +3,7 @@ import { listEntities, listMemories } from '../api/client'
 import type { EntityRecord, MemoryRecord } from '../api/types'
 import { ErrorPanel } from '../components/Feedback'
 import { useApiData } from '../hooks/useApiData'
+import { entityListFilterSupported } from '../lib/forgetfulVersion'
 import type { SearchRoute } from '../router'
 import { entitiesHref, memoriesHref, navigate, searchHref } from '../router'
 
@@ -23,7 +24,9 @@ function MemoryResultRow({ memory, q }: { memory: MemoryRecord; q: string }) {
           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-300
         `}
       >
-        <span className="block text-[12.5px] font-medium text-ink">{memory.title}</span>
+        <span className="block text-[12.5px] font-medium text-ink [overflow-wrap:anywhere]">
+          {memory.title}
+        </span>
         <span className="mt-0.5 flex items-center gap-1.5 text-[10px] text-muted">
           <span>{memory.importance}</span>
           <span>importance</span>
@@ -43,14 +46,22 @@ function EntityResultRow({ entity, q }: { entity: EntityRecord; q: string }) {
           focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-300
         `}
       >
-        <span className="block text-[12.5px] font-medium text-ink">{entity.name}</span>
+        <span className="block text-[12.5px] font-medium text-ink [overflow-wrap:anywhere]">
+          {entity.name}
+        </span>
         <span className="mt-0.5 text-[10px] text-muted">{entity.entity_type}</span>
       </a>
     </li>
   )
 }
 
-export default function SearchScreen({ route }: { route: SearchRoute }) {
+export default function SearchScreen({
+  route,
+  forgetfulVersion = null,
+}: {
+  route: SearchRoute
+  forgetfulVersion?: string | null
+}) {
   const inputRef = useRef<HTMLInputElement>(null)
   const [searchInput, setSearchInput] = useState(route.q ?? '')
 
@@ -116,116 +127,113 @@ export default function SearchScreen({ route }: { route: SearchRoute }) {
     </form>
   )
 
-  if (q === null) {
-    return (
-      <div className="p-4 sm:p-6">
-        <div className="max-w-3xl rounded-md border border-line bg-panel p-5">
-          <h2 className="text-[15px] font-semibold text-ink">Search</h2>
-          <p className="mt-2 text-[12px] text-muted">Type to search memories and entities</p>
-          <div className="mt-4">{searchForm}</div>
-        </div>
-      </div>
-    )
-  }
+  const memoryItems = memories.state.status === 'ready' ? memories.state.data.memories : []
+  const memoryTotal = memories.state.status === 'ready' ? memories.state.data.total : null
 
-  const memoriesData = memories.state.status === 'ready' ? memories.state.data : null
-  const memoryItems = Array.isArray(memoriesData?.memories) ? memoriesData.memories : []
-  const memoryTotal =
-    memories.state.status === 'ready'
-      ? typeof memoriesData?.total === 'number' && Number.isFinite(memoriesData.total)
-        ? memoriesData.total
-        : memoryItems.length
-      : null
+  const entityItems = entities.state.status === 'ready' ? entities.state.data.entities : []
+  const entityTotal = entities.state.status === 'ready' ? entities.state.data.total : null
 
-  const entitiesData = entities.state.status === 'ready' ? entities.state.data : null
-  const entityItems = Array.isArray(entitiesData?.entities) ? entitiesData.entities : []
-  const entityTotal =
-    entities.state.status === 'ready'
-      ? typeof entitiesData?.total === 'number' && Number.isFinite(entitiesData.total)
-        ? entitiesData.total
-        : entityItems.length
-      : null
+  const showEntityFilterNotice = q !== null && !entityListFilterSupported(forgetfulVersion)
 
   return (
     <div className="p-4 sm:p-6">
       <div className="max-w-3xl space-y-6">
-        {searchForm}
+        <div className="rounded-md border border-line bg-panel p-5">
+          {q === null ? (
+            <>
+              <h2 className="text-[15px] font-semibold text-ink">Search</h2>
+              <p className="mt-2 text-[12px] text-muted">Type to search memories and entities</p>
+            </>
+          ) : null}
+          <div className={q === null ? 'mt-4' : undefined}>{searchForm}</div>
+        </div>
 
-        <section aria-labelledby="search-memories-heading">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 id="search-memories-heading" className="text-[14px] font-semibold text-ink">
-              Memories{memoryTotal === null ? '' : ` (${memoryTotal.toLocaleString()})`}
-            </h2>
-            {memoryTotal !== null && memoryTotal > RESULT_LIMIT && (
-              <a
-                href={memoriesHref({ q })}
-                className="text-[11px] font-medium text-teal hover:underline"
-              >
-                See all {memoryTotal.toLocaleString()}
-              </a>
-            )}
-          </div>
-          {memories.state.status === 'loading' && (
-            <p className="mt-3 text-[12px] text-muted">Loading memories…</p>
-          )}
-          {memories.state.status === 'error' && (
-            <div className="mt-3">
-              <ErrorPanel
-                title="Could not load memories"
-                message={memories.state.message}
-                onRetry={memories.retry}
-              />
-            </div>
-          )}
-          {memories.state.status === 'ready' && memoryItems.length === 0 && (
-            <p className="mt-3 text-[12px] text-muted">No memories match</p>
-          )}
-          {memories.state.status === 'ready' && memoryItems.length > 0 && (
-            <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
-              {memoryItems.map((memory) => (
-                <MemoryResultRow key={memory.id} memory={memory} q={q} />
-              ))}
-            </ul>
-          )}
-        </section>
+        {showEntityFilterNotice ? (
+          <p className="text-[11px] leading-relaxed text-muted">
+            This Forgetful instance is older than v0.8.2 and may ignore entity search filters.
+            Update the backend for reliable entity matches.
+          </p>
+        ) : null}
 
-        <section aria-labelledby="search-entities-heading">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h2 id="search-entities-heading" className="text-[14px] font-semibold text-ink">
-              Entities{entityTotal === null ? '' : ` (${entityTotal.toLocaleString()})`}
-            </h2>
-            {entityTotal !== null && entityTotal > RESULT_LIMIT && (
-              <a
-                href={entitiesHref({ q })}
-                className="text-[11px] font-medium text-teal hover:underline"
-              >
-                See all {entityTotal.toLocaleString()}
-              </a>
-            )}
-          </div>
-          {entities.state.status === 'loading' && (
-            <p className="mt-3 text-[12px] text-muted">Loading entities…</p>
-          )}
-          {entities.state.status === 'error' && (
-            <div className="mt-3">
-              <ErrorPanel
-                title="Could not load entities"
-                message={entities.state.message}
-                onRetry={entities.retry}
-              />
-            </div>
-          )}
-          {entities.state.status === 'ready' && entityItems.length === 0 && (
-            <p className="mt-3 text-[12px] text-muted">No entities match</p>
-          )}
-          {entities.state.status === 'ready' && entityItems.length > 0 && (
-            <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
-              {entityItems.map((entity) => (
-                <EntityResultRow key={entity.id} entity={entity} q={q} />
-              ))}
-            </ul>
-          )}
-        </section>
+        {q !== null ? (
+          <>
+            <section aria-labelledby="search-memories-heading">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 id="search-memories-heading" className="text-[14px] font-semibold text-ink">
+                  Memories{memoryTotal === null ? '' : ` (${memoryTotal.toLocaleString()})`}
+                </h2>
+                {memoryTotal !== null && memoryTotal > RESULT_LIMIT && (
+                  <a
+                    href={memoriesHref({ q })}
+                    className="text-[11px] font-medium text-teal hover:underline"
+                  >
+                    See all {memoryTotal.toLocaleString()}
+                  </a>
+                )}
+              </div>
+              {memories.state.status === 'loading' && (
+                <p className="mt-3 text-[12px] text-muted">Loading memories…</p>
+              )}
+              {memories.state.status === 'error' && (
+                <div className="mt-3">
+                  <ErrorPanel
+                    title="Could not load memories"
+                    message={memories.state.message}
+                    onRetry={memories.retry}
+                  />
+                </div>
+              )}
+              {memories.state.status === 'ready' && memoryItems.length === 0 && (
+                <p className="mt-3 text-[12px] text-muted">No memories match</p>
+              )}
+              {memories.state.status === 'ready' && memoryItems.length > 0 && (
+                <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
+                  {memoryItems.map((memory) => (
+                    <MemoryResultRow key={memory.id} memory={memory} q={q} />
+                  ))}
+                </ul>
+              )}
+            </section>
+
+            <section aria-labelledby="search-entities-heading">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h2 id="search-entities-heading" className="text-[14px] font-semibold text-ink">
+                  Entities{entityTotal === null ? '' : ` (${entityTotal.toLocaleString()})`}
+                </h2>
+                {entityTotal !== null && entityTotal > RESULT_LIMIT && (
+                  <a
+                    href={entitiesHref({ q })}
+                    className="text-[11px] font-medium text-teal hover:underline"
+                  >
+                    See all {entityTotal.toLocaleString()}
+                  </a>
+                )}
+              </div>
+              {entities.state.status === 'loading' && (
+                <p className="mt-3 text-[12px] text-muted">Loading entities…</p>
+              )}
+              {entities.state.status === 'error' && (
+                <div className="mt-3">
+                  <ErrorPanel
+                    title="Could not load entities"
+                    message={entities.state.message}
+                    onRetry={entities.retry}
+                  />
+                </div>
+              )}
+              {entities.state.status === 'ready' && entityItems.length === 0 && (
+                <p className="mt-3 text-[12px] text-muted">No entities match</p>
+              )}
+              {entities.state.status === 'ready' && entityItems.length > 0 && (
+                <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
+                  {entityItems.map((entity) => (
+                    <EntityResultRow key={entity.id} entity={entity} q={q} />
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        ) : null}
       </div>
     </div>
   )

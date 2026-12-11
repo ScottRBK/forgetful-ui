@@ -43,6 +43,37 @@ function syntheticEntity(id: number, name: string, entityType = 'Organization') 
   }
 }
 
+function searchConnectionRoutes(
+  routes: { match: string; handler: Parameters<typeof installFetchStub>[0][number]['handler'] }[],
+) {
+  return installFetchStub([...connectionRoutes, ...routes])
+}
+
+function stableSearchSuccessRoutes() {
+  return [
+    {
+      match: '/api/v1/memories',
+      handler: () =>
+        jsonResponse({
+          memories: [memory(1, { title: 'Stable memory' })],
+          total: 1,
+          limit: 10,
+          offset: 0,
+        }),
+    },
+    {
+      match: '/api/v1/entities',
+      handler: () =>
+        jsonResponse({
+          entities: [syntheticEntity(2, 'Stable entity')],
+          total: 1,
+          limit: 10,
+          offset: 0,
+        }),
+    },
+  ] as const
+}
+
 describe('Global search screen', () => {
   it('shows the empty state with focus and no list API calls when q is absent', async () => {
     window.history.replaceState(null, '', '/#/search')
@@ -188,8 +219,7 @@ describe('Global search screen', () => {
   it('isolates memory errors from the entities section and retries memories only', async () => {
     window.history.replaceState(null, '', '/#/search?q=acme')
     let memoryAttempts = 0
-    const fetcher = installFetchStub([
-      ...connectionRoutes,
+    const fetcher = searchConnectionRoutes([
       {
         match: '/api/v1/memories',
         handler: () => {
@@ -231,8 +261,7 @@ describe('Global search screen', () => {
     window.history.replaceState(null, '', '/#/search?q=acme')
     let memoryAttempts = 0
     let entityAttempts = 0
-    const fetcher = installFetchStub([
-      ...connectionRoutes,
+    const fetcher = searchConnectionRoutes([
       {
         match: '/api/v1/memories',
         handler: () => {
@@ -287,17 +316,10 @@ describe('Global search screen', () => {
   it('isolates entity errors from the memories section and retries entities only', async () => {
     window.history.replaceState(null, '', '/#/search?q=acme')
     let entityAttempts = 0
-    const fetcher = installFetchStub([
-      ...connectionRoutes,
+    const fetcher = searchConnectionRoutes([
       {
         match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [memory(1, { title: 'Stable memory' })],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          }),
+        handler: stableSearchSuccessRoutes()[0].handler,
       },
       {
         match: '/api/v1/entities',
@@ -354,14 +376,20 @@ describe('Global search screen', () => {
   it('aborts stale requests on submit and ignores typing without submit', async () => {
     const slowFirstMemories = deferred<Response>()
     const slowFirstEntities = deferred<Response>()
+    const alphaSignals: { memory: AbortSignal | null; entity: AbortSignal | null } = {
+      memory: null,
+      entity: null,
+    }
     window.history.replaceState(null, '', '/#/search?q=alpha')
-    const fetcher = installFetchStub([
-      ...connectionRoutes,
+    const fetcher = searchConnectionRoutes([
       {
         match: '/api/v1/memories',
         handler: (request) => {
           const q = request.url.searchParams.get('q')
-          if (q === 'alpha') return slowFirstMemories.promise
+          if (q === 'alpha') {
+            alphaSignals.memory = request.signal
+            return slowFirstMemories.promise
+          }
           return jsonResponse({
             memories: [memory(9, { title: 'Fresh memory row' })],
             total: 1,
@@ -374,7 +402,10 @@ describe('Global search screen', () => {
         match: '/api/v1/entities',
         handler: (request) => {
           const q = request.url.searchParams.get('q')
-          if (q === 'alpha') return slowFirstEntities.promise
+          if (q === 'alpha') {
+            alphaSignals.entity = request.signal
+            return slowFirstEntities.promise
+          }
           return jsonResponse({
             entities: [syntheticEntity(10, 'Fresh entity row')],
             total: 1,
@@ -398,6 +429,10 @@ describe('Global search screen', () => {
     await user.click(screen.getByRole('button', { name: 'Apply search' }))
     expect(await screen.findByRole('link', { name: /Fresh memory row/ })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /Fresh entity row/ })).toBeInTheDocument()
+    expect(alphaSignals.memory).not.toBeNull()
+    expect(alphaSignals.entity).not.toBeNull()
+    expect(alphaSignals.memory?.aborted).toBe(true)
+    expect(alphaSignals.entity?.aborted).toBe(true)
 
     slowFirstMemories.resolve(
       jsonResponse({
@@ -487,24 +522,20 @@ describe('Global search screen', () => {
     expect(await screen.findByText('Type to search memories and entities')).toBeInTheDocument()
   })
 
-  it('falls back to item count when total is missing from a 200 payload', async () => {
+  it('surfaces malformed memory and entity pages as section errors', async () => {
     window.history.replaceState(null, '', '/#/search?q=acme')
     installFetchStub([
       ...connectionRoutes,
       {
         match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [memory(20, { title: 'Counted memory' })],
-            limit: 10,
-            offset: 0,
-          }),
+        handler: () => jsonResponse({ total: 12, limit: 10, offset: 0 }),
       },
       {
         match: '/api/v1/entities',
         handler: () =>
           jsonResponse({
-            entities: [syntheticEntity(21, 'Counted entity')],
+            entities: [syntheticEntity(21, 'Counted entity'), null],
+            total: 2,
             limit: 10,
             offset: 0,
           }),
@@ -512,10 +543,15 @@ describe('Global search screen', () => {
     ])
 
     render(<App />)
-    expect(await screen.findByRole('heading', { name: /Memories \(1\)/ })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: /Entities \(1\)/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Counted memory/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Counted entity/ })).toBeInTheDocument()
+    const alerts = await screen.findAllByRole('alert')
+    expect(alerts.some((alert) => alert.textContent?.includes('Could not load memories'))).toBe(
+      true,
+    )
+    expect(alerts.some((alert) => alert.textContent?.includes('Could not load entities'))).toBe(
+      true,
+    )
+    expect(screen.queryByText('No memories match')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: /Counted entity/ })).not.toBeInTheDocument()
   })
 
   it('syncs the search input when hashchange navigates between queries', async () => {

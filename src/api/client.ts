@@ -130,7 +130,13 @@ export function listMemories(
   if (params.q !== null && params.q !== '') query.set('q', params.q)
   if (params.updatedFrom !== null) query.set('updated_from', params.updatedFrom)
   if (params.updatedTo !== null) query.set('updated_to', params.updatedTo)
-  return getJson<MemoryListResponse>(`${apiRoot()}/memories?${query.toString()}`, signal)
+  return getResourcePage<MemoryListResponse>(
+    `${apiRoot()}/memories?${query.toString()}`,
+    params.limit,
+    params.offset,
+    'memories',
+    signal,
+  )
 }
 
 export function getMemory(memoryId: number, signal?: AbortSignal): Promise<MemoryRecord> {
@@ -244,6 +250,15 @@ function getResourcePage<T>(
     }
     if (rows.length > limit) {
       throw new Error(`The server returned more rows than the requested ${limit}-row page limit.`)
+    }
+    for (const row of rows) {
+      if (row === null || typeof row !== 'object' || Array.isArray(row)) {
+        throw new Error(`The server returned a malformed ${arrayKey} row.`)
+      }
+      const id = (row as { id?: unknown }).id
+      if (typeof id !== 'number' || !Number.isSafeInteger(id)) {
+        throw new Error(`The server returned a malformed ${arrayKey} row.`)
+      }
     }
     return response
   })
@@ -453,13 +468,16 @@ export function listEntities(
   params: { entityType: string | null; limit: number; offset: number; q: string | null },
   signal?: AbortSignal,
 ): Promise<EntityListResponse> {
-  return getJson<EntityListResponse>(
+  return getResourcePage<EntityListResponse>(
     queryPath(`${apiRoot()}/entities`, {
       entity_type: params.entityType,
       limit: params.limit,
       offset: params.offset,
       q: params.q,
     }),
+    params.limit,
+    params.offset,
+    'entities',
     signal,
   )
 }

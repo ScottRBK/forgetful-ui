@@ -194,6 +194,49 @@ describe('Resource list pagination contract', () => {
     ).rejects.toThrow(/documents array/)
   })
 
+  it('rejects a memories page without its memories array', async () => {
+    installFetchStub([
+      {
+        match: '/api/v1/memories',
+        handler: () => jsonResponse({ total: 0, limit: 10, offset: 0 }),
+      },
+    ])
+
+    await expect(
+      listMemories({
+        limit: 10,
+        offset: 0,
+        projectId: null,
+        sortBy: 'updated_at',
+        sortOrder: 'desc',
+        importanceMin: null,
+        importanceMax: null,
+        q: null,
+        updatedFrom: null,
+        updatedTo: null,
+      }),
+    ).rejects.toThrow(/memories array/)
+  })
+
+  it('rejects a malformed entity row', async () => {
+    installFetchStub([
+      {
+        match: '/api/v1/entities',
+        handler: () =>
+          jsonResponse({
+            entities: [null],
+            total: 1,
+            limit: 10,
+            offset: 0,
+          }),
+      },
+    ])
+
+    await expect(listEntities({ entityType: null, limit: 10, offset: 0, q: null })).rejects.toThrow(
+      /malformed entities row/,
+    )
+  })
+
   it('rejects invalid documents pagination metadata', async () => {
     installFetchStub([
       {

@@ -242,8 +242,13 @@ async function installBaseApi(page: Page, options: PageApiOptions = {}) {
       const q = url.searchParams.get('q')
       const all = (options.memories ?? []).filter((item) => {
         if (q === null) return true
-        const title = (item as { title?: string }).title ?? ''
-        return title.toLowerCase().includes(q.toLowerCase())
+        const needle = q.toLowerCase()
+        const record = item as { title?: string; content?: string; context?: string | null }
+        const title = record.title ?? ''
+        const content = record.content ?? ''
+        const context = record.context ?? ''
+        const haystack = `${title}\n${content}\n${context}`.toLowerCase()
+        return haystack.includes(needle)
       })
       const limit = Number(url.searchParams.get('limit') ?? 20)
       const offset = Number(url.searchParams.get('offset') ?? 0)
@@ -472,13 +477,17 @@ async function installBaseApi(page: Page, options: PageApiOptions = {}) {
         )
         .filter((item) => {
           if (q === null) return true
-          const name = (item as { name?: string }).name ?? ''
-          return name.toLowerCase().includes(q.toLowerCase())
+          const needle = q.toLowerCase()
+          const record = item as { name?: string; aka?: string[] }
+          const name = record.name ?? ''
+          const aliases = (record.aka ?? []).join('\n')
+          const haystack = `${name}\n${aliases}`.toLowerCase()
+          return haystack.includes(needle)
         })
         .sort(
           (left, right) =>
-            String((right as { updated_at?: string }).updated_at ?? '').localeCompare(
-              String((left as { updated_at?: string }).updated_at ?? ''),
+            String((right as { created_at?: string }).created_at ?? '').localeCompare(
+              String((left as { created_at?: string }).created_at ?? ''),
             ) || Number((right as { id?: number }).id) - Number((left as { id?: number }).id),
         )
       const limit = Number(url.searchParams.get('limit') ?? 20)
@@ -2035,10 +2044,11 @@ test('entities paginate, filter by type, and deep-link off-page detail', async (
       ...syntheticEntity,
       id: index + 1,
       name: `Synthetic entity ${index + 1}`,
+      created_at: `2026-03-${String(20 - index).padStart(2, '0')}T00:00:00Z`,
       updated_at: `2026-01-${String(index + 1).padStart(2, '0')}T00:00:00Z`,
     })),
-    { ...relatedEntity, updated_at: '2026-01-21T00:00:00Z' },
-    { ...pageTwoEntity, updated_at: '2025-12-01T00:00:00Z' },
+    { ...relatedEntity, created_at: '2026-04-01T00:00:00Z', updated_at: '2026-01-21T00:00:00Z' },
+    { ...pageTwoEntity, created_at: '2025-12-01T00:00:00Z', updated_at: '2025-12-01T00:00:00Z' },
   ]
 
   await installBaseApi(page, {
@@ -3830,26 +3840,60 @@ test('global search loads both sections, See all opens filtered entities, and us
   const nonGet: string[] = []
   page.on('request', (request) => {
     const method = request.method()
-    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    if (method !== 'GET') {
       nonGet.push(`${method} ${request.url()}`)
     }
   })
 
-  await installBaseApi(page, {
-    memories: Array.from({ length: 11 }, (_, index) => ({
+  const globalSearchMemories = [
+    ...Array.from({ length: 11 }, (_, index) => ({
       ...syntheticMemory,
       id: 900 + index,
       title: index === 1 ? 'Acme dashboard memory' : `Acme synthetic memory ${index}`,
     })),
-    entities: Array.from({ length: 11 }, (_, index) => ({
+    {
+      ...syntheticMemory,
+      id: 950,
+      title: 'Unrelated fixture memory',
+      content: 'Contains the acme token only in the body.',
+    },
+    {
+      ...syntheticMemory,
+      id: 951,
+      title: 'Non-matching memory',
+      content: 'Fixture row that should drop out when q is missing.',
+    },
+  ]
+
+  const globalSearchEntities = [
+    ...Array.from({ length: 11 }, (_, index) => ({
       ...syntheticEntity,
       id: 80 + index,
       name: index === 0 ? 'Acme Global entity' : `Acme entity ${index}`,
-      updated_at:
+      created_at:
         index === 0
           ? '2099-01-01T00:00:00Z'
           : `2026-01-${String(index).padStart(2, '0')}T00:00:00Z`,
     })),
+    {
+      ...syntheticEntity,
+      id: 95,
+      name: 'Orion Holdings',
+      aka: ['Acme Holdings alias'],
+      created_at: '2025-06-01T00:00:00Z',
+    },
+    {
+      ...syntheticEntity,
+      id: 96,
+      name: 'Non-matching entity',
+      aka: [],
+      created_at: '2025-01-01T00:00:00Z',
+    },
+  ]
+
+  await installBaseApi(page, {
+    memories: globalSearchMemories,
+    entities: globalSearchEntities,
   })
 
   await page.goto('/#/dashboard')
@@ -3857,14 +3901,14 @@ test('global search loads both sections, See all opens filtered entities, and us
   await expect(page).toHaveURL(/#\/search$/)
 
   await page.goto('/#/search?q=acme')
-  await expect(page.getByRole('heading', { name: /Memories \(11\)/ })).toBeVisible()
-  await expect(page.getByRole('heading', { name: /Entities \(11\)/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Memories \(12\)/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Entities \(12\)/ })).toBeVisible()
   await expect(page.getByRole('link', { name: /Acme dashboard memory/ })).toBeVisible()
   await expect(page.getByRole('link', { name: /Acme Global entity/ })).toBeVisible()
 
   await page
     .locator('section[aria-labelledby="search-memories-heading"]')
-    .getByRole('link', { name: 'See all 11' })
+    .getByRole('link', { name: 'See all 12' })
     .click()
   await expect(page).toHaveURL(/#\/memories\?q=acme/)
 
@@ -3872,10 +3916,24 @@ test('global search loads both sections, See all opens filtered entities, and us
   await expect(page.getByRole('link', { name: /Acme Global entity/ })).toBeVisible()
   await page
     .locator('section[aria-labelledby="search-entities-heading"]')
-    .getByRole('link', { name: 'See all 11' })
+    .getByRole('link', { name: 'See all 12' })
     .click()
   await expect(page).toHaveURL(/#\/entities\?q=acme$/)
   await expect(page.getByRole('link', { name: /Acme Global entity/ })).toBeVisible()
 
   expect(nonGet).toEqual([])
+})
+
+test('sidebar keeps Graph reachable on short desktop viewports', async ({ page }) => {
+  await installBaseApi(page)
+  await page.setViewportSize({ width: 1024, height: 512 })
+  await page.goto('/#/dashboard')
+  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  await nav.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+  })
+  const graphLink = page.getByRole('link', { name: 'Graph' })
+  await expect(graphLink).toBeVisible()
+  await graphLink.click()
+  await expect(page).toHaveURL(/#\/graph/)
 })

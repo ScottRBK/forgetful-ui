@@ -124,7 +124,7 @@ export function Sidebar({ route, graphHref }: SidebarProps) {
   return (
     <aside
       className={`
-        shrink-0 bg-sidebar md:flex md:h-full md:w-[232px] md:flex-col md:border-r
+        shrink-0 bg-sidebar md:flex md:h-full md:min-h-0 md:w-[232px] md:flex-col md:border-r
         md:border-sidebar-line
       `}
     >
@@ -149,7 +149,7 @@ export function Sidebar({ route, graphHref }: SidebarProps) {
         aria-label="Main navigation"
         className={`
           flex gap-1 overflow-x-auto px-3 py-2
-          md:flex-col md:overflow-visible md:px-3 md:py-1
+          md:min-h-0 md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:px-3 md:py-1
         `}
       >
         {navItems(route, graphHref).map((item) => (
