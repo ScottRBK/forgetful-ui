@@ -9,15 +9,17 @@ import {
   projectsHref,
   skillsHref,
 } from '../router'
-import { asNumber, nodeNumber } from './format'
+import { asNumber } from './format'
+import { parseGraphNodeId } from './graphStyle'
 
 export type GraphNodeScreenLink = { href: string; label: string }
 
 export function graphNodeHref(node: GraphNodeRecord): GraphNodeScreenLink | null {
-  const numericId = nodeNumber(node.id)
-  if (numericId === null) return null
+  const parsed = parseGraphNodeId(node.id)
+  if (parsed === null || parsed.type !== node.type) return null
+  const numericId = parsed.id
 
-  switch (node.type) {
+  switch (parsed.type) {
     case 'memory':
       return { href: memoriesHref({ memoryId: numericId }), label: 'Open in Memories' }
     case 'entity':
