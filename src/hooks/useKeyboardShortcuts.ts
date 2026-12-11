@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { memoriesHref, navigate } from '../router'
+import { memoriesHref, navigate, parseRoute } from '../router'
 
 export const FORGETFUL_CLEAR_GRAPH_SELECTION = 'forgetful:clear-graph-selection'
 
@@ -21,25 +21,53 @@ function isContentEditableTrue(element: Element | null): boolean {
   return element.closest('[contenteditable="true"]') !== null
 }
 
-export function focusPrimarySearch(): void {
-  const tryFocus = (): void => {
-    const input = document.querySelector<HTMLInputElement>('[data-shortcut-search]')
-    if (input) {
-      input.focus()
-      input.select()
-    }
-  }
-
-  const onMemories =
-    window.location.hash === '#/memories' || window.location.hash.startsWith('#/memories?')
-  if (!onMemories) {
-    navigate(memoriesHref({}))
+function schedulePrimarySearchFocus(): void {
+  const focusBefore = document.activeElement
+  window.requestAnimationFrame(() => {
     window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(tryFocus)
+      if (
+        focusBefore !== document.activeElement &&
+        document.activeElement !== null &&
+        document.activeElement !== document.body
+      ) {
+        return
+      }
+      const input = document.querySelector<HTMLInputElement>('[data-shortcut-search]')
+      if (input) {
+        input.focus()
+        input.select()
+      }
     })
+  })
+}
+
+export function focusPrimarySearch(): void {
+  const route = parseRoute(window.location.hash)
+  if (route.kind === 'memories') {
+    if (route.memoryId !== null) {
+      navigate(
+        memoriesHref({
+          memoryId: null,
+          page: route.page,
+          projectId: route.projectId,
+          sortBy: route.sortBy,
+          sortOrder: route.sortOrder,
+          importanceMin: route.importanceMin,
+          importanceMax: route.importanceMax,
+          q: route.q,
+          updatedFrom: route.updatedFrom,
+          updatedTo: route.updatedTo,
+        }),
+      )
+      schedulePrimarySearchFocus()
+      return
+    }
+    schedulePrimarySearchFocus()
     return
   }
-  tryFocus()
+
+  navigate(memoriesHref({}))
+  schedulePrimarySearchFocus()
 }
 
 export function useGraphInspectorClear(clearSelection: () => void): void {
@@ -58,6 +86,7 @@ export function useKeyboardShortcuts(handlers: KeyboardShortcutHandlers, enabled
       const target = event.target instanceof Element ? event.target : null
 
       if (event.key === 'Escape') {
+        if (event.defaultPrevented || event.repeat || event.isComposing) return
         if (isContentEditableTrue(target)) {
           if (target instanceof HTMLElement) target.blur()
           return

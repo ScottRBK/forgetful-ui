@@ -593,6 +593,73 @@ export function navigate(href: string): void {
   window.location.hash = href.startsWith('#') ? href.slice(1) : href
 }
 
+/** List URL when Escape closes a resource detail pane; null when not on a detail route. */
+export function detailEscapeHref(route: AppRoute): string | null {
+  switch (route.kind) {
+    case 'memories':
+      if (route.memoryId === null) return null
+      return memoriesHref({
+        memoryId: null,
+        page: route.page,
+        projectId: route.projectId,
+        sortBy: route.sortBy,
+        sortOrder: route.sortOrder,
+        importanceMin: route.importanceMin,
+        importanceMax: route.importanceMax,
+        q: route.q,
+        updatedFrom: route.updatedFrom,
+        updatedTo: route.updatedTo,
+      })
+    case 'entities':
+      if (route.entityId === null) return null
+      return entitiesHref({ page: route.page, entityType: route.entityType })
+    case 'plans':
+      if (route.planId === null) return null
+      if (route.taskId !== null) {
+        return plansHref({
+          page: route.page,
+          projectId: route.projectId,
+          status: route.status,
+          planId: route.planId,
+        })
+      }
+      return plansHref({ page: route.page, projectId: route.projectId, status: route.status })
+    case 'projects':
+      if (route.projectId === null) return null
+      return projectsHref({ page: route.page, status: route.status, repoName: route.repoName })
+    case 'documents':
+      if (route.documentId === null) return null
+      return documentsHref({
+        page: route.page,
+        projectId: route.projectId,
+        documentType: route.documentType,
+      })
+    case 'code':
+      if (route.artifactId === null) return null
+      return codeHref({
+        page: route.page,
+        projectId: route.projectId,
+        language: route.language,
+      })
+    case 'files':
+      if (route.fileId === null) return null
+      return filesHref({
+        page: route.page,
+        projectId: route.projectId,
+        mimeType: route.mimeType,
+      })
+    case 'skills':
+      if (route.skillId === null) return null
+      return skillsHref({
+        page: route.page,
+        projectId: route.projectId,
+        importanceMin: route.importanceMin,
+      })
+    default:
+      return null
+  }
+}
+
 function subscribe(callback: () => void): () => void {
   window.addEventListener('hashchange', callback)
   return () => window.removeEventListener('hashchange', callback)

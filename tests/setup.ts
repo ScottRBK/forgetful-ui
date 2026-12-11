@@ -1,15 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 import { cleanup } from '@testing-library/react'
-import { afterEach, beforeAll, beforeEach, vi } from 'vitest'
-
-beforeAll(() => {
-  class ResizeObserverMock {
-    observe(): void {}
-    unobserve(): void {}
-    disconnect(): void {}
-  }
-  vi.stubGlobal('ResizeObserver', ResizeObserverMock)
-})
+import { afterEach, beforeEach } from 'vitest'
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/#/memories')

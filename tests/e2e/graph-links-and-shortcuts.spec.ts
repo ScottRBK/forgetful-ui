@@ -93,7 +93,9 @@ async function installReadOnlyApi(page: import('@playwright/test').Page) {
       return
     }
     if (url.pathname === '/api/v1/projects') {
-      await route.fulfill(json({ projects: [], total: 0, limit: 20, offset: 0 }))
+      const limit = Number(url.searchParams.get('limit') ?? 20)
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      await route.fulfill(json({ projects: [], total: 0, limit, offset }))
       return
     }
     if (url.pathname === '/api/v1/memories/101') {
@@ -119,6 +121,33 @@ async function installReadOnlyApi(page: import('@playwright/test').Page) {
       )
       return
     }
+    if (url.pathname === '/api/v1/entities') {
+      const limit = Number(url.searchParams.get('limit') ?? 20)
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      await route.fulfill(
+        json({
+          entities: [
+            {
+              id: 9,
+              name: 'Synthetic entity',
+              entity_type: 'System',
+            },
+          ],
+          total: 1,
+          limit,
+          offset,
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/entities/9/memories') {
+      await route.fulfill(json({ memory_ids: [], count: 0, memories: [] }))
+      return
+    }
+    if (url.pathname === '/api/v1/entities/9/relationships') {
+      await route.fulfill(json({ relationships: [], total: 0 }))
+      return
+    }
     await route.fulfill(json({ error: 'Unexpected test request' }, 500))
   })
 }
@@ -136,6 +165,7 @@ test('graph entity cross-link navigates to Entities', async ({ page }) => {
   )
   await page.getByRole('link', { name: 'Open in Entities' }).click()
   await expect(page).toHaveURL(/#\/entities\/9$/)
+  await expect(page.getByRole('heading', { name: 'Synthetic entity', level: 3 })).toBeVisible()
   expect(requests.every((method) => method === 'GET')).toBe(true)
 })
 

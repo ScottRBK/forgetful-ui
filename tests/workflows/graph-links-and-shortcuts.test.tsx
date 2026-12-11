@@ -1,10 +1,10 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import type { GraphNodeRecord } from '../../src/api/types'
 import { graphNodeHref } from '../../src/lib/graphNodeLinks'
-import { installFetchStub, jsonResponse } from '../helpers/fetchStub'
+import { installFetchStub, jsonResponse, pagedResponse } from '../helpers/fetchStub'
 import { memory, subgraph } from '../helpers/synthetic'
 
 vi.mock('../../src/components/GraphCanvas', () => ({
@@ -79,7 +79,7 @@ function focusedGraphStubs(extra: { match: string; handler: () => Response }[] =
     },
     {
       match: '/api/v1/projects',
-      handler: () => jsonResponse({ projects: [], total: 0, limit: 20, offset: 0 }),
+      handler: (request) => pagedResponse([], request, 'projects'),
     },
     {
       match: '/api/v1/memories/101',
@@ -158,7 +158,7 @@ describe('Graph node cross-links and Escape', () => {
       },
       {
         match: '/api/v1/projects',
-        handler: () => jsonResponse({ projects: [], total: 0, limit: 20, offset: 0 }),
+        handler: (request) => pagedResponse([], request, 'projects'),
       },
       {
         match: '/api/v1/memories/101',
@@ -216,6 +216,10 @@ describe('Graph node cross-links and Escape', () => {
           }),
       },
       {
+        match: '/api/v1/projects',
+        handler: (request) => pagedResponse([], request, 'projects'),
+      },
+      {
         match: '/api/v1/plans/4',
         handler: () =>
           jsonResponse({
@@ -228,21 +232,20 @@ describe('Graph node cross-links and Escape', () => {
       },
       {
         match: '/api/v1/tasks',
-        handler: () =>
-          jsonResponse({
-            tasks: [
+        handler: (request) =>
+          pagedResponse(
+            [
               {
                 id: 21,
                 plan_id: 4,
-                description: 'Synthetic task',
-                state: 'pending',
-                priority: 1,
+                title: 'Synthetic task',
+                state: 'todo',
+                priority: 'P1',
               },
             ],
-            total: 1,
-            limit: 20,
-            offset: 0,
-          }),
+            request,
+            'tasks',
+          ),
       },
       {
         match: '/api/v1/tasks/21',
@@ -250,20 +253,20 @@ describe('Graph node cross-links and Escape', () => {
           jsonResponse({
             id: 21,
             plan_id: 4,
+            title: 'Synthetic task',
             description: 'Synthetic task detail',
-            state: 'pending',
-            priority: 1,
+            state: 'todo',
+            priority: 'P1',
           }),
       },
       {
         match: '/api/v1/plans',
-        handler: () =>
-          jsonResponse({
-            plans: [{ id: 4, goal: 'Synthetic plan', status: 'active', task_count: 1 }],
-            total: 1,
-            limit: 20,
-            offset: 0,
-          }),
+        handler: (request) =>
+          pagedResponse(
+            [{ id: 4, goal: 'Synthetic plan', status: 'active', task_count: 1 }],
+            request,
+            'plans',
+          ),
       },
     ])
 
@@ -273,6 +276,8 @@ describe('Graph node cross-links and Escape', () => {
     const user = userEvent.setup()
     await user.keyboard('{Escape}')
     expect(window.location.hash).toBe('#/plans/4')
+    const board = await screen.findByLabelText('Task board')
+    expect(within(board).getByRole('link', { name: /Synthetic task/ })).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
     expect(window.location.hash).toBe('#/plans')
@@ -304,7 +309,7 @@ describe('Search keyboard shortcut', () => {
       },
       {
         match: '/api/v1/projects',
-        handler: () => jsonResponse({ projects: [], total: 0, limit: 20, offset: 0 }),
+        handler: (request) => pagedResponse([], request, 'projects'),
       },
       {
         match: '/api/v1/memories',
@@ -325,7 +330,53 @@ describe('Search keyboard shortcut', () => {
     await user.click(document.body)
     await user.keyboard('/')
 
-    expect(screen.getByLabelText('Search memories')).toHaveFocus()
+    await waitFor(() => {
+      expect(screen.getByLabelText('Search memories')).toHaveFocus()
+    })
+  })
+
+  it('keeps memory list filters when / is pressed on a memory detail', async () => {
+    window.history.replaceState(null, '', '/#/memories/101?page=2&q=alpha&project=7')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/api/v1/projects',
+        handler: (request) => pagedResponse([], request, 'projects'),
+      },
+      {
+        match: '/api/v1/memories/101',
+        handler: () => jsonResponse(memory(101, { title: 'Filtered memory' })),
+      },
+      {
+        match: '/api/v1/memories',
+        handler: () =>
+          jsonResponse({
+            memories: [memory(101, { title: 'Filtered memory' })],
+            total: 1,
+            limit: 20,
+            offset: 20,
+          }),
+      },
+    ])
+
+    render(<App />)
+    await screen.findByRole('heading', { name: 'Filtered memory', level: 2 })
+
+    const user = userEvent.setup()
+    await user.click(document.body)
+    await user.keyboard('/')
+
+    const listQuery = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+    expect(listQuery.get('page')).toBe('2')
+    expect(listQuery.get('q')).toBe('alpha')
+    expect(listQuery.get('project')).toBe('7')
+    await waitFor(() => {
+      expect(screen.getByLabelText('Search memories')).toHaveFocus()
+    })
   })
 
   it('does not hijack / while typing in the search input', async () => {
@@ -338,7 +389,7 @@ describe('Search keyboard shortcut', () => {
       },
       {
         match: '/api/v1/projects',
-        handler: () => jsonResponse({ projects: [], total: 0, limit: 20, offset: 0 }),
+        handler: (request) => pagedResponse([], request, 'projects'),
       },
       {
         match: '/api/v1/memories',
