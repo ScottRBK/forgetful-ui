@@ -1,7 +1,8 @@
 # Forgetful UI prototype requirements
 
 Status: The read-only pages are implemented, including the Plan Kanban board and bounded list
-pagination. Login and Sessions remain deferred. Use npm and the test tools listed under Validation.
+pagination. Writes are now in scope, starting with memories; see Write mode. Login and Sessions
+remain deferred. Use npm and the test tools listed under Validation.
 
 Minimum supported backend: Forgetful v0.8.0. The seven resource list endpoints return bounded
 pages and paging metadata from that release. Older responses without metadata are rejected; the
@@ -177,7 +178,8 @@ Memories behaviour and the focused Graph workflow must remain intact.
   pending, and label the displayed data as previous. Show failures clearly, allow retries, and
   prevent older responses from replacing newer data. Do not add automatic polling or live
   subscriptions.
-- Keep all operations read-only. Do not add card dragging, state changes, edits, or create controls.
+- This board slice is read-only: no card dragging, state changes, edits, or create controls.
+  Board writes, when added, follow Write mode.
 - Keep horizontal scrolling inside the board on small screens, not on the whole page. Long names
   and task text must remain readable inside their panels.
 - Preserve optional-feature and access-denial handling. No backend changes or new dependencies
@@ -240,6 +242,17 @@ means unknown, not disabled. Feature availability does not grant permission.
 The `activity_stream` capability describes streaming, not access to stored history. Timeline must
 still be able to query the paginated Activity endpoint when streaming is disabled.
 
+## Write mode
+
+The read-only phase is complete. Writes are now in scope, starting with memories.
+
+- Show write controls only when capability discovery advertises `rest_writes: true`. A missing
+  flag, `false`, or a failed discovery request means read-only.
+- Keep validation, ownership checks, and write plugins in Forgetful. Show the server's rejection
+  reason, and do not report a write as done until the server confirms it.
+- Tests never write to the live knowledge base. Write tests use stubbed responses or isolated test
+  data.
+
 ## API connection and routing
 
 The development backend is `http://127.0.0.1:8022` by default.
@@ -289,7 +302,9 @@ state is acceptable, but it must not cause hidden screens to keep fetching data.
 
 Production login and authentication design are deferred. Basic handling of real data still applies:
 
-- Bind the development server to loopback. This prototype is not for public deployment.
+- Bind the development server to loopback by default. Binding to another address must be an
+  explicit opt-in, because the development proxy then exposes the connected instance to that
+  network. This prototype is not for public deployment.
 - Do not disable or bypass authentication on the connected Forgetful instance.
 - If the instance requires unsupported authentication, report that clearly and stop making requests.
 - Do not put credentials or provider secrets in browser configuration, URLs, or source files.
@@ -353,3 +368,4 @@ Future voice support and production packaging need no implementation in this moc
   canvas highlighting, and a documented #221 partial-memory-link exception.
 - [x] Distinguish Plan and Entity colours, and add local Memory/Project visibility toggles with
   URL persistence while keeping core summary pages loaded.
+- [ ] Opt-in write mode for memories, gated by the `rest_writes` capability.
