@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test'
-import { resolveDevServerAddress } from './uiAddress'
+import { resolveDevServerAddress, shouldReuseDevServer } from './uiAddress'
 
-const { baseURL } = resolveDevServerAddress()
+const { baseURL } = resolveDevServerAddress('development')
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -19,7 +19,7 @@ export default defineConfig({
   webServer: {
     command: 'npm run dev',
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: shouldReuseDevServer(),
     timeout: 120_000,
   },
   projects: [

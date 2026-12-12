@@ -68,9 +68,7 @@ npx playwright install firefox
 Inside the Nix shell the browser comes from the store, and `PLAYWRIGHT_BROWSERS_PATH` points at
 it, so that download is neither needed nor possible there.
 
-Playwright starts its own development server on the configured address (default `127.0.0.1:5174`)
-when nothing is listening, and reuses an existing one locally. No need to stop a manual
-`npm run dev` first; set `FORGETFUL_UI_HOST`/`FORGETFUL_UI_PORT` for both when using custom values.
+Playwright starts its own development server on the configured development address (default `127.0.0.1:5174`) and does not reuse a running server unless `PLAYWRIGHT_REUSE_DEV_SERVER=1` is set. A busy port fails fast instead of silently testing whatever is listening; set `FORGETFUL_UI_HOST`/`FORGETFUL_UI_PORT` for both when using custom values, and opt in to reuse only to run alongside a manual `npm run dev` from the same checkout.
 
 ## Routing and API
 
