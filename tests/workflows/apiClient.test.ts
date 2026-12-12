@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  ACCESS_DENIED_EVENT,
   ApiError,
   apiRoot,
   deploymentPrefix,
@@ -11,6 +12,9 @@ import {
   TaskConflictError,
   transitionTask,
   transitionTaskWithRetry,
+  updateMemory,
+  WRITE_DISABLED_EVENT,
+  WRITES_DISABLED_MESSAGE,
 } from '../../src/api/client'
 import type { GraphNodeType } from '../../src/api/types'
 import { installFetchStub, jsonResponse } from '../helpers/fetchStub'
@@ -103,6 +107,93 @@ describe('API client', () => {
 
     await getNodeDetail(type, id)
     expect(fetcher.requests[0]?.url.pathname).toBe(path)
+  })
+})
+
+describe('Write failure reporting', () => {
+  it('shows each validation failure with its field instead of a bare 400', async () => {
+    installFetchStub([
+      {
+        match: '/api/v1/memories/101',
+        handler: () =>
+          jsonResponse(
+            {
+              error: [
+                { loc: ['content'], msg: 'String too short', type: 'string_too_short' },
+                { loc: ['title'], msg: 'String too long (got 500)', type: 'string_too_long' },
+              ],
+            },
+            400,
+          ),
+      },
+    ])
+
+    const caught = await updateMemory(101, { title: 'x' }).catch((error: unknown) => error)
+    expect(caught).toBeInstanceOf(ApiError)
+    expect((caught as ApiError).status).toBe(400)
+    expect((caught as Error).message).toBe(
+      'content: String too short; title: String too long (got 500)',
+    )
+  })
+
+  it('lowers the write gate instead of blocking the app when writes are disabled', async () => {
+    const lowered: Event[] = []
+    const blocked: Event[] = []
+    const onLowered = (event: Event): void => {
+      lowered.push(event)
+    }
+    const onBlocked = (event: Event): void => {
+      blocked.push(event)
+    }
+    window.addEventListener(WRITE_DISABLED_EVENT, onLowered)
+    window.addEventListener(ACCESS_DENIED_EVENT, onBlocked)
+    try {
+      installFetchStub([
+        {
+          match: '/api/v1/memories/101',
+          handler: () => jsonResponse({ error: WRITES_DISABLED_MESSAGE }, 403),
+        },
+      ])
+
+      const caught = await updateMemory(101, { title: 'x' }).catch((error: unknown) => error)
+      expect(caught).toBeInstanceOf(ApiError)
+      expect((caught as Error).message).toBe(WRITES_DISABLED_MESSAGE)
+      expect(lowered).toHaveLength(1)
+      expect(blocked).toHaveLength(0)
+    } finally {
+      window.removeEventListener(WRITE_DISABLED_EVENT, onLowered)
+      window.removeEventListener(ACCESS_DENIED_EVENT, onBlocked)
+    }
+  })
+
+  it('keeps global handling for a genuine access denial', async () => {
+    const lowered: Event[] = []
+    const blocked: Event[] = []
+    const onLowered = (event: Event): void => {
+      lowered.push(event)
+    }
+    const onBlocked = (event: Event): void => {
+      blocked.push(event)
+    }
+    window.addEventListener(WRITE_DISABLED_EVENT, onLowered)
+    window.addEventListener(ACCESS_DENIED_EVENT, onBlocked)
+    try {
+      installFetchStub([
+        {
+          match: '/api/v1/memories/101',
+          handler: () => jsonResponse({ error: 'Forbidden' }, 403),
+        },
+      ])
+
+      const caught = await updateMemory(101, { title: 'x' }).catch((error: unknown) => error)
+      expect(caught).toBeInstanceOf(ApiError)
+      expect((caught as Error).message).toBe('Forbidden')
+      expect(lowered).toHaveLength(0)
+      expect(blocked).toHaveLength(1)
+    } finally {
+      window.removeEventListener(WRITE_DISABLED_EVENT, onLowered)
+      window.removeEventListener(ACCESS_DENIED_EVENT, onBlocked)
+    }
   })
 })
 
