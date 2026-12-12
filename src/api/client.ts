@@ -32,6 +32,13 @@ import type {
 
 export const ACCESS_DENIED_EVENT = 'forgetful:access-denied'
 
+/** Fired when the instance refuses a write because REST writes are disabled.
+ *  The app lowers the write gate on this instead of replacing the screen. */
+export const WRITE_DISABLED_EVENT = 'forgetful:write-disabled'
+
+/** Exact refusal the server sends while REST_WRITES_ENABLED is false. */
+export const WRITES_DISABLED_MESSAGE = 'Writes are disabled on this instance'
+
 export interface AccessDeniedDetail {
   status: 401 | 403
 }
@@ -44,6 +51,13 @@ export class ApiError extends Error {
     this.name = 'ApiError'
     this.status = status
   }
+}
+
+/** Whether the error is the instance refusing a write while REST writes are disabled. */
+export function isWritesDisabledError(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.status === 403 && error.message === WRITES_DISABLED_MESSAGE
+  )
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -67,6 +81,38 @@ export function apiRoot(pathname = window.location.pathname): string {
 
 type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
 
+/** One FastAPI/Pydantic validation failure: `loc` names the field, `msg` says why. */
+interface ValidationFailure {
+  loc?: unknown
+  msg?: unknown
+}
+
+function formatValidationError(error: unknown): string | null {
+  if (typeof error === 'string') return error === '' ? null : error
+  if (Array.isArray(error)) {
+    const parts: string[] = []
+    for (const item of error as ValidationFailure[]) {
+      if (typeof item === 'string') {
+        if (item !== '') parts.push(item)
+        continue
+      }
+      if (item !== null && typeof item === 'object') {
+        const loc = Array.isArray(item.loc) ? item.loc.map(String).join('.') : null
+        const msg = typeof item.msg === 'string' ? item.msg : null
+        if (loc && msg) parts.push(`${loc}: ${msg}`)
+        else if (msg) parts.push(msg)
+        else parts.push(JSON.stringify(item))
+      }
+    }
+    return parts.length > 0 ? parts.join('; ') : null
+  }
+  return null
+}
+
+function extractMessage(body: { error?: unknown; detail?: unknown }): string | null {
+  return formatValidationError(body.error) ?? formatValidationError(body.detail)
+}
+
 async function requestJson<T>(
   method: RequestMethod,
   url: string,
@@ -84,21 +130,25 @@ async function requestJson<T>(
   })
 
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
+    let message = `Request failed with status ${response.status}`
+    let serverMessage: string | null = null
+    try {
+      const body = (await response.json()) as { error?: unknown; detail?: unknown }
+      serverMessage = extractMessage(body)
+      if (serverMessage !== null) message = serverMessage
+    } catch {
+      // Keep the status-based message when the body is not JSON.
+    }
+    if (response.status === 403 && serverMessage === WRITES_DISABLED_MESSAGE) {
+      // The instance disabled REST writes. Lower the write gate instead of
+      // replacing the app: the draft and the screen stay exactly as they were.
+      window.dispatchEvent(new Event(WRITE_DISABLED_EVENT))
+    } else if (response.status === 401 || response.status === 403) {
       window.dispatchEvent(
         new CustomEvent<AccessDeniedDetail>(ACCESS_DENIED_EVENT, {
           detail: { status: response.status },
         }),
       )
-    }
-
-    let message = `Request failed with status ${response.status}`
-    try {
-      const body = (await response.json()) as { error?: unknown; detail?: unknown }
-      if (typeof body.error === 'string') message = body.error
-      else if (typeof body.detail === 'string') message = body.detail
-    } catch {
-      // Keep the status-based message when the body is not JSON.
     }
     throw new ApiError(message, response.status)
   }
@@ -603,8 +653,21 @@ export interface MemoryWriteInput {
   importance?: number
 }
 
+/** One advisory warning on a saved write. The server persists first: warnings never block. */
+export interface PluginWarning {
+  outcome: string
+  message: string
+  code?: string | null
+}
+
+/** One link outcome when a link plugin ran: created, rejected, skipped, removed or noop. */
+export interface MemoryLinkOutcome {
+  target_id: number
+  status: string
+}
+
 interface WriteWarnings {
-  plugin_warnings?: string[]
+  plugin_warnings?: PluginWarning[]
 }
 
 export type MemoryWriteResult = MemoryRecord & WriteWarnings
@@ -647,7 +710,10 @@ export function restoreMemory(
   )
 }
 
-export type LinkResult = { linked_ids: number[] } & WriteWarnings
+export type LinkResult = {
+  linked_ids: number[]
+  link_outcomes?: MemoryLinkOutcome[]
+} & WriteWarnings
 
 export function linkMemories(
   memoryId: number,

@@ -199,7 +199,11 @@ describe('Write mode', () => {
   })
 
   it('confirms an archive, says it can be restored here, and shows plugin warnings', async () => {
-    const warning = 'Near-duplicate of memory #55; consider superseding it instead.'
+    const warning = {
+      outcome: 'warn',
+      message: 'Near-duplicate of memory #55; consider superseding it instead.',
+      code: 'near-duplicate',
+    }
     const fetcher = installFetchStub(
       routes([
         {
@@ -227,7 +231,7 @@ describe('Write mode', () => {
     await user.type(within(confirm).getByLabelText('Reason'), 'Replaced by a newer note')
     await user.click(within(confirm).getByRole('button', { name: 'Mark obsolete' }))
 
-    expect(await screen.findByText(warning)).toBeInTheDocument()
+    expect(await screen.findByText(warning.message)).toBeInTheDocument()
     const deletes = fetcher.requests.filter((request) => request.method === 'DELETE')
     expect(deletes).toHaveLength(1)
     expect(deletes[0]?.url.pathname).toBe('/api/v1/memories/101')
@@ -260,7 +264,10 @@ describe('Write mode', () => {
       {
         match: '/api/v1/memories/101/restore',
         handler: () =>
-          jsonResponse({ success: true, plugin_warnings: ['Restored with a warning.'] }),
+          jsonResponse({
+            success: true,
+            plugin_warnings: [{ outcome: 'warn', message: 'Restored with a warning.', code: null }],
+          }),
       },
     ])
 

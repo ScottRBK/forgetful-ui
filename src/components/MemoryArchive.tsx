@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react'
-import { markMemoryObsolete, restoreMemory } from '../api/client'
+import {
+  isWritesDisabledError,
+  markMemoryObsolete,
+  type PluginWarning,
+  restoreMemory,
+} from '../api/client'
 import type { MemoryRecord } from '../api/types'
 import { PluginWarnings, WriteError } from './WriteFeedback'
 
@@ -7,14 +12,26 @@ type ArchiveState =
   | { status: 'idle' }
   | { status: 'confirm' }
   | { status: 'archiving' }
-  | { status: 'archived'; warnings: string[] }
+  | { status: 'archived'; warnings: PluginWarning[] }
   | { status: 'error'; message: string }
 
 type RestoreState =
   | { status: 'idle' }
   | { status: 'restoring' }
-  | { status: 'restored'; warnings: string[] }
+  | { status: 'restored'; warnings: PluginWarning[] }
   | { status: 'error'; message: string }
+
+function parseSupersededBy(value: string): { valid: boolean; id: number | null } {
+  const raw = value.trim()
+  if (raw === '') return { valid: true, id: null }
+  // Only an empty field means "no replacement". Anything else must be a plain
+  // memory id: Number('12x') is NaN and must not silently become null, which
+  // would archive without the replacement the author typed.
+  if (!/^\d+$/.test(raw)) return { valid: false, id: null }
+  const id = Number(raw)
+  if (!Number.isSafeInteger(id) || id <= 0) return { valid: false, id: null }
+  return { valid: true, id }
+}
 
 /**
  * Marks a memory obsolete with a reason and an optional superseding memory, and
@@ -24,9 +41,11 @@ type RestoreState =
 export function MemoryArchive({
   memory,
   onChanged,
+  onWriteRefused,
 }: {
   memory: MemoryRecord
   onChanged: () => void
+  onWriteRefused: () => void
 }) {
   const [state, setState] = useState<ArchiveState>({ status: 'idle' })
   const [restoreState, setRestoreState] = useState<RestoreState>({ status: 'idle' })
@@ -41,20 +60,17 @@ export function MemoryArchive({
   }, [memory.is_obsolete])
 
   async function archive(): Promise<void> {
-    const superseded = supersededBy.trim()
-    const supersededId = superseded === '' ? null : Number(superseded)
+    const { id: supersededId } = parseSupersededBy(supersededBy)
     setState({ status: 'archiving' })
     try {
       const result = await markMemoryObsolete(memory.id, {
         reason: reason.trim(),
-        superseded_by:
-          supersededId !== null && Number.isInteger(supersededId) && supersededId > 0
-            ? supersededId
-            : null,
+        superseded_by: supersededId,
       })
       setState({ status: 'archived', warnings: result.plugin_warnings ?? [] })
       onChanged()
     } catch (error) {
+      if (isWritesDisabledError(error)) onWriteRefused()
       setState({
         status: 'error',
         message: error instanceof Error ? error.message : 'The archive failed.',
@@ -69,6 +85,7 @@ export function MemoryArchive({
       setRestoreState({ status: 'restored', warnings: result.plugin_warnings ?? [] })
       onChanged()
     } catch (error) {
+      if (isWritesDisabledError(error)) onWriteRefused()
       setRestoreState({
         status: 'error',
         message: error instanceof Error ? error.message : 'The restore failed.',
@@ -100,7 +117,9 @@ export function MemoryArchive({
           )}
         </div>
         {state.status === 'archived' && <PluginWarnings warnings={state.warnings} />}
-        {restoreState.status === 'error' && <WriteError message={restoreState.message} />}
+        {restoreState.status === 'error' && (
+          <WriteError message={restoreState.message} hint="The memory is still archived." />
+        )}
         {restoreState.status === 'restored' && <PluginWarnings warnings={restoreState.warnings} />}
       </div>
     )
@@ -130,7 +149,8 @@ export function MemoryArchive({
   }
 
   const busy = state.status === 'archiving'
-  const canConfirm = reason.trim().length > 0 && !busy
+  const superseded = parseSupersededBy(supersededBy)
+  const canConfirm = reason.trim().length > 0 && superseded.valid && !busy
 
   return (
     <form
@@ -166,6 +186,11 @@ export function MemoryArchive({
           inputMode="numeric"
         />
       </label>
+      {!superseded.valid && (
+        <p className="mt-1 text-[11px] text-danger-ink" role="alert">
+          Superseded by must be a memory id, such as 12. Leave it empty for no replacement.
+        </p>
+      )}
       <div className="mt-3 flex items-center gap-2">
         <button
           type="submit"
@@ -184,7 +209,12 @@ export function MemoryArchive({
         </button>
       </div>
 
-      {state.status === 'error' && <WriteError message={state.message} />}
+      {state.status === 'error' && (
+        <WriteError
+          message={state.message}
+          hint="The memory was not archived. Your reason is still in the form."
+        />
+      )}
     </form>
   )
 }

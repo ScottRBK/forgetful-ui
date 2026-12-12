@@ -12,7 +12,18 @@ const STORAGE_KEY = 'forgetful-ui.write-mode'
 const CHANGE_EVENT = 'forgetful-ui:write-mode-change'
 const OPTED_OUT = 'off'
 
+// The choice is also kept for this session. When the store throws (private
+// browsing, a blocked store), the in-memory copy is the only record, and
+// without it turning writes off would silently do nothing.
+let sessionOptedOut: boolean | null = null
+
+/** Clears the in-memory choice. Tests use it so one case cannot opt another out. */
+export function resetSessionWriteMode(): void {
+  sessionOptedOut = null
+}
+
 function readOptedOut(): boolean {
+  if (sessionOptedOut !== null) return sessionOptedOut
   try {
     return window.localStorage.getItem(STORAGE_KEY) === OPTED_OUT
   } catch {
@@ -24,8 +35,11 @@ function readOptedOut(): boolean {
 export function setWriteMode(enabled: boolean): void {
   try {
     window.localStorage.setItem(STORAGE_KEY, enabled ? 'on' : OPTED_OUT)
+    sessionOptedOut = null
   } catch {
-    // Private browsing or a blocked store leaves the preference unchanged.
+    // Private browsing or a blocked store: keep the choice in memory for the
+    // session since it cannot be persisted.
+    sessionOptedOut = !enabled
   }
   window.dispatchEvent(new Event(CHANGE_EVENT))
 }

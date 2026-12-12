@@ -67,7 +67,9 @@ function DetailPane({
   route,
   onRetry,
   onMemoryChanged,
+  onWriteRefused,
   writesAdvertised,
+  writeLocked,
 }: {
   state: DetailState
   projects: ProjectRecord[]
@@ -75,7 +77,9 @@ function DetailPane({
   route: MemoryRoute
   onRetry: () => void
   onMemoryChanged: () => void
+  onWriteRefused: () => void
   writesAdvertised: boolean
+  writeLocked: boolean
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const projectNames = useMemo(
@@ -259,11 +263,25 @@ function DetailPane({
         </DetailField>
       </dl>
 
-      {writeMode && (
+      {(writeMode || writeLocked) && (
         <section className="mt-4 space-y-3" aria-label="Write actions">
-          <MemoryEditor memory={memory} onSaved={onMemoryChanged} />
-          <MemoryLinks memory={memory} onChanged={onMemoryChanged} />
-          <MemoryArchive memory={memory} onChanged={onMemoryChanged} />
+          {writeLocked && !writeMode && (
+            <p className="rounded border border-copper/25 bg-copper-soft/60 p-2 text-[11px] leading-relaxed text-copper">
+              Writes are disabled on this instance. The forms below kept your work; sending it was
+              refused.
+            </p>
+          )}
+          <MemoryEditor memory={memory} onSaved={onMemoryChanged} onWriteRefused={onWriteRefused} />
+          <MemoryLinks
+            memory={memory}
+            onChanged={onMemoryChanged}
+            onWriteRefused={onWriteRefused}
+          />
+          <MemoryArchive
+            memory={memory}
+            onChanged={onMemoryChanged}
+            onWriteRefused={onWriteRefused}
+          />
         </section>
       )}
     </div>
@@ -320,6 +338,10 @@ export function MemoriesScreen({
   const [detailState, setDetailState] = useState<DetailState>({ status: 'idle' })
   const projectOptions = useProjectOptions()
   const [refreshToken, setRefreshToken] = useState(0)
+  // A memory whose write was refused after the instance disabled writes keeps
+  // its forms mounted: the gate lowers everywhere else, but this detail holds
+  // the refusal error and the draft that produced it.
+  const [refusedId, setRefusedId] = useState<number | null>(null)
   const [searchInput, setSearchInput] = useState(route.q ?? '')
   const [updatedFromInput, setUpdatedFromInput] = useState(
     route.updatedFrom ? isoToDatetimeLocalValue(route.updatedFrom) : '',
@@ -419,7 +441,15 @@ export function MemoriesScreen({
     const controller = new AbortController()
     let active = true
 
-    setDetailState({ status: 'loading', memoryId })
+    // A refresh of the same memory (after a save, link or archive) keeps the
+    // ready record on screen while the refetch runs. Resetting to loading
+    // here unmounts all three write forms, which drops "Saved." status and
+    // warnings and discards an unsaved editor draft when you add a link.
+    setDetailState((previous) => {
+      if (previous.status === 'ready' && previous.memoryId === memoryId) return previous
+      if (previous.status === 'loading' && previous.memoryId === memoryId) return previous
+      return { status: 'loading', memoryId }
+    })
     getMemory(memoryId, controller.signal)
       .then((memory) => {
         if (!active || controller.signal.aborted) return
@@ -1077,7 +1107,11 @@ export function MemoriesScreen({
           route={route}
           onRetry={retry}
           onMemoryChanged={retry}
+          onWriteRefused={() => {
+            if (route.memoryId !== null) setRefusedId(route.memoryId)
+          }}
           writesAdvertised={writesAdvertised}
+          writeLocked={refusedId !== null && refusedId === route.memoryId}
         />
       </aside>
     </div>

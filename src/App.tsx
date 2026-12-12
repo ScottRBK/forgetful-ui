@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { WRITE_DISABLED_EVENT } from './api/client'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
 import { WriteModeBanner } from './components/WriteModeBanner'
@@ -164,20 +165,27 @@ function CheckingPanel() {
 export default function App() {
   const route = useHashRoute()
   const connection: ConnectionState = useConnection()
-  const capabilityRoute =
-    route.kind === 'memories' ||
-    route.kind === 'dashboard' ||
-    route.kind === 'plans' ||
-    route.kind === 'files' ||
-    route.kind === 'skills' ||
-    route.kind === 'graph'
+  // Discovery is instance-wide: the banner, the header toggle and the sidebar
+  // read the same ceiling on every screen. Gating the fetch by route dropped
+  // the write indicator on Projects, Documents, Code, Entities and Timeline,
+  // then brought it back on Memories with no user action.
   const capabilityConnection =
     connection.status !== 'auth-required' && connection.status !== 'access-blocked'
-  const capabilities = useCapabilities(capabilityRoute && capabilityConnection)
+  const capabilities = useCapabilities(capabilityConnection)
   // Fail closed: only an explicit true in discovery lets write controls appear.
   // The discovery key is rest_writes, not writes: the document describes the
   // whole instance and the flag gates REST only.
-  const writesAdvertised = featureState(capabilities.state, 'restWrites') === 'enabled'
+  // A refused write latches the gate closed for the session: while the
+  // instance disables REST writes, every screen stays read-only instead of
+  // replacing the app with an access error and losing the draft.
+  const [writesDisabled, setWritesDisabled] = useState(false)
+  useEffect(() => {
+    const onWritesDisabled = (): void => setWritesDisabled(true)
+    window.addEventListener(WRITE_DISABLED_EVENT, onWritesDisabled)
+    return () => window.removeEventListener(WRITE_DISABLED_EVENT, onWritesDisabled)
+  }, [])
+  const writesAdvertised =
+    featureState(capabilities.state, 'restWrites') === 'enabled' && !writesDisabled
   const details = screenDetails(route)
   useEffect(() => {
     document.title = `${details.title} · Forgetful`

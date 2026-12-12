@@ -1,5 +1,9 @@
-/** Plugin warnings returned alongside a successful write. */
-export function PluginWarnings({ warnings }: { warnings: string[] }) {
+import type { PluginWarning } from '../api/client'
+
+/** Plugin warnings returned alongside a successful write. Objects, not strings:
+ *  the server sends `{outcome, message, code}` and rendering the object itself
+ *  crashes React after the change was already persisted. */
+export function PluginWarnings({ warnings }: { warnings: PluginWarning[] }) {
   if (warnings.length === 0) return null
   return (
     <div className="mt-2 rounded border border-copper/25 bg-copper-soft/60 p-2" role="status">
@@ -8,8 +12,11 @@ export function PluginWarnings({ warnings }: { warnings: string[] }) {
       </p>
       <ul className="mt-1 space-y-1">
         {warnings.map((warning) => (
-          <li key={warning} className="text-[11px] leading-relaxed text-ink-soft">
-            {warning}
+          <li
+            key={`${warning.outcome}-${warning.message}-${warning.code ?? 'no-code'}`}
+            className="text-[11px] leading-relaxed text-ink-soft"
+          >
+            {warning.message}
           </li>
         ))}
       </ul>
@@ -17,14 +24,13 @@ export function PluginWarnings({ warnings }: { warnings: string[] }) {
   )
 }
 
-/** A failed write. The message comes from the server, including plugin rejections. */
-export function WriteError({ message }: { message: string }) {
+/** A failed write. The hint must match the action: only the editor keeps field
+ *  edits in a form, while an unlink or a restore has no form to keep them in. */
+export function WriteError({ message, hint }: { message: string; hint?: string }) {
   return (
     <div className="mt-2 rounded border border-danger-soft bg-danger-soft/60 p-2" role="alert">
       <p className="text-[11px] leading-relaxed text-danger-ink">{message}</p>
-      <p className="mt-1 text-[10px] leading-relaxed text-muted">
-        Nothing was changed. Your edits are still in the form.
-      </p>
+      {hint !== undefined && <p className="mt-1 text-[10px] leading-relaxed text-muted">{hint}</p>}
     </div>
   )
 }
