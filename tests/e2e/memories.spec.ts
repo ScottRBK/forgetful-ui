@@ -1017,3 +1017,103 @@ test('memory search and title sort round-trip through the URL', async ({ page })
   expect(hash).toContain('sort=title')
   await expect(page.getByRole('link', { name: 'Synthetic title sort row' })).toBeVisible()
 })
+
+test('write mode follows the server ceiling and keeps the draft after a rejected save', async ({
+  page,
+}) => {
+  const detail = {
+    id: 2001,
+    title: 'Synthetic write target',
+    content: 'Original content for the browser test.',
+    context: null,
+    keywords: [],
+    tags: [],
+    importance: 5,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-02T00:00:00Z',
+    project_ids: [7],
+    linked_memory_ids: [],
+    document_ids: [],
+    code_artifact_ids: [],
+    file_ids: [],
+    skill_ids: [],
+    is_obsolete: false,
+  }
+  const writes: string[] = []
+
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/.well-known', (route) =>
+    route.fulfill(
+      json({
+        schema_version: 1,
+        capabilities: {
+          planning: true,
+          skills: true,
+          files: true,
+          activity_stream: false,
+          rest_writes: true,
+        },
+      }),
+    ),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    const method = route.request().method()
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/projects') {
+      await route.fulfill(
+        json({
+          projects: [{ id: 7, name: 'Synthetic project', project_type: 'development' }],
+          total: 1,
+          limit: 100,
+          offset: 0,
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories') {
+      await route.fulfill(json({ memories: [detail], total: 1, limit: 20, offset: 0 }))
+      return
+    }
+    if (url.pathname === '/api/v1/memories/2001') {
+      if (method === 'GET') {
+        await route.fulfill(json(detail))
+        return
+      }
+      if (method === 'PUT') {
+        writes.push(route.request().postData() ?? '')
+        await route.fulfill(json({ error: 'Write plugin rejected: missing source' }, 400))
+        return
+      }
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.goto('/#/memories/2001')
+  await expect(page.getByRole('heading', { name: detail.title })).toBeVisible()
+
+  // The instance advertises writes and this browser has not opted out, so the
+  // controls are offered. Opting out here removes them again.
+  await expect(page.getByRole('button', { name: 'Write mode on' })).toBeVisible()
+  await expect(page.getByText(/Write mode is on/)).toBeVisible()
+  await page.getByRole('button', { name: 'Write mode on' }).click()
+  await expect(page.getByRole('button', { name: 'Edit memory' })).toHaveCount(0)
+  await expect(page.getByText(/Write mode is on/)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Read-only' }).click()
+  await expect(page.getByText(/Write mode is on/)).toBeVisible()
+
+  await page.getByRole('button', { name: 'Edit memory' }).click()
+  const content = page.getByLabel('Content')
+  await content.fill('Edited in a browser and rejected.')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+
+  await expect(page.getByRole('alert')).toContainText('Write plugin rejected')
+  await expect(content).toHaveValue('Edited in a browser and rejected.')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(writes[0] ?? '{}').content).toBe('Edited in a browser and rejected.')
+})

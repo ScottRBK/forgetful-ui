@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { WRITE_DISABLED_EVENT } from './api/client'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
-import { useCapabilities } from './hooks/useCapabilities'
+import { WriteModeBanner } from './components/WriteModeBanner'
+import { featureState, useCapabilities } from './hooks/useCapabilities'
 import type { ConnectionState } from './hooks/useConnection'
 import { useConnection } from './hooks/useConnection'
 import { nodeFocusLabel } from './lib/graphStyle'
@@ -164,15 +166,27 @@ function CheckingPanel() {
 export default function App() {
   const route = useHashRoute()
   const connection: ConnectionState = useConnection()
-  const capabilityRoute =
-    route.kind === 'dashboard' ||
-    route.kind === 'plans' ||
-    route.kind === 'files' ||
-    route.kind === 'skills' ||
-    route.kind === 'graph'
+  // Discovery is instance-wide: the banner, the header toggle and the sidebar
+  // read the same ceiling on every screen. Gating the fetch by route dropped
+  // the write indicator on Projects, Documents, Code, Entities and Timeline,
+  // then brought it back on Memories with no user action.
   const capabilityConnection =
     connection.status !== 'auth-required' && connection.status !== 'access-blocked'
-  const capabilities = useCapabilities(capabilityRoute && capabilityConnection)
+  const capabilities = useCapabilities(capabilityConnection)
+  // Fail closed: only an explicit true in discovery lets write controls appear.
+  // The discovery key is rest_writes, not writes: the document describes the
+  // whole instance and the flag gates REST only.
+  // A refused write latches the gate closed for the session: while the
+  // instance disables REST writes, every screen stays read-only instead of
+  // replacing the app with an access error and losing the draft.
+  const [writesDisabled, setWritesDisabled] = useState(false)
+  useEffect(() => {
+    const onWritesDisabled = (): void => setWritesDisabled(true)
+    window.addEventListener(WRITE_DISABLED_EVENT, onWritesDisabled)
+    return () => window.removeEventListener(WRITE_DISABLED_EVENT, onWritesDisabled)
+  }, [])
+  const writesAdvertised =
+    featureState(capabilities.state, 'restWrites') === 'enabled' && !writesDisabled
   const details = screenDetails(route)
   useEffect(() => {
     document.title = `${details.title} · Forgetful`
@@ -192,9 +206,15 @@ export default function App() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas md:h-dvh md:flex-row md:overflow-hidden">
-      <Sidebar route={route} graphHref={graphLink} />
+      <Sidebar route={route} graphHref={graphLink} writesAdvertised={writesAdvertised} />
       <div className="flex min-w-0 flex-1 flex-col md:overflow-hidden">
-        <Topbar title={details.title} subtitle={details.subtitle} connection={connection} />
+        <Topbar
+          title={details.title}
+          subtitle={details.subtitle}
+          connection={connection}
+          writesAdvertised={writesAdvertised}
+        />
+        <WriteModeBanner writesAdvertised={writesAdvertised} />
         <main className="min-w-0 flex-1 md:overflow-y-auto">
           {connection.status === 'checking' ? (
             <CheckingPanel />
@@ -203,7 +223,7 @@ export default function App() {
           ) : connection.status === 'access-blocked' ? (
             <AccessBlockedPanel reason={connection.reason} />
           ) : route.kind === 'memories' ? (
-            <MemoriesScreen route={route} />
+            <MemoriesScreen route={route} writesAdvertised={writesAdvertised} />
           ) : route.kind === 'dashboard' ? (
             <Suspense fallback={<ScreenFallback />}>
               <DashboardScreen
