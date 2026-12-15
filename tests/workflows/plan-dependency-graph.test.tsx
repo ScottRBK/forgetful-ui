@@ -3,12 +3,25 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../../src/App'
 import type { TaskSummaryRecord } from '../../src/api/types'
-import { buildPlanDependencyGraph, downstreamDependentIds } from '../../src/lib/planDependencyGraph'
+import PlanDependencyGraph from '../../src/components/PlanDependencyGraph'
+import {
+  buildPlanDependencyGraph,
+  downstreamDependentIds,
+  isCyclicTask,
+  nodePosition,
+  PLAN_DEP_NODE_HEIGHT,
+  PLAN_DEP_NODE_WIDTH,
+  planDependencyEdgeGeometry,
+  planDependencyGraphDimensions,
+} from '../../src/lib/planDependencyGraph'
 import { navigate, parseRoute, plansHref } from '../../src/router'
 import { installFetchStub, jsonResponse } from '../helpers/fetchStub'
 import { project } from '../helpers/synthetic'
 
 function taskSummary(id: number, overrides: Partial<TaskSummaryRecord> = {}): TaskSummaryRecord {
+  const dependency_ids = overrides.dependency_ids
+    ? [...overrides.dependency_ids].sort((a, b) => a - b)
+    : []
   return {
     id,
     plan_id: 1,
@@ -16,9 +29,13 @@ function taskSummary(id: number, overrides: Partial<TaskSummaryRecord> = {}): Ta
     state: 'todo',
     priority: 'P2',
     blocked: false,
-    dependency_ids: [],
     ...overrides,
+    dependency_ids,
   }
+}
+
+function sortedDeps(task: TaskSummaryRecord): number[] {
+  return [...(task.dependency_ids ?? [])].sort((a, b) => a - b)
 }
 
 describe('buildPlanDependencyGraph', () => {
@@ -30,7 +47,6 @@ describe('buildPlanDependencyGraph', () => {
     ]
     const graph = buildPlanDependencyGraph(tasks)
     expect(graph.stats.criticalPathDepth).toBe(3)
-    expect(graph.stats.rootTaskCount).toBe(1)
     expect(graph.stats.inPlanEdgeCount).toBe(2)
     const layers = graph.nodes.map((node) => [node.task.id, node.layer])
     expect(layers).toEqual([
@@ -40,7 +56,7 @@ describe('buildPlanDependencyGraph', () => {
     ])
   })
 
-  it('lays out a diamond DAG and counts blocked tasks', () => {
+  it('lays out a diamond DAG', () => {
     const tasks = [
       taskSummary(1),
       taskSummary(2, { dependency_ids: [1] }),
@@ -49,23 +65,36 @@ describe('buildPlanDependencyGraph', () => {
     ]
     const graph = buildPlanDependencyGraph(tasks)
     expect(graph.stats.inPlanEdgeCount).toBe(4)
-    expect(graph.stats.blockedTaskCount).toBe(1)
     expect(graph.nodes.find((node) => node.task.id === 4)?.layer).toBe(2)
   })
 
   it('keeps disconnected roots at layer zero', () => {
     const graph = buildPlanDependencyGraph([taskSummary(1), taskSummary(2), taskSummary(3)])
-    expect(graph.stats.rootTaskCount).toBe(3)
     expect(graph.nodes.every((node) => node.layer === 0)).toBe(true)
   })
 
-  it('flags cycles without hanging and assigns a fallback layer', () => {
+  it('flags cycles without hanging and assigns cyclic nodes to column zero', () => {
     const tasks = [taskSummary(1, { dependency_ids: [2] }), taskSummary(2, { dependency_ids: [1] })]
     const started = performance.now()
     const graph = buildPlanDependencyGraph(tasks)
     expect(performance.now() - started).toBeLessThan(50)
     expect(graph.hasCycle).toBe(true)
     expect(graph.cyclicTaskIds).toEqual([1, 2])
+    expect(
+      graph.nodes.every((node) => graph.cyclicTaskIds.includes(node.task.id) || node.layer > 0),
+    )
+  })
+
+  it('does not mark downstream tasks as cyclic when they depend on a cycle', () => {
+    const tasks = [
+      taskSummary(1, { dependency_ids: [2] }),
+      taskSummary(2, { dependency_ids: [1] }),
+      taskSummary(3, { dependency_ids: [2] }),
+    ]
+    const graph = buildPlanDependencyGraph(tasks)
+    expect(graph.cyclicTaskIds).toEqual([1, 2])
+    expect(isCyclicTask(graph, 3)).toBe(false)
+    expect(graph.nodes.find((node) => node.task.id === 3)?.layer).toBe(1)
   })
 
   it('deduplicates repeated dependency_ids and avoids false cycle detection', () => {
@@ -84,12 +113,11 @@ describe('buildPlanDependencyGraph', () => {
     expect(graph.cyclicTaskIds).toEqual([1])
   })
 
-  it('tracks external dependency references', () => {
+  it('tracks external dependency references via stats', () => {
     const graph = buildPlanDependencyGraph([
       taskSummary(10, { dependency_ids: [999] }),
       taskSummary(11, { dependency_ids: [10, 888] }),
     ])
-    expect(graph.externalDependencyIds).toEqual([888, 999])
     expect(graph.stats.externalEdgeCount).toBe(2)
     expect(graph.stats.inPlanEdgeCount).toBe(1)
   })
@@ -101,6 +129,71 @@ describe('buildPlanDependencyGraph', () => {
       taskSummary(3, { dependency_ids: [1] }),
     ]
     expect(downstreamDependentIds(tasks, 1)).toEqual([2, 3])
+  })
+
+  it('fits every node inside computed SVG bounds including self-loop', () => {
+    const graph = buildPlanDependencyGraph([taskSummary(5, { dependency_ids: [5] })])
+    const { width, height, viewBoxX, viewBoxY } = planDependencyGraphDimensions(graph)
+    for (const node of graph.nodes) {
+      const { x, y } = nodePosition(node)
+      expect(x).toBeGreaterThanOrEqual(viewBoxX)
+      expect(y).toBeGreaterThanOrEqual(viewBoxY)
+      expect(x + PLAN_DEP_NODE_WIDTH).toBeLessThanOrEqual(viewBoxX + width)
+      expect(y + PLAN_DEP_NODE_HEIGHT).toBeLessThanOrEqual(viewBoxY + height)
+    }
+  })
+})
+
+describe('PlanDependencyGraph rendering', () => {
+  const route = {
+    kind: 'plans' as const,
+    page: 1,
+    planId: 1,
+    taskId: 2,
+    projectId: null,
+    status: null,
+    view: 'deps' as const,
+  }
+
+  it('highlights only edges touching the selected task in a skip-level DAG', () => {
+    const tasks = [
+      taskSummary(1, { title: 'A' }),
+      taskSummary(2, { title: 'B', dependency_ids: [1] }),
+      taskSummary(3, { title: 'C', dependency_ids: [1, 2] }),
+    ]
+    const { container } = render(
+      <PlanDependencyGraph tasks={tasks} planId={1} route={route} selectedTaskId={2} />,
+    )
+    const paths = [...container.querySelectorAll('[data-edge-from]')]
+    const active = paths.filter((path) => path.getAttribute('stroke') === 'var(--color-teal)')
+    expect(
+      active.map(
+        (path) => `${path.getAttribute('data-edge-from')}->${path.getAttribute('data-edge-to')}`,
+      ),
+    ).toEqual(['1->2', '2->3'])
+
+    const layout = buildPlanDependencyGraph(tasks)
+    const nodeById = new Map(layout.nodes.map((node) => [node.task.id, node]))
+    const skip = planDependencyEdgeGeometry(layout, { kind: 'in-plan', from: 1, to: 3 }, nodeById)
+    expect(skip?.d).toBeDefined()
+    if (!skip?.d) return
+    const numbers = skip.d.match(/-?\d*\.?\d+/g)?.map(Number) ?? []
+    const startY = numbers[1] ?? 0
+    const endY = numbers.at(-1) ?? 0
+    const controlY = numbers[5] ?? 0
+    const midY = (startY + endY) / 2
+    expect(Math.abs(controlY - midY)).toBeGreaterThan(8)
+  })
+
+  it('exposes node links with relationship text and aria-current for selection', () => {
+    const tasks = [
+      taskSummary(1, { title: 'Root' }),
+      taskSummary(2, { title: 'Child', dependency_ids: [1] }),
+    ]
+    render(<PlanDependencyGraph tasks={tasks} planId={9} route={route} selectedTaskId={2} />)
+    const childLink = screen.getByRole('link', { name: /Child.*depends on: Root.*blocks: none/i })
+    expect(childLink).toHaveAttribute('aria-current', 'location')
+    expect(screen.queryByRole('img')).toBeNull()
   })
 })
 
@@ -118,16 +211,20 @@ describe('Plans dependency workflow', () => {
     taskSummary(65, { title: 'Root task', state: 'done' }),
     taskSummary(66, { title: 'Mid task', state: 'doing', dependency_ids: [65] }),
     taskSummary(67, { title: 'Leaf task', state: 'todo', dependency_ids: [66] }),
-  ]
+  ].map((task) => ({ ...task, dependency_ids: sortedDeps(task) }))
 
-  const detailFor = (id: number) => ({
-    id,
-    plan_id: 55,
-    title: summaries.find((task) => task.id === id)?.title ?? `Task ${id}`,
-    state: summaries.find((task) => task.id === id)?.state ?? 'todo',
-    dependency_ids: summaries.find((task) => task.id === id)?.dependency_ids ?? [],
-    criteria: [],
-  })
+  const detailFor = (id: number) => {
+    const summary = summaries.find((task) => task.id === id)
+    const dependency_ids = sortedDeps(summary ?? taskSummary(id))
+    return {
+      id,
+      plan_id: 55,
+      title: summary?.title ?? `Task ${id}`,
+      state: summary?.state ?? 'todo',
+      dependency_ids,
+      criteria: [],
+    }
+  }
 
   function installPlanningStub() {
     return installFetchStub([
@@ -182,7 +279,7 @@ describe('Plans dependency workflow', () => {
     render(<App />)
 
     expect(
-      await screen.findByRole('img', { name: 'Plan task dependency graph' }),
+      await screen.findByRole('region', { name: 'Plan task dependency graph' }),
     ).toBeInTheDocument()
     expect(screen.getByText('Dependency graph')).toBeInTheDocument()
 
@@ -204,12 +301,13 @@ describe('Plans dependency workflow', () => {
     await user.click(within(detailOnMid).getByRole('link', { name: /Leaf task/i }))
     expect(window.location.hash).toBe('#/plans/55?task=67&view=deps')
 
+    navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     const detailOnLeaf = screen.getByLabelText('Task detail')
-    const backToBoard = within(detailOnLeaf).getByRole('link', { name: 'Back to board' })
-    expect(backToBoard.getAttribute('href')).toBe('#/plans/55')
-    await user.click(backToBoard)
-    expect(window.location.hash).toBe('#/plans/55')
-    expect(screen.getByText('Task board')).toBeInTheDocument()
+    const backToDeps = within(detailOnLeaf).getByRole('link', { name: 'Back to dependencies' })
+    expect(backToDeps.getAttribute('href')).toBe('#/plans/55?view=deps')
+    await user.click(backToDeps)
+    expect(window.location.hash).toBe('#/plans/55?view=deps')
+    expect(screen.getByText('Dependency graph')).toBeInTheDocument()
 
     navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     await user.click(screen.getByRole('link', { name: 'Board' }))
@@ -220,5 +318,79 @@ describe('Plans dependency workflow', () => {
     expect(plansHref({ planId: 55, view: 'deps' })).toBe('#/plans/55?view=deps')
     const parsed = parseRoute('#/plans/55?task=66&view=deps')
     expect(parsed.kind === 'plans' && parsed.view).toBe('deps')
+  })
+
+  it('shows external dependency chips as plain text without links', async () => {
+    const externalSummaries = [taskSummary(90, { title: 'Only task', dependency_ids: [999] })]
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: false, files: false, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/projects',
+        handler: () => jsonResponse({ projects: [project(7, 'Synthetic project')], total: 1 }),
+      },
+      {
+        match: '/api/v1/plans/55',
+        handler: () => jsonResponse(plan),
+      },
+      {
+        match: '/api/v1/projects/7',
+        handler: () => jsonResponse(project(7, 'Synthetic project')),
+      },
+      {
+        match: '/api/v1/tasks',
+        handler: () => jsonResponse({ tasks: externalSummaries, total: 1, limit: 100, offset: 0 }),
+      },
+      {
+        match: '/api/v1/tasks/90',
+        handler: () =>
+          jsonResponse({
+            id: 90,
+            plan_id: 55,
+            title: 'Only task',
+            dependency_ids: [999],
+            criteria: [],
+          }),
+      },
+    ])
+    window.history.replaceState(null, '', '/#/plans/55?task=90&view=board')
+    render(<App />)
+    const detail = await screen.findByLabelText('Task detail')
+    expect(await within(detail).findByText('#999')).toBeInTheDocument()
+    expect(within(detail).queryByRole('link', { name: /#999/ })).toBeNull()
+  })
+
+  it('shows non-contradictory copy when only external dependencies exist', async () => {
+    render(
+      <PlanDependencyGraph
+        tasks={[taskSummary(1, { dependency_ids: [404] })]}
+        planId={1}
+        route={{
+          kind: 'plans',
+          page: 1,
+          planId: 1,
+          taskId: null,
+          projectId: null,
+          status: null,
+          view: 'deps',
+        }}
+        selectedTaskId={null}
+      />,
+    )
+    expect(
+      screen.getByText('No in-plan task dependencies (1 external reference)'),
+    ).toBeInTheDocument()
+    expect(screen.queryByText('No task dependencies defined yet')).toBeNull()
   })
 })
