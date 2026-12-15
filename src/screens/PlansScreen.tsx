@@ -149,6 +149,13 @@ function TaskDependencyChips({
       {taskIds.map((depId) => {
         const summary = tasksById.get(depId)
         const chipLabel = summary ? `${summary.title} (${summary.state ?? 'unknown'})` : `#${depId}`
+        if (!summary) {
+          return (
+            <li key={depId}>
+              <span className="chip bg-canvas text-ink-soft">{chipLabel}</span>
+            </li>
+          )
+        }
         return (
           <li key={depId}>
             <a
@@ -304,6 +311,7 @@ function PlanBoard({
   const sawDataLoading = useRef(false)
   const boardRef = useRef<HTMLElement | null>(null)
   const detailRef = useRef<HTMLElement | null>(null)
+  const [isNarrowViewport, setIsNarrowViewport] = useState(false)
   const previousTaskId = useRef<number | null>(null)
   const previousPlanId = useRef(planId)
   const pendingTaskFocus = useRef<number | null>(null)
@@ -429,6 +437,15 @@ function PlanBoard({
   }, [hasTask, pane.setExpanded])
 
   useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia('(max-width: 1023px)')
+    const syncNarrow = () => setIsNarrowViewport(media.matches)
+    syncNarrow()
+    media.addEventListener('change', syncNarrow)
+    return () => media.removeEventListener('change', syncNarrow)
+  }, [])
+
+  useEffect(() => {
     const isNarrow =
       typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1023px)').matches
     const planChanged = previousPlanId.current !== planId
@@ -495,16 +512,18 @@ function PlanBoard({
     projectId: route.projectId,
     status: route.status,
   })
-  const backToBoard = plansHref({
+  const workspaceTaskId = isNarrowViewport ? null : route.taskId
+  const backToWorkspace = plansHref({
     planId,
     page: route.page,
     projectId: route.projectId,
     status: route.status,
-    view: 'board',
+    view: route.view,
   })
+  const backToWorkspaceLabel = route.view === 'deps' ? 'Back to dependencies' : 'Back to board'
   const depsViewHref = plansHref({
     planId,
-    taskId: route.taskId,
+    taskId: workspaceTaskId,
     page: route.page,
     projectId: route.projectId,
     status: route.status,
@@ -512,7 +531,7 @@ function PlanBoard({
   })
   const boardViewHref = plansHref({
     planId,
-    taskId: route.taskId,
+    taskId: workspaceTaskId,
     page: route.page,
     projectId: route.projectId,
     status: route.status,
@@ -786,8 +805,8 @@ function PlanBoard({
                   Task detail
                 </p>
                 <div className="flex items-center gap-1.5">
-                  <a href={backToBoard} className="btn-compact">
-                    Back to board
+                  <a href={backToWorkspace} className="btn-compact">
+                    {backToWorkspaceLabel}
                   </a>
                   <button
                     type="button"

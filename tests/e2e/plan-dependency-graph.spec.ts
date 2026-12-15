@@ -28,7 +28,7 @@ const task65 = {
   title: 'Root prerequisite',
   state: 'done',
   priority: 'P3',
-  dependency_ids: [],
+  dependency_ids: [] as number[],
   blocked: false,
 }
 
@@ -52,12 +52,7 @@ const task67 = {
   blocked: true,
 }
 
-test('plan dependency graph toggles, renders DAG, and stays GET-only', async ({ page }) => {
-  const methods: string[] = []
-  page.on('request', (request) => {
-    if (request.url().includes('/api/v1/')) methods.push(request.method())
-  })
-
+async function installPlanningRoutes(page: import('@playwright/test').Page) {
   await page.route('**/health', async (route) => {
     await route.fulfill(json({ status: 'healthy', service: 'Forgetful' }))
   })
@@ -98,20 +93,42 @@ test('plan dependency graph toggles, renders DAG, and stays GET-only', async ({ 
       const id = Number(taskMatch[1])
       const detail =
         id === 65
-          ? { ...task65, criteria: [] }
+          ? {
+              ...task65,
+              dependency_ids: [...task65.dependency_ids].sort((a, b) => a - b),
+              criteria: [],
+            }
           : id === 66
-            ? { ...task66, criteria: [] }
-            : { ...task67, criteria: [] }
+            ? {
+                ...task66,
+                dependency_ids: [...task66.dependency_ids].sort((a, b) => a - b),
+                criteria: [],
+              }
+            : {
+                ...task67,
+                dependency_ids: [...task67.dependency_ids].sort((a, b) => a - b),
+                criteria: [],
+              }
       await route.fulfill(json(detail))
       return
     }
     await route.fulfill(json({}))
   })
+}
+
+test('plan dependency graph toggles, renders DAG edges, and stays GET-only', async ({ page }) => {
+  const methods: string[] = []
+  page.on('request', (request) => {
+    if (request.url().includes('/api/v1/')) methods.push(request.method())
+  })
+
+  await installPlanningRoutes(page)
 
   await page.goto('/#/plans/55?view=deps')
   await expect(page.locator('[data-plan-deps-graph]')).toBeVisible()
-  await expect(page.getByRole('img', { name: 'Plan task dependency graph' })).toBeVisible()
-  await expect(page.locator('[data-plan-deps-graph] path')).not.toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Plan task dependency graph' })).toBeVisible()
+  await expect(page.locator('[data-edge-from="65"][data-edge-to="66"]')).toHaveCount(1)
+  await expect(page.locator('[data-edge-from="66"][data-edge-to="67"]')).toHaveCount(1)
 
   await page.locator('[data-task-graph-id="66"]').click()
   await expect(page).toHaveURL(/task=66&view=deps/)
@@ -123,4 +140,39 @@ test('plan dependency graph toggles, renders DAG, and stays GET-only', async ({ 
 
   const nonGet = [...new Set(methods.filter((method) => method !== 'GET'))]
   expect(nonGet).toEqual([])
+})
+
+test('narrow viewport reveals dependency graph after toggle from task detail', async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 900 })
+  await installPlanningRoutes(page)
+
+  await page.goto('/#/plans/55?view=board&task=67')
+  await expect(page.locator('[data-task-detail]')).toBeVisible()
+  await expect(page.locator('[data-plan-deps-graph]')).toBeHidden()
+
+  await page.getByRole('link', { name: 'Dependencies' }).click()
+  await expect(page).toHaveURL(/view=deps/)
+  await expect(page.locator('[data-plan-deps-graph]')).toBeVisible()
+
+  await page.locator('[data-task-graph-id="66"]').click()
+  await expect(page).toHaveURL(/task=66&view=deps/)
+  await detailBackToDeps(page)
+})
+
+async function detailBackToDeps(page: import('@playwright/test').Page) {
+  const detail = page.locator('[data-task-detail]')
+  await detail.getByRole('link', { name: 'Back to dependencies' }).click()
+  await expect(page).toHaveURL(/view=deps/)
+  await expect(page).not.toHaveURL(/task=/)
+  await expect(page.locator('[data-plan-deps-graph]')).toBeVisible()
+}
+
+test('dependency node links are exposed to assistive tech with aria-current', async ({ page }) => {
+  await installPlanningRoutes(page)
+  await page.goto('/#/plans/55?view=deps&task=66')
+  const selected = page.locator('[data-task-graph-id="66"]')
+  await expect(selected).toHaveAttribute('aria-current', 'location')
+  await expect(
+    page.getByRole('link', { name: /Middle task.*depends on: Root prerequisite/i }),
+  ).toBeVisible()
 })
