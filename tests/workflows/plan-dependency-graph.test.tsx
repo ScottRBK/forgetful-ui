@@ -11,6 +11,7 @@ import {
   nodePosition,
   PLAN_DEP_NODE_HEIGHT,
   PLAN_DEP_NODE_WIDTH,
+  type PlanDependencyGraphLayout,
   planDependencyEdgeGeometry,
   planDependencyGraphDimensions,
 } from '../../src/lib/planDependencyGraph'
@@ -36,6 +37,47 @@ function taskSummary(id: number, overrides: Partial<TaskSummaryRecord> = {}): Ta
 
 function sortedDeps(task: TaskSummaryRecord): number[] {
   return [...(task.dependency_ids ?? [])].sort((a, b) => a - b)
+}
+
+function parsePathCoordinatePairs(d: string): { x: number; y: number }[] {
+  const numbers = d.match(/-?\d*\.?\d+/g)?.map(Number) ?? []
+  const points: { x: number; y: number }[] = []
+  for (let i = 0; i + 1 < numbers.length; i += 2) {
+    const x = numbers[i]
+    const y = numbers[i + 1]
+    if (x === undefined || y === undefined || Number.isNaN(x) || Number.isNaN(y)) continue
+    points.push({ x, y })
+  }
+  return points
+}
+
+function expectGraphGeometryWithinDimensions(layout: PlanDependencyGraphLayout): void {
+  const { width, height, viewBoxX, viewBoxY } = planDependencyGraphDimensions(layout)
+  const nodeById = new Map(layout.nodes.map((node) => [node.task.id, node]))
+
+  for (const node of layout.nodes) {
+    const { x, y } = nodePosition(node)
+    const relX = x - viewBoxX
+    const relY = y - viewBoxY
+    expect(relX).toBeGreaterThanOrEqual(0)
+    expect(relY).toBeGreaterThanOrEqual(0)
+    expect(relX + PLAN_DEP_NODE_WIDTH).toBeLessThanOrEqual(width)
+    expect(relY + PLAN_DEP_NODE_HEIGHT).toBeLessThanOrEqual(height)
+  }
+
+  for (const edge of layout.edges) {
+    if (edge.kind !== 'in-plan') continue
+    const geom = planDependencyEdgeGeometry(layout, edge, nodeById)
+    if (!geom) continue
+    for (const { x, y } of parsePathCoordinatePairs(geom.d)) {
+      const relX = x - viewBoxX
+      const relY = y - viewBoxY
+      expect(relX).toBeGreaterThanOrEqual(0)
+      expect(relY).toBeGreaterThanOrEqual(0)
+      expect(relX).toBeLessThanOrEqual(width)
+      expect(relY).toBeLessThanOrEqual(height)
+    }
+  }
 }
 
 describe('buildPlanDependencyGraph', () => {
@@ -133,14 +175,30 @@ describe('buildPlanDependencyGraph', () => {
 
   it('fits every node inside computed SVG bounds including self-loop', () => {
     const graph = buildPlanDependencyGraph([taskSummary(5, { dependency_ids: [5] })])
-    const { width, height, viewBoxX, viewBoxY } = planDependencyGraphDimensions(graph)
-    for (const node of graph.nodes) {
-      const { x, y } = nodePosition(node)
-      expect(x).toBeGreaterThanOrEqual(viewBoxX)
-      expect(y).toBeGreaterThanOrEqual(viewBoxY)
-      expect(x + PLAN_DEP_NODE_WIDTH).toBeLessThanOrEqual(viewBoxX + width)
-      expect(y + PLAN_DEP_NODE_HEIGHT).toBeLessThanOrEqual(viewBoxY + height)
-    }
+    expectGraphGeometryWithinDimensions(graph)
+  })
+
+  it('fits nodes and edge geometry inside dimensions for a skip-level DAG (A->B->C and A->C)', () => {
+    const tasks = [
+      taskSummary(1, { title: 'A' }),
+      taskSummary(2, { title: 'B', dependency_ids: [1] }),
+      taskSummary(3, { title: 'C', dependency_ids: [1, 2] }),
+    ]
+    expectGraphGeometryWithinDimensions(buildPlanDependencyGraph(tasks))
+  })
+
+  it('fits nodes and edge geometry inside dimensions for a two-node cycle', () => {
+    const tasks = [taskSummary(1, { dependency_ids: [2] }), taskSummary(2, { dependency_ids: [1] })]
+    expectGraphGeometryWithinDimensions(buildPlanDependencyGraph(tasks))
+  })
+
+  it('fits nodes and edge geometry inside dimensions when a cycle feeds a downstream task', () => {
+    const tasks = [
+      taskSummary(1, { dependency_ids: [2] }),
+      taskSummary(2, { dependency_ids: [1] }),
+      taskSummary(3, { dependency_ids: [2] }),
+    ]
+    expectGraphGeometryWithinDimensions(buildPlanDependencyGraph(tasks))
   })
 })
 
