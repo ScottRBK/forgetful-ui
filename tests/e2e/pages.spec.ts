@@ -62,6 +62,7 @@ const syntheticTaskSummary = {
   criteria_met: 1,
   criteria_total: 2,
   blocked: false,
+  dependency_ids: [65],
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-02T00:00:00Z',
 }

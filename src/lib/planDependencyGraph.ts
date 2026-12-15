@@ -22,7 +22,6 @@ export interface PlanDependencyNode {
 
 export interface PlanDependencyGraphStats {
   totalTasks: number
-  totalDependencyEdges: number
   inPlanEdgeCount: number
   externalEdgeCount: number
   criticalPathDepth: number
@@ -45,18 +44,6 @@ export const PLAN_DEP_ROW_GAP = 14
 export const PLAN_DEP_PADDING = 24
 export const PLAN_DEP_SKIP_ARC_OFFSET = 44
 export const PLAN_DEP_SELF_LOOP_EXTENT = 40
-
-function pushSorted(queue: number[], id: number): void {
-  let lo = 0
-  let hi = queue.length
-  while (lo < hi) {
-    const mid = (lo + hi) >> 1
-    const midValue = queue[mid]
-    if (midValue === undefined || midValue < id) lo = mid + 1
-    else hi = mid
-  }
-  queue.splice(lo, 0, id)
-}
 
 function findStronglyConnectedComponents(
   taskIds: number[],
@@ -159,28 +146,30 @@ export function buildPlanDependencyGraph(tasks: TaskSummaryRecord[]): PlanDepend
     layer.set(task.id, cyclicTaskIdsSet.has(task.id) ? 0 : 0)
   }
 
-  const queue: number[] = []
   const inDegreeWork = new Map(inDegree)
 
-  for (const task of [...tasks].sort((a, b) => a.id - b.id)) {
-    if ((inDegreeWork.get(task.id) ?? 0) === 0) pushSorted(queue, task.id)
-  }
+  let currentLayer = [...tasks]
+    .filter((task) => (inDegreeWork.get(task.id) ?? 0) === 0)
+    .map((task) => task.id)
+    .sort((a, b) => a - b)
 
   const order: number[] = []
-  while (queue.length > 0) {
-    const current = queue.shift()
-    if (current === undefined) break
-    order.push(current)
-    const nextNodes = [...(inPlanAdj.get(current) ?? [])].sort((a, b) => a - b)
-    for (const next of nextNodes) {
-      if (!cyclicTaskIdsSet.has(next)) {
-        const fromLayer = cyclicTaskIdsSet.has(current) ? 0 : (layer.get(current) ?? 0)
-        layer.set(next, Math.max(layer.get(next) ?? 0, fromLayer + 1))
+  while (currentLayer.length > 0) {
+    const nextLayerIds = new Set<number>()
+    for (const current of currentLayer) {
+      order.push(current)
+      const nextNodes = [...(inPlanAdj.get(current) ?? [])].sort((a, b) => a - b)
+      for (const next of nextNodes) {
+        if (!cyclicTaskIdsSet.has(next)) {
+          const fromLayer = cyclicTaskIdsSet.has(current) ? 0 : (layer.get(current) ?? 0)
+          layer.set(next, Math.max(layer.get(next) ?? 0, fromLayer + 1))
+        }
+        const nextDegree = (inDegreeWork.get(next) ?? 0) - 1
+        inDegreeWork.set(next, nextDegree)
+        if (nextDegree === 0) nextLayerIds.add(next)
       }
-      const nextDegree = (inDegreeWork.get(next) ?? 0) - 1
-      inDegreeWork.set(next, nextDegree)
-      if (nextDegree === 0) pushSorted(queue, next)
     }
+    currentLayer = [...nextLayerIds].sort((a, b) => a - b)
   }
 
   for (const taskId of cyclicTaskIds) {
@@ -223,7 +212,6 @@ export function buildPlanDependencyGraph(tasks: TaskSummaryRecord[]): PlanDepend
     edges,
     stats: {
       totalTasks: tasks.length,
-      totalDependencyEdges: edges.length,
       inPlanEdgeCount,
       externalEdgeCount: edges.length - inPlanEdgeCount,
       criticalPathDepth,
@@ -307,24 +295,26 @@ export function planDependencyEdgeGeometry(
   return { d, selfLoop: false }
 }
 
-function parseCubicExtents(d: string): { minY: number; maxY: number; maxX: number } {
+function parseCubicExtents(d: string): { minX: number; maxX: number; minY: number; maxY: number } {
   const numbers = d.match(/-?\d*\.?\d+/g)?.map(Number) ?? []
+  let minX = Number.POSITIVE_INFINITY
+  let maxX = Number.NEGATIVE_INFINITY
   let minY = Number.POSITIVE_INFINITY
   let maxY = Number.NEGATIVE_INFINITY
-  let maxX = 0
-  for (const n of numbers) {
-    if (Number.isNaN(n)) continue
-    maxX = Math.max(maxX, n)
-  }
   for (let i = 0; i < numbers.length; i += 2) {
+    const x = numbers[i]
     const y = numbers[i + 1]
-    if (y === undefined) break
+    if (x === undefined || y === undefined || Number.isNaN(x) || Number.isNaN(y)) break
+    minX = Math.min(minX, x)
+    maxX = Math.max(maxX, x)
     minY = Math.min(minY, y)
     maxY = Math.max(maxY, y)
   }
+  if (!Number.isFinite(minX)) minX = 0
+  if (!Number.isFinite(maxX)) maxX = 0
   if (!Number.isFinite(minY)) minY = 0
   if (!Number.isFinite(maxY)) maxY = 0
-  return { minY, maxY, maxX }
+  return { minX, maxX, minY, maxY }
 }
 
 function planDependencyGraphBaseDimensions(layout: PlanDependencyGraphLayout): {
@@ -387,9 +377,10 @@ export function planDependencyGraphDimensions(
     const geom = planDependencyEdgeGeometry(layout, edge, nodeById)
     if (!geom) continue
     const extents = parseCubicExtents(geom.d)
+    minX = Math.min(minX, extents.minX)
     minY = Math.min(minY, extents.minY)
-    maxY = Math.max(maxY, extents.maxY)
     maxX = Math.max(maxX, extents.maxX)
+    maxY = Math.max(maxY, extents.maxY)
   }
 
   if (!Number.isFinite(minX)) {
