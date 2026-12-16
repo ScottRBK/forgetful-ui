@@ -3,6 +3,7 @@ import { ApiError, getMemory, isAbortError, listMemories } from '../api/client'
 import type { MemoryRecord, ProjectRecord } from '../api/types'
 import { EmptyPanel, ErrorPanel, LoadingRows } from '../components/Feedback'
 import { ArrowLeftIcon, ArrowRightIcon, ExternalIcon, RefreshIcon } from '../components/Icons'
+import IdTitleList from '../components/IdTitleList'
 import { useProjectOptions } from '../hooks/useProjectOptions'
 import { useResizablePane } from '../hooks/useResizablePane'
 import { formatDate, formatShortDate, pluralMemories, safeHttpUrl } from '../lib/format'
@@ -220,9 +221,11 @@ function DetailPane({
           {keywords.length > 0 ? keywords.join(', ') : 'None'}
         </DetailField>
         <DetailField label="Linked memories">
-          {(memory.linked_memory_ids ?? []).length > 0
-            ? (memory.linked_memory_ids ?? []).join(', ')
-            : 'None'}
+          <IdTitleList
+            kind="memory"
+            ids={memory.linked_memory_ids ?? []}
+            hrefForId={(id) => memoriesHref({ memoryId: id })}
+          />
         </DetailField>
         <DetailField label="Access count">{memory.access_count ?? 0}</DetailField>
         <DetailField label="Source repo">{memory.source_repo ?? '—'}</DetailField>

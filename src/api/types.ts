@@ -407,3 +407,56 @@ export interface ActivityListResponse {
   limit: number
   offset: number
 }
+
+// Resolve responses from the server draft that adds batched id-to-title
+// lookups: GET /api/v1/memories/resolve?ids=1,4,
+// GET /api/v1/tasks/resolve?ids=1,7,
+// GET /api/v1/documents/resolve?ids=1,7,
+// GET /api/v1/code-artifacts/resolve?ids=1,7 and
+// GET /api/v1/files/resolve?ids=1,7 (a file's title is its filename),
+// each accepting at most 100 ids and returning entries in the order sent,
+// omitting ids the caller cannot read.
+export interface MemoryTitleEntry {
+  id: number
+  title: string
+}
+
+export interface TaskTitleEntry {
+  id: number
+  title: string
+}
+
+export interface DocumentTitleEntry {
+  id: number
+  title: string
+}
+
+export interface FileTitleEntry {
+  id: number
+  title: string
+}
+
+export interface CodeArtifactTitleEntry {
+  id: number
+  title: string
+}
+
+export interface MemoryTitlesResponse {
+  memories: MemoryTitleEntry[]
+}
+
+export interface TaskTitlesResponse {
+  tasks: TaskTitleEntry[]
+}
+
+export interface DocumentTitlesResponse {
+  documents: DocumentTitleEntry[]
+}
+
+export interface FileTitlesResponse {
+  files: FileTitleEntry[]
+}
+
+export interface CodeArtifactTitlesResponse {
+  code_artifacts: CodeArtifactTitleEntry[]
+}
