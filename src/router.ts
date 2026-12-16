@@ -9,6 +9,7 @@ import {
 
 export type MemorySortBy = 'updated_at' | 'importance' | 'title' | 'project_name'
 export type MemorySortOrder = 'asc' | 'desc'
+export type MemorySearchMode = 'substring' | 'semantic'
 
 const DEFAULT_MEMORY_SORT_BY: MemorySortBy = 'updated_at'
 const DEFAULT_MEMORY_SORT_ORDER: MemorySortOrder = 'desc'
@@ -19,6 +20,7 @@ export interface MemoryQuery {
   importanceMin: number | null
   importanceMax: number | null
   q: string | null
+  mode: MemorySearchMode
   updatedFrom: string | null
   updatedTo: string | null
 }
@@ -202,6 +204,20 @@ function applyMemoryQuery(params: URLSearchParams, route: MemoryQuery): void {
   ) {
     route.updatedTo = null
   }
+  // Semantic search needs a query, and the search request applies no
+  // substring-only filter: project, importance, and date bounds each leave
+  // semantic mode rather than being displayed and silently ignored (for
+  // example when arriving from the graph with a project filter).
+  const hasSubstringOnlyFilter =
+    optionalPositiveInt(params.get('project')) !== null ||
+    route.importanceMin !== null ||
+    route.importanceMax !== null ||
+    route.updatedFrom !== null ||
+    route.updatedTo !== null
+  route.mode =
+    params.get('mode') === 'semantic' && route.q !== null && !hasSubstringOnlyFilter
+      ? 'semantic'
+      : 'substring'
 }
 
 function memoryListQueryValues(
@@ -218,6 +234,7 @@ function memoryListQueryValues(
     importance: params.importanceMin ?? null,
     max: params.importanceMax ?? null,
     q: params.q ?? null,
+    mode: params.mode === 'semantic' ? 'semantic' : null,
     from: params.updatedFrom ?? null,
     to: params.updatedTo ?? null,
   }
@@ -257,6 +274,7 @@ export function parseRoute(hash: string): AppRoute {
       importanceMin: null,
       importanceMax: null,
       q: null,
+      mode: 'substring',
       updatedFrom: null,
       updatedTo: null,
     }
@@ -277,6 +295,7 @@ export function parseRoute(hash: string): AppRoute {
       importanceMin: null,
       importanceMax: null,
       q: null,
+      mode: 'substring',
       updatedFrom: null,
       updatedTo: null,
     }
@@ -301,6 +320,7 @@ export function parseRoute(hash: string): AppRoute {
       importanceMin: null,
       importanceMax: null,
       q: null,
+      mode: 'substring',
       updatedFrom: null,
       updatedTo: null,
     }
@@ -420,6 +440,7 @@ export function memoriesHref(params: {
   importanceMin?: number | null
   importanceMax?: number | null
   q?: string | null
+  mode?: MemorySearchMode
   updatedFrom?: string | null
   updatedTo?: string | null
 }): string {
@@ -440,6 +461,7 @@ export function graphHref(params: {
   importanceMin?: number | null
   importanceMax?: number | null
   q?: string | null
+  mode?: MemorySearchMode
   updatedFrom?: string | null
   updatedTo?: string | null
 }): string {
@@ -591,6 +613,16 @@ export function timelineHref(params: {
 export function navigate(href: string): void {
   if (window.location.hash === href) return
   window.location.hash = href.startsWith('#') ? href.slice(1) : href
+}
+
+/**
+ * Rewrite the current history entry instead of pushing a new one, so Back
+ * after a rewrite does not return to the entry that was just replaced.
+ */
+export function replaceNavigate(href: string): void {
+  if (window.location.hash === href) return
+  window.history.replaceState(null, '', href)
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
 }
 
 function subscribe(callback: () => void): () => void {

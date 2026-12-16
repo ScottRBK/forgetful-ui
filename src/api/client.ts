@@ -17,6 +17,7 @@ import type {
   HealthResponse,
   MemoryListResponse,
   MemoryRecord,
+  MemorySemanticSearchResponse,
   NodeDetail,
   PlanListResponse,
   PlanRecord,
@@ -38,12 +39,36 @@ export interface AccessDeniedDetail {
 
 export class ApiError extends Error {
   readonly status: number
+  /** Parsed response body when the server sent JSON. */
+  readonly body: unknown
 
-  constructor(message: string, status: number) {
+  constructor(message: string, status: number, body?: unknown) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.body = body
   }
+}
+
+/**
+ * Whether a failure names `field` in its validation errors. The server sends
+ * validation failures as a list of `{loc, msg}` objects under `error`, so a
+ * field check has to read the locations rather than search the message text.
+ */
+export function errorNamesField(error: unknown, field: string): boolean {
+  if (!(error instanceof ApiError)) return false
+  const body = error.body as { error?: unknown; detail?: unknown } | null
+  const entries = [body?.error, body?.detail]
+  for (const entry of entries) {
+    if (!Array.isArray(entry)) continue
+    for (const item of entry) {
+      if (item === null || typeof item !== 'object') continue
+      const loc = (item as { loc?: unknown }).loc
+      if (Array.isArray(loc) && loc.some((part) => String(part) === field)) return true
+      if (typeof loc === 'string' && loc === field) return true
+    }
+  }
+  return false
 }
 
 export function isAbortError(error: unknown): boolean {
@@ -65,13 +90,7 @@ export function apiRoot(pathname = window.location.pathname): string {
   return `${deploymentPrefix(pathname)}/api/v1`
 }
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, {
-    method: 'GET',
-    headers: { Accept: 'application/json' },
-    signal,
-  })
-
+async function parseJsonResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
       window.dispatchEvent(
@@ -82,17 +101,48 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
     }
 
     let message = `Request failed with status ${response.status}`
+    let errorBody: unknown
     try {
       const body = (await response.json()) as { error?: unknown; detail?: unknown }
+      errorBody = body
       if (typeof body.error === 'string') message = body.error
       else if (typeof body.detail === 'string') message = body.detail
+      else if (Array.isArray(body.error)) {
+        const messages = body.error
+          .map((item) =>
+            item !== null && typeof item === 'object'
+              ? String((item as { msg?: unknown }).msg ?? '')
+              : '',
+          )
+          .filter((text) => text !== '')
+        if (messages.length > 0) message = messages.join('; ')
+      }
     } catch {
       // Keep the status-based message when the body is not JSON.
     }
-    throw new ApiError(message, response.status)
+    throw new ApiError(message, response.status, errorBody)
   }
 
   return (await response.json()) as T
+}
+
+async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  return parseJsonResponse<T>(response)
+}
+
+async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  })
+  return parseJsonResponse<T>(response)
 }
 
 export function getHealth(signal?: AbortSignal): Promise<HealthResponse> {
@@ -131,6 +181,29 @@ export function listMemories(
   if (params.updatedFrom !== null) query.set('updated_from', params.updatedFrom)
   if (params.updatedTo !== null) query.set('updated_to', params.updatedTo)
   return getJson<MemoryListResponse>(`${apiRoot()}/memories?${query.toString()}`, signal)
+}
+
+/**
+ * Number of primary results requested from semantic search.
+ *
+ * 10 is deliberately below the server maximum of 20. At the maximum the
+ * server does not run its cross-encoder reranking and returns a null
+ * `rerank_score` for every result, so widening this to 20 would remove the
+ * relevance ordering the screen relies on.
+ */
+export const SEMANTIC_SEARCH_K = 10
+
+export function searchMemoriesSemantic(
+  query: string,
+  signal?: AbortSignal,
+): Promise<MemorySemanticSearchResponse> {
+  // Deliberately no query_context in the body: HTTP callers must be able to
+  // search by meaning alone (ScottRBK/forgetful#268). Do not add a placeholder.
+  return postJson<MemorySemanticSearchResponse>(
+    `${apiRoot()}/memories/search`,
+    { query, k: SEMANTIC_SEARCH_K },
+    signal,
+  )
 }
 
 export function getMemory(memoryId: number, signal?: AbortSignal): Promise<MemoryRecord> {

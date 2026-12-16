@@ -1,6 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, getMemory, isAbortError, listMemories } from '../api/client'
-import type { MemoryRecord, ProjectRecord } from '../api/types'
+import {
+  ApiError,
+  errorNamesField,
+  getMemory,
+  isAbortError,
+  listMemories,
+  SEMANTIC_SEARCH_K,
+  searchMemoriesSemantic,
+} from '../api/client'
+import type {
+  LinkedMemoryRecord,
+  MemoryRecord,
+  MemorySearchScore,
+  ProjectRecord,
+} from '../api/types'
 import { EmptyPanel, ErrorPanel, LoadingRows } from '../components/Feedback'
 import { ArrowLeftIcon, ArrowRightIcon, ExternalIcon, RefreshIcon } from '../components/Icons'
 import { useProjectOptions } from '../hooks/useProjectOptions'
@@ -12,15 +25,26 @@ import {
   isoToDatetimeLocalValue,
 } from '../lib/memoryFilters'
 import { pageItems } from '../lib/pagination'
-import type { MemoryRoute, MemorySortBy } from '../router'
-import { graphHref, memoriesHref, navigate } from '../router'
+import { orderMemoriesBySemanticScores, semanticScoreById } from '../lib/semanticSearch'
+import type { MemoryRoute, MemorySearchMode, MemorySortBy } from '../router'
+import { graphHref, memoriesHref, navigate, replaceNavigate } from '../router'
 
 const PAGE_SIZE = 20
 const DETAIL_SKELETON = ['one', 'two', 'three', 'four', 'five'] as const
 
 type ListState =
   | { status: 'loading' }
-  | { status: 'ready'; memories: MemoryRecord[]; total: number; offset: number }
+  | {
+      status: 'ready'
+      memories: MemoryRecord[]
+      linkedMemories: LinkedMemoryRecord[]
+      scores: MemorySearchScore[]
+      truncated: boolean
+      notice: string | null
+      mode: MemorySearchMode
+      total: number
+      offset: number
+    }
   | { status: 'error'; message: string }
 
 type DetailState =
@@ -39,6 +63,7 @@ type SelectionContext = Pick<
   | 'importanceMin'
   | 'importanceMax'
   | 'q'
+  | 'mode'
   | 'updatedFrom'
   | 'updatedTo'
 >
@@ -118,6 +143,7 @@ function DetailPane({
               importanceMin: route.importanceMin,
               importanceMax: route.importanceMax,
               q: route.q,
+              mode: route.mode,
               updatedFrom: route.updatedFrom,
               updatedTo: route.updatedTo,
             })}
@@ -177,6 +203,7 @@ function DetailPane({
             importanceMin: route.importanceMin,
             importanceMax: route.importanceMax,
             q: route.q,
+            mode: route.mode,
             updatedFrom: route.updatedFrom,
             updatedTo: route.updatedTo,
           })}
@@ -260,6 +287,7 @@ function SortHeader({
   route,
   onSort,
   className,
+  sortable = true,
 }: {
   label: string
   shortLabel: string
@@ -267,7 +295,20 @@ function SortHeader({
   route: MemoryRoute
   onSort: (column: MemorySortBy) => void
   className: string
+  sortable?: boolean
 }) {
+  if (!sortable) {
+    // Semantic results are relevance-ordered by the server scores, so a
+    // column sort control would promise an order the screen does not apply.
+    return (
+      <th aria-sort="none" className={className}>
+        <span className="sort-label-full">{label}</span>
+        <span className="sort-label-short" aria-hidden="true">
+          {shortLabel}
+        </span>
+      </th>
+    )
+  }
   const active = route.sortBy === column
   const ariaSort = active ? (route.sortOrder === 'asc' ? 'ascending' : 'descending') : 'none'
   const indicator = active ? (route.sortOrder === 'asc' ? '↑' : '↓') : '↕'
@@ -298,6 +339,8 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
   const projectOptions = useProjectOptions()
   const [refreshToken, setRefreshToken] = useState(0)
   const [searchInput, setSearchInput] = useState(route.q ?? '')
+  const [searchModeInput, setSearchModeInput] = useState<MemorySearchMode>(route.mode)
+  const fallbackNoticeRef = useRef<{ q: string; notice: string } | null>(null)
   const [updatedFromInput, setUpdatedFromInput] = useState(
     route.updatedFrom ? isoToDatetimeLocalValue(route.updatedFrom) : '',
   )
@@ -324,10 +367,11 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
 
   useEffect(() => {
     setSearchInput(route.q ?? '')
+    setSearchModeInput(route.mode)
     setUpdatedFromInput(route.updatedFrom ? isoToDatetimeLocalValue(route.updatedFrom) : '')
     setUpdatedToInput(route.updatedTo ? isoToDatetimeLocalValue(route.updatedTo) : '')
     setRangeError(null)
-  }, [route.q, route.updatedFrom, route.updatedTo])
+  }, [route.q, route.mode, route.updatedFrom, route.updatedTo])
 
   useEffect(() => {
     if (route.memoryId === null) pane.setExpanded(false)
@@ -339,34 +383,111 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
     let active = true
 
     setListState({ status: 'loading' })
-    listMemories(
-      {
-        limit: PAGE_SIZE,
-        offset,
-        projectId: route.projectId,
-        sortBy: route.sortBy,
-        sortOrder: route.sortOrder,
-        importanceMin: route.importanceMin,
-        importanceMax: route.importanceMax,
-        q: route.q,
-        updatedFrom: route.updatedFrom,
-        updatedTo: route.updatedTo,
-      },
-      controller.signal,
-    )
-      .then((response) => {
-        if (!active || controller.signal.aborted) return
-        setListState({
-          status: 'ready',
-          memories: Array.isArray(response.memories) ? response.memories : [],
-          total: typeof response.total === 'number' ? response.total : 0,
-          offset: typeof response.offset === 'number' ? response.offset : offset,
+    const semanticQuery = route.mode === 'semantic' ? route.q : null
+    if (semanticQuery !== null && semanticQuery !== '') {
+      searchMemoriesSemantic(semanticQuery, controller.signal)
+        .then((response) => {
+          if (!active || controller.signal.aborted) return
+          const scores = Array.isArray(response.scores) ? response.scores : []
+          const primary = Array.isArray(response.primary_memories) ? response.primary_memories : []
+          const memories = orderMemoriesBySemanticScores(primary, scores)
+          const primaryIds = new Set(memories.map((memory) => memory.id))
+          const linkedRaw = Array.isArray(response.linked_memories) ? response.linked_memories : []
+          // Linked rows carry no scores (scores align with primary results
+          // only), so keep the server's order and drop any that are also
+          // primary results.
+          const linkedMemories = linkedRaw.filter(
+            (linked) => linked.memory && !primaryIds.has(linked.memory.id),
+          )
+          setListState({
+            status: 'ready',
+            memories,
+            linkedMemories,
+            scores,
+            truncated: response.truncated === true,
+            notice: null,
+            mode: 'semantic',
+            total:
+              typeof response.total_count === 'number' && Number.isFinite(response.total_count)
+                ? response.total_count
+                : memories.length,
+            offset: 0,
+          })
         })
-      })
-      .catch((error: unknown) => {
-        if (!active || controller.signal.aborted || isAbortError(error)) return
-        setListState({ status: 'error', message: errorMessage(error) })
-      })
+        .catch((error: unknown) => {
+          if (!active || controller.signal.aborted || isAbortError(error)) return
+          if (
+            error instanceof ApiError &&
+            error.status === 400 &&
+            errorNamesField(error, 'query_context')
+          ) {
+            // An older server still requires query_context and refuses this
+            // call. Fall back to the substring list, and replace the current
+            // history entry (keeping any open memory) so Back does not return
+            // to the semantic URL and refuse it again.
+            fallbackNoticeRef.current = {
+              q: semanticQuery,
+              notice:
+                'Semantic search is unavailable on this server, which still requires a ' +
+                'search context. Showing substring results.',
+            }
+            replaceNavigate(
+              memoriesHref({
+                memoryId: route.memoryId,
+                page: route.page,
+                projectId: route.projectId,
+                sortBy: route.sortBy,
+                sortOrder: route.sortOrder,
+                importanceMin: route.importanceMin,
+                importanceMax: route.importanceMax,
+                q: route.q,
+                mode: 'substring',
+                updatedFrom: route.updatedFrom,
+                updatedTo: route.updatedTo,
+              }),
+            )
+            return
+          }
+          setListState({ status: 'error', message: errorMessage(error) })
+        })
+    } else {
+      listMemories(
+        {
+          limit: PAGE_SIZE,
+          offset,
+          projectId: route.projectId,
+          sortBy: route.sortBy,
+          sortOrder: route.sortOrder,
+          importanceMin: route.importanceMin,
+          importanceMax: route.importanceMax,
+          q: route.q,
+          updatedFrom: route.updatedFrom,
+          updatedTo: route.updatedTo,
+        },
+        controller.signal,
+      )
+        .then((response) => {
+          if (!active || controller.signal.aborted) return
+          const pendingNotice = fallbackNoticeRef.current
+          fallbackNoticeRef.current = null
+          setListState({
+            status: 'ready',
+            memories: Array.isArray(response.memories) ? response.memories : [],
+            linkedMemories: [],
+            scores: [],
+            truncated: false,
+            notice:
+              pendingNotice !== null && pendingNotice.q === route.q ? pendingNotice.notice : null,
+            mode: 'substring',
+            total: typeof response.total === 'number' ? response.total : 0,
+            offset: typeof response.offset === 'number' ? response.offset : offset,
+          })
+        })
+        .catch((error: unknown) => {
+          if (!active || controller.signal.aborted || isAbortError(error)) return
+          setListState({ status: 'error', message: errorMessage(error) })
+        })
+    }
 
     return () => {
       active = false
@@ -374,6 +495,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
     }
   }, [
     offset,
+    route.mode,
     route.projectId,
     route.sortBy,
     route.sortOrder,
@@ -436,6 +558,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
         previousContext.importanceMin === route.importanceMin &&
         previousContext.importanceMax === route.importanceMax &&
         previousContext.q === route.q &&
+        previousContext.mode === route.mode &&
         previousContext.updatedFrom === route.updatedFrom &&
         previousContext.updatedTo === route.updatedTo
       if (previousId !== null && sameContext && isNarrow) {
@@ -459,6 +582,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
       importanceMin: route.importanceMin,
       importanceMax: route.importanceMax,
       q: route.q,
+      mode: route.mode,
       updatedFrom: route.updatedFrom,
       updatedTo: route.updatedTo,
     }
@@ -483,6 +607,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
     route.importanceMin,
     route.importanceMax,
     route.q,
+    route.mode,
     route.updatedFrom,
     route.updatedTo,
   ])
@@ -496,6 +621,17 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
   const total = listState.status === 'ready' ? listState.total : 0
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const pages = pageItems(route.page, totalPages)
+  const readyMode: MemorySearchMode = listState.status === 'ready' ? listState.mode : 'substring'
+  const linkedMemories = listState.status === 'ready' ? listState.linkedMemories : []
+  const semanticScores = listState.status === 'ready' ? listState.scores : []
+  const semanticTruncated = listState.status === 'ready' ? listState.truncated : false
+  const semanticLimitReached =
+    listState.status === 'ready' &&
+    listState.mode === 'semantic' &&
+    listState.memories.length === SEMANTIC_SEARCH_K
+  const listNotice = listState.status === 'ready' ? listState.notice : null
+  const semanticScoresById = useMemo(() => semanticScoreById(semanticScores), [semanticScores])
+  const semanticActive = route.mode === 'semantic'
   const emptyState =
     listState.status === 'ready' && listState.memories.length === 0
       ? listState.total > 0
@@ -512,6 +648,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
       importanceMin: route.importanceMin,
       importanceMax: route.importanceMax,
       q: route.q,
+      mode: route.mode,
       updatedFrom: route.updatedFrom,
       updatedTo: route.updatedTo,
       projectId: route.projectId,
@@ -520,7 +657,9 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
 
   function handleProjectChange(value: string): void {
     const projectId = value === '' ? null : Number(value)
-    navigate(memoriesHref({ page: 1, ...queryContext(), projectId }))
+    // Project, importance, and date filters only apply to the substring list;
+    // changing one leaves semantic mode rather than being silently ignored by it.
+    navigate(memoriesHref({ page: 1, ...queryContext(), projectId, mode: 'substring' }))
   }
 
   function handleImportanceMinChange(value: string): void {
@@ -529,7 +668,9 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
       importanceMin !== null && route.importanceMax !== null && importanceMin > route.importanceMax
         ? null
         : route.importanceMax
-    navigate(memoriesHref({ page: 1, ...queryContext(), importanceMin, importanceMax }))
+    navigate(
+      memoriesHref({ page: 1, ...queryContext(), importanceMin, importanceMax, mode: 'substring' }),
+    )
   }
 
   function handleImportanceMaxChange(value: string): void {
@@ -543,12 +684,18 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
       return
     }
     setRangeError(null)
-    navigate(memoriesHref({ page: 1, ...queryContext(), importanceMax }))
+    navigate(memoriesHref({ page: 1, ...queryContext(), importanceMax, mode: 'substring' }))
   }
 
   function applySearch(): void {
     const q = searchInput === '' ? null : searchInput
-    navigate(memoriesHref({ page: 1, ...queryContext(), q }))
+    if (q !== null && searchModeInput === 'semantic') {
+      // The semantic endpoint takes only the query, so a semantic search
+      // starts from a clean route instead of carrying substring-only filters.
+      navigate(memoriesHref({ page: 1, q, mode: 'semantic' }))
+      return
+    }
+    navigate(memoriesHref({ page: 1, ...queryContext(), q, mode: 'substring' }))
   }
 
   function applyUpdatedRange(): void {
@@ -571,6 +718,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
       memoriesHref({
         page: 1,
         ...queryContext(),
+        mode: 'substring',
         updatedFrom,
         updatedTo,
       }),
@@ -580,7 +728,15 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
   function handleSort(column: MemorySortBy): void {
     const nextOrder =
       route.sortBy === column ? (route.sortOrder === 'desc' ? 'asc' : 'desc') : 'desc'
-    navigate(memoriesHref({ page: 1, ...queryContext(), sortBy: column, sortOrder: nextOrder }))
+    navigate(
+      memoriesHref({
+        page: 1,
+        ...queryContext(),
+        sortBy: column,
+        sortOrder: nextOrder,
+        mode: 'substring',
+      }),
+    )
   }
 
   function clearFiltersHref(): string {
@@ -717,6 +873,21 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
                 placeholder="Search title, content, context"
                 className="field min-w-0 flex-1"
               />
+              <label htmlFor="memory-search-mode" className="sr-only">
+                Search mode
+              </label>
+              <select
+                id="memory-search-mode"
+                aria-label="Search mode"
+                value={searchModeInput}
+                onChange={(event) =>
+                  setSearchModeInput(event.target.value === 'semantic' ? 'semantic' : 'substring')
+                }
+                className="field"
+              >
+                <option value="substring">Substring</option>
+                <option value="semantic">Semantic</option>
+              </select>
               <button type="submit" aria-label="Apply search" className="btn-compact">
                 Apply
               </button>
@@ -769,6 +940,20 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
           {rangeError && (
             <p className="text-[11px] text-copper" role="alert">
               {rangeError}
+            </p>
+          )}
+          {listNotice && (
+            <p className="text-[11px] text-teal" role="status">
+              {listNotice}
+            </p>
+          )}
+          {readyMode === 'semantic' && (
+            <p className="text-[11px] text-muted" role="status">
+              Semantic results ordered by relevance score.
+              {semanticTruncated ? ' The server truncated the result set.' : ''}
+              {semanticLimitReached
+                ? ` Showing ${SEMANTIC_SEARCH_K} results, the maximum requested for one search; more may exist beyond this limit.`
+                : ''}
             </p>
           )}
         </div>
@@ -858,6 +1043,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
                       column="title"
                       route={route}
                       onSort={handleSort}
+                      sortable={!semanticActive}
                       className="th-label memory-col px-3 sm:px-4"
                     />
                     <SortHeader
@@ -866,6 +1052,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
                       column="project_name"
                       route={route}
                       onSort={handleSort}
+                      sortable={!semanticActive}
                       className="th-label project-col hidden md:table-cell"
                     />
                     <SortHeader
@@ -874,6 +1061,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
                       column="importance"
                       route={route}
                       onSort={handleSort}
+                      sortable={!semanticActive}
                       className="th-label importance-col"
                     />
                     <SortHeader
@@ -882,6 +1070,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
                       column="updated_at"
                       route={route}
                       onSort={handleSort}
+                      sortable={!semanticActive}
                       className="th-label updated-col hidden sm:table-cell sm:px-4"
                     />
                   </tr>
@@ -893,6 +1082,7 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
                       .map((id) => projectNames.get(id))
                       .filter((name): name is string => Boolean(name))
                       .join(', ')
+                    const semanticScore = semanticScoresById.get(memory.id)
                     return (
                       <tr
                         key={memory.id}
@@ -920,6 +1110,13 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
                             {memory.is_obsolete && (
                               <span className="text-[10px] font-medium text-copper">Obsolete</span>
                             )}
+                            {readyMode === 'semantic' &&
+                              semanticScore !== undefined &&
+                              typeof semanticScore.rerank_score === 'number' && (
+                                <span className="text-[10px] text-muted">
+                                  Relevance {semanticScore.rerank_score.toFixed(3)}
+                                </span>
+                              )}
                           </span>
                         </td>
                         <td
@@ -951,71 +1148,99 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
               </table>
             </div>
 
-            <div className="pagination-bar">
-              <p className="text-[11px] text-muted">
-                Page {route.page} of {totalPages}
-              </p>
-              <div className="flex flex-wrap items-center justify-end gap-2">
-                <nav aria-label="Memory pages" className="page-nav">
-                  {pages.map((item, index) => {
-                    const previous = pages[index - 1]
-                    return item === 'gap' ? (
-                      <span
-                        key={`gap-after-${String(previous)}`}
-                        className="page-gap"
-                        aria-hidden="true"
-                      >
-                        …
-                      </span>
-                    ) : item === route.page ? (
-                      <span key={item} className="page-current" aria-current="page">
-                        {item}
-                      </span>
-                    ) : (
+            {readyMode === 'semantic' && linkedMemories.length > 0 && (
+              <div className="border-t border-line px-3 py-3 sm:px-4">
+                <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+                  Linked memories
+                </h3>
+                <ul className="mt-2 space-y-1">
+                  {linkedMemories.map((linked) => (
+                    <li key={`${linked.link_source_id}:${linked.memory.id}`}>
                       <a
-                        key={item}
-                        href={memoriesHref({ page: item, ...queryContext() })}
-                        aria-label={`Page ${item}`}
-                        className="page-link"
+                        href={memoriesHref({
+                          memoryId: linked.memory.id,
+                          page: route.page,
+                          ...queryContext(),
+                        })}
+                        className="row-link"
+                        data-linked-memory-id={linked.memory.id}
+                        aria-current={route.memoryId === linked.memory.id ? 'true' : undefined}
                       >
-                        {item}
+                        {linked.memory.title}
                       </a>
-                    )
-                  })}
-                </nav>
-                <div className="flex items-center gap-1.5">
-                  {route.page > 1 ? (
-                    <a
-                      href={memoriesHref({ page: route.page - 1, ...queryContext() })}
-                      className="btn-compact"
-                    >
-                      <ArrowLeftIcon className="h-3 w-3" />
-                      Previous
-                    </a>
-                  ) : (
-                    <span className="btn-disabled">
-                      <ArrowLeftIcon className="h-3 w-3" />
-                      Previous
-                    </span>
-                  )}
-                  {route.page < totalPages ? (
-                    <a
-                      href={memoriesHref({ page: route.page + 1, ...queryContext() })}
-                      aria-label="Next page"
-                      className="btn-compact"
-                    >
-                      Next
-                      <ArrowRightIcon className="h-3 w-3" />
-                    </a>
-                  ) : (
-                    <span className="btn-disabled">
-                      Next
-                      <ArrowRightIcon className="h-3 w-3" />
-                    </span>
-                  )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {readyMode !== 'semantic' && (
+              <div className="pagination-bar">
+                <p className="text-[11px] text-muted">
+                  Page {route.page} of {totalPages}
+                </p>
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <nav aria-label="Memory pages" className="page-nav">
+                    {pages.map((item, index) => {
+                      const previous = pages[index - 1]
+                      return item === 'gap' ? (
+                        <span
+                          key={`gap-after-${String(previous)}`}
+                          className="page-gap"
+                          aria-hidden="true"
+                        >
+                          …
+                        </span>
+                      ) : item === route.page ? (
+                        <span key={item} className="page-current" aria-current="page">
+                          {item}
+                        </span>
+                      ) : (
+                        <a
+                          key={item}
+                          href={memoriesHref({ page: item, ...queryContext() })}
+                          aria-label={`Page ${item}`}
+                          className="page-link"
+                        >
+                          {item}
+                        </a>
+                      )
+                    })}
+                  </nav>
+                  <div className="flex items-center gap-1.5">
+                    {route.page > 1 ? (
+                      <a
+                        href={memoriesHref({ page: route.page - 1, ...queryContext() })}
+                        className="btn-compact"
+                      >
+                        <ArrowLeftIcon className="h-3 w-3" />
+                        Previous
+                      </a>
+                    ) : (
+                      <span className="btn-disabled">
+                        <ArrowLeftIcon className="h-3 w-3" />
+                        Previous
+                      </span>
+                    )}
+                    {route.page < totalPages ? (
+                      <a
+                        href={memoriesHref({ page: route.page + 1, ...queryContext() })}
+                        aria-label="Next page"
+                        className="btn-compact"
+                      >
+                        Next
+                        <ArrowRightIcon className="h-3 w-3" />
+                      </a>
+                    ) : (
+                      <span className="btn-disabled">
+                        Next
+                        <ArrowRightIcon className="h-3 w-3" />
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
           </>
         )}
       </section>

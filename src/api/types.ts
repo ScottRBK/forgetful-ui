@@ -26,6 +26,7 @@ export interface MemoryRecord {
   obsoleted_at?: string | null
   access_count?: number
   last_accessed_at?: string | null
+  similarity?: number | null
 }
 
 export interface MemoryListResponse {
@@ -33,6 +34,27 @@ export interface MemoryListResponse {
   total: number
   limit: number
   offset: number
+}
+
+export interface MemorySearchScore {
+  memory_id: number
+  similarity: number | null
+  rerank_score: number | null
+}
+
+/** A linked memory with the primary result it was linked from. */
+export interface LinkedMemoryRecord {
+  memory: MemoryRecord
+  link_source_id: number
+}
+
+export interface MemorySemanticSearchResponse {
+  primary_memories: MemoryRecord[]
+  linked_memories: LinkedMemoryRecord[]
+  scores: MemorySearchScore[]
+  total_count: number
+  token_count: number
+  truncated: boolean
 }
 
 export interface ProjectRecord {
