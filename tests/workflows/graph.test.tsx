@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
@@ -422,7 +422,7 @@ describe('Focused graph', () => {
   it('carries memory filters from the overview through Focus to every link', async () => {
     // Start at a filtered overview, so the chain under test is the one a reader
     // actually walks: overview -> select a node -> Focus neighbourhood -> links.
-    window.history.replaceState(null, '', `/#/graph?${listQuery}`)
+    window.history.replaceState(null, '', `/#/graph?types=entity&${listQuery}`)
     installFetchStub(graphOverviewFocusRoutes())
 
     render(<App />)
@@ -450,7 +450,7 @@ describe('Focused graph', () => {
   it('holds a feature-gated centre until discovery answers, then keeps the filter links', async () => {
     const discovery = deferred<Response>()
     const fetcher = installFetchStub(gatedCentreRoutes(discovery.promise))
-    window.history.replaceState(null, '', '/#/graph?node=task_7&page=2&q=needle')
+    window.history.replaceState(null, '', `/#/graph?node=task_7&${listQuery}`)
 
     render(<App />)
 
@@ -476,16 +476,110 @@ describe('Focused graph', () => {
     expect(subgraphRequest(fetcher)).toBeUndefined()
     expect(screen.getByRole('button', { name: 'Check again' })).toBeEnabled()
 
-    const back = hashParams(
-      screen.getByRole('link', { name: 'Back to memories' }).getAttribute('href') ?? '',
+    for (const name of ['Back to memories', 'Overview']) {
+      const href = screen.getByRole('link', { name }).getAttribute('href') ?? ''
+      const params = hashParams(href)
+      for (const [key, value] of Object.entries(filters)) {
+        expect(params.getAll(key), `${name} ${key}`).toEqual([value])
+      }
+    }
+  })
+
+  it('does not start a second discovery from Check again while discovery is pending', async () => {
+    const discovery = deferred<Response>()
+    let discoveryCalls = 0
+    const fetcher = installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () => {
+          discoveryCalls += 1
+          if (discoveryCalls === 1) return discovery.promise
+          return jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: false, skills: true, files: true, activity_stream: false },
+          })
+        },
+      },
+      { match: '/api/v1/graph/subgraph', handler: () => jsonResponse(taskSubgraph) },
+    ])
+    window.history.replaceState(null, '', '/#/graph?node=task_7')
+
+    render(<App />)
+
+    expect(
+      await screen.findByText(/Checking whether task graphs are available/),
+    ).toBeInTheDocument()
+    const retry = screen.getByRole('button', { name: 'Check again' })
+    expect(retry).toBeDisabled()
+    fireEvent.click(retry)
+    expect(discoveryCalls).toBe(1)
+    expect(subgraphRequest(fetcher)).toBeUndefined()
+
+    discovery.resolve(
+      jsonResponse({
+        schema_version: 1,
+        capabilities: { planning: false, skills: true, files: true, activity_stream: false },
+      }),
     )
-    expect(back.get('page')).toBe('2')
-    expect(back.get('q')).toBe('needle')
-    const overview = hashParams(
-      screen.getByRole('link', { name: 'Overview' }).getAttribute('href') ?? '',
+    await screen.findByText(/Task graph is not available on this instance/)
+    expect(retry).toBeEnabled()
+
+    fireEvent.click(retry)
+    await waitFor(() => {
+      expect(discoveryCalls).toBe(2)
+    })
+    await screen.findByText(/Task graph is not available on this instance/)
+    expect(subgraphRequest(fetcher)).toBeUndefined()
+  })
+
+  it('does not duplicate filter parameters across a second Focus follow', async () => {
+    window.history.replaceState(null, '', `/#/graph?types=entity&${listQuery}`)
+    installFetchStub(graphOverviewFocusRoutes())
+
+    render(<App />)
+    const user = userEvent.setup()
+
+    async function selectAndFollowFocus(): Promise<void> {
+      await user.click(await screen.findByRole('button', { name: /Overview entity/ }))
+      const focus = await screen.findByRole('link', { name: 'Focus neighbourhood' })
+      const focusParams = hashParams(focus.getAttribute('href') ?? '')
+      for (const [key, value] of Object.entries(filters)) {
+        expect(focusParams.getAll(key), `Focus ${key}`).toEqual([value])
+      }
+      await user.click(focus)
+      await screen.findByRole('heading', { name: 'Graph around entity #9' })
+    }
+
+    await selectAndFollowFocus()
+    await user.click(screen.getByRole('link', { name: 'Overview' }))
+    await screen.findByRole('heading', { name: 'Graph overview' })
+    await selectAndFollowFocus()
+
+    const finalParams = hashParams(window.location.hash)
+    for (const [key, value] of Object.entries(filters)) {
+      expect(finalParams.getAll(key), `final ${key}`).toEqual([value])
+    }
+    expect(finalParams.getAll('node')).toEqual(['entity_9'])
+    expect(finalParams.getAll('types')).toHaveLength(1)
+
+    for (const name of ['Back to memories', 'Overview', 'Depth 2']) {
+      const href = screen.getByRole('link', { name }).getAttribute('href') ?? ''
+      const params = hashParams(href)
+      for (const [key, value] of Object.entries(filters)) {
+        expect(params.getAll(key), `${name} ${key}`).toEqual([value])
+      }
+    }
+
+    const depthParams = hashParams(
+      screen.getByRole('link', { name: 'Depth 2' }).getAttribute('href') ?? '',
     )
-    expect(overview.get('page')).toBe('2')
-    expect(overview.get('q')).toBe('needle')
+    expect(depthParams.getAll('node'), 'Depth 2 node').toEqual(['entity_9'])
+    expect(depthParams.getAll('types'), 'Depth 2 types').toHaveLength(1)
   })
 
   it('allows the graph read when discovery finishes without an answer', async () => {
