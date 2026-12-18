@@ -32,13 +32,15 @@ either way.
 
 ```bash
 npm ci --ignore-scripts
-cp .env.example .env    # optional; edit FORGETFUL_API_URL if needed
+cp .env.example .env    # optional; edit the FORGETFUL_* values if needed
 npm run dev
 ```
 
-Open `http://127.0.0.1:5174/#/memories`. The server binds loopback only and uses a fixed
-port. `FORGETFUL_API_URL` is read by the Vite **server** and used for its development proxy.
-It is not a browser variable and is never bundled.
+Open `http://127.0.0.1:5174/#/memories` (or your `FORGETFUL_UI_HOST`/`FORGETFUL_UI_PORT`
+when set). The server binds `127.0.0.1` and port `5174` by default. A non-loopback
+`FORGETFUL_UI_HOST` is rejected; set `FORGETFUL_UI_ALLOW_NONLOOPBACK_HOST=1` deliberately
+to allow one. `FORGETFUL_API_URL` is read by the Vite **server** and used for its
+development proxy. It is not a browser variable and is never bundled.
 
 The start command for a browser review is:
 
@@ -50,7 +52,7 @@ cd forgetful-ui && npm run dev
 
 | Command                 | Purpose                                               |
 | ----------------------- | ----------------------------------------------------- |
-| `npm run dev`           | Development server on `127.0.0.1:5174`                |
+| `npm run dev`           | Development server on `127.0.0.1:5174` by default     |
 | `npm run typecheck`     | Strict TypeScript check                               |
 | `npm run lint`          | Biome lint and format check                           |
 | `npm test`              | Vitest and React Testing Library workflows            |
@@ -69,8 +71,12 @@ npx playwright install firefox
 Inside the Nix shell the browser comes from the store, and `PLAYWRIGHT_BROWSERS_PATH` points at
 it, so that download is neither needed nor possible there.
 
-Playwright starts its own development server on `127.0.0.1:5174` and does not reuse an existing
-server. Stop any manual `npm run dev` before running `npm run test:e2e`.
+Playwright starts its own development server on the configured development address
+(default `127.0.0.1:5174`) and does not reuse a running server unless
+`PLAYWRIGHT_REUSE_DEV_SERVER=1` is set. A busy port fails fast instead of silently
+testing whatever is listening; set `FORGETFUL_UI_HOST`/`FORGETFUL_UI_PORT` for both
+when using custom values, and opt in to reuse only to run alongside a manual
+`npm run dev` from the same checkout.
 
 ## Routing and API
 
