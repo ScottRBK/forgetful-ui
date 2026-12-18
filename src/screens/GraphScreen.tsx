@@ -47,6 +47,7 @@ function memoryQueryContext(route: MemoryQuery): MemoryQuery {
     importanceMin: route.importanceMin,
     importanceMax: route.importanceMax,
     q: route.q,
+    mode: route.mode,
     updatedFrom: route.updatedFrom,
     updatedTo: route.updatedTo,
   }

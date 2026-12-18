@@ -4,6 +4,7 @@ export interface StubRequest {
   url: URL
   method: string
   signal: AbortSignal | null
+  body: string | null
 }
 
 export type StubHandler = (request: StubRequest) => Response | Promise<Response>
@@ -34,6 +35,7 @@ export function installFetchStub(routes: RouteStub[]): FetchStub {
       url,
       method: init?.method ?? 'GET',
       signal: init?.signal ?? null,
+      body: typeof init?.body === 'string' ? init.body : null,
     }
     requests.push(request)
 
