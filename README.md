@@ -142,6 +142,11 @@ use the unprefixed `/api/v1` path.
   with pointer or keyboard control (Arrow keys, Home/End), bounded widths, and Expand/Restore.
   Narrow screens keep a full-width detail view with Back to list; resizing makes no API requests.
   The selected task panel on a Plan board has the same resize controls, with Back to board.
+- Linked memories in a memory detail, and a skill's linked memories, files, code artifacts
+  and documents, render as titles when the connected server offers the batched resolve
+  endpoints (one request per record type for a whole visible set, at most 100 ids per
+  request). Against a server without them the same screens render the raw ids as before;
+  titles are never repaired by fetching each linked record in full.
 - Resource list projections stay as summaries, and full content is fetched only after selection.
   Separate page requests are not a transaction: concurrent changes can shift offsets, and ordinary
   page navigation may legitimately observe a different total between pages. Whole-collection

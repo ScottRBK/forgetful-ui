@@ -4,19 +4,27 @@ import type {
   CapabilitySet,
   CodeArtifactListResponse,
   CodeArtifactRecord,
+  CodeArtifactTitleEntry,
+  CodeArtifactTitlesResponse,
   DocumentListResponse,
   DocumentRecord,
+  DocumentTitleEntry,
+  DocumentTitlesResponse,
   EntityListResponse,
   EntityMemoriesResponse,
   EntityRecord,
   EntityRelationshipsResponse,
   FileListResponse,
   FileRecord,
+  FileTitleEntry,
+  FileTitlesResponse,
   GraphNodeType,
   GraphOverviewResponse,
   HealthResponse,
   MemoryListResponse,
   MemoryRecord,
+  MemoryTitleEntry,
+  MemoryTitlesResponse,
   NodeDetail,
   PlanListResponse,
   PlanRecord,
@@ -28,6 +36,8 @@ import type {
   SubgraphResponse,
   TaskDetailRecord,
   TaskListResponse,
+  TaskTitleEntry,
+  TaskTitlesResponse,
 } from './types'
 
 export const ACCESS_DENIED_EVENT = 'forgetful:access-denied'
@@ -65,7 +75,11 @@ export function apiRoot(pathname = window.location.pathname): string {
   return `${deploymentPrefix(pathname)}/api/v1`
 }
 
-async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
+async function getJson<T>(
+  url: string,
+  signal?: AbortSignal,
+  options?: { suppressAccessDenied?: boolean },
+): Promise<T> {
   const response = await fetch(url, {
     method: 'GET',
     headers: { Accept: 'application/json' },
@@ -73,7 +87,7 @@ async function getJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   })
 
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403) {
+    if (!options?.suppressAccessDenied && (response.status === 401 || response.status === 403)) {
       window.dispatchEvent(
         new CustomEvent<AccessDeniedDetail>(ACCESS_DENIED_EVENT, {
           detail: { status: response.status },
@@ -135,6 +149,102 @@ export function listMemories(
 
 export function getMemory(memoryId: number, signal?: AbortSignal): Promise<MemoryRecord> {
   return getJson<MemoryRecord>(`${apiRoot()}/memories/${memoryId}`, signal)
+}
+
+function validatedTitleEntries<T extends { id: number; title: string }>(
+  body: unknown,
+  key: string,
+): T[] {
+  if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+    throw new Error('The server returned a malformed title lookup response.')
+  }
+  const entries = (body as Record<string, unknown>)[key]
+  if (!Array.isArray(entries)) {
+    throw new Error('The server returned a malformed title lookup response.')
+  }
+  for (const entry of entries) {
+    if (
+      entry === null ||
+      typeof entry !== 'object' ||
+      typeof (entry as { id?: unknown }).id !== 'number' ||
+      !Number.isSafeInteger((entry as { id: number }).id) ||
+      typeof (entry as { title?: unknown }).title !== 'string'
+    ) {
+      throw new Error('The server returned a malformed title lookup response.')
+    }
+  }
+  return entries as T[]
+}
+
+// Batched id-to-title lookups from the server draft. These are enhancements
+// only: a server without them must not break the screen, so failures are
+// reported to the caller for degradation and never raise the app-wide
+// access-denied state. Callers send at most 100 ids per request.
+export async function resolveMemoryTitles(
+  ids: readonly number[],
+  signal?: AbortSignal,
+): Promise<MemoryTitlesResponse> {
+  if (ids.length === 0) return { memories: [] }
+  const body = await getJson<unknown>(
+    queryPath(`${apiRoot()}/memories/resolve`, { ids: ids.join(',') }),
+    signal,
+    { suppressAccessDenied: true },
+  )
+  return { memories: validatedTitleEntries<MemoryTitleEntry>(body, 'memories') }
+}
+
+export async function resolveTaskTitles(
+  ids: readonly number[],
+  signal?: AbortSignal,
+): Promise<TaskTitlesResponse> {
+  if (ids.length === 0) return { tasks: [] }
+  const body = await getJson<unknown>(
+    queryPath(`${apiRoot()}/tasks/resolve`, { ids: ids.join(',') }),
+    signal,
+    { suppressAccessDenied: true },
+  )
+  return { tasks: validatedTitleEntries<TaskTitleEntry>(body, 'tasks') }
+}
+
+export async function resolveDocumentTitles(
+  ids: readonly number[],
+  signal?: AbortSignal,
+): Promise<DocumentTitlesResponse> {
+  if (ids.length === 0) return { documents: [] }
+  const body = await getJson<unknown>(
+    queryPath(`${apiRoot()}/documents/resolve`, { ids: ids.join(',') }),
+    signal,
+    { suppressAccessDenied: true },
+  )
+  return { documents: validatedTitleEntries<DocumentTitleEntry>(body, 'documents') }
+}
+
+export async function resolveFileTitles(
+  ids: readonly number[],
+  signal?: AbortSignal,
+): Promise<FileTitlesResponse> {
+  if (ids.length === 0) return { files: [] }
+  const body = await getJson<unknown>(
+    queryPath(`${apiRoot()}/files/resolve`, { ids: ids.join(',') }),
+    signal,
+    { suppressAccessDenied: true },
+  )
+  return { files: validatedTitleEntries<FileTitleEntry>(body, 'files') }
+}
+
+export async function resolveCodeArtifactTitles(
+  ids: readonly number[],
+  signal?: AbortSignal,
+): Promise<CodeArtifactTitlesResponse> {
+  if (ids.length === 0) return { code_artifacts: [] }
+  const body = await getJson<unknown>(
+    queryPath(`${apiRoot()}/code-artifacts/resolve`, { ids: ids.join(',') }),
+    signal,
+    { suppressAccessDenied: true },
+  )
+  return {
+    code_artifacts: validatedTitleEntries<CodeArtifactTitleEntry>(body, 'code_artifacts'),
+  }
 }
 
 export function getGraphOverview(
