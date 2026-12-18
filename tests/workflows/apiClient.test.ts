@@ -5,6 +5,7 @@ import {
   getNodeDetail,
   getSubgraph,
   listDocuments,
+  listEntities,
   listMemories,
   listProjects,
 } from '../../src/api/client'
@@ -12,6 +13,30 @@ import type { GraphNodeType } from '../../src/api/types'
 import { installFetchStub, jsonResponse } from '../helpers/fetchStub'
 
 describe('API client', () => {
+  it('maps listEntities q to the query string when set', async () => {
+    const fetcher = installFetchStub([
+      {
+        match: '/api/v1/entities',
+        handler: () => jsonResponse({ entities: [], total: 0, limit: 10, offset: 0 }),
+      },
+    ])
+
+    await listEntities({ entityType: null, limit: 10, offset: 0, q: 'acme' })
+    expect(fetcher.requests[0]?.url.searchParams.get('q')).toBe('acme')
+  })
+
+  it('omits listEntities q from the query string when null', async () => {
+    const fetcher = installFetchStub([
+      {
+        match: '/api/v1/entities',
+        handler: () => jsonResponse({ entities: [], total: 0, limit: 10, offset: 0 }),
+      },
+    ])
+
+    await listEntities({ entityType: null, limit: 10, offset: 0, q: null })
+    expect(fetcher.requests[0]?.url.searchParams.has('q')).toBe(false)
+  })
+
   it('maps memory list filters to API query parameters', async () => {
     const fetcher = installFetchStub([
       {
@@ -167,6 +192,49 @@ describe('Resource list pagination contract', () => {
     await expect(
       listDocuments({ projectId: null, documentType: null, limit: 20, offset: 0 }),
     ).rejects.toThrow(/documents array/)
+  })
+
+  it('rejects a memories page without its memories array', async () => {
+    installFetchStub([
+      {
+        match: '/api/v1/memories',
+        handler: () => jsonResponse({ total: 0, limit: 10, offset: 0 }),
+      },
+    ])
+
+    await expect(
+      listMemories({
+        limit: 10,
+        offset: 0,
+        projectId: null,
+        sortBy: 'updated_at',
+        sortOrder: 'desc',
+        importanceMin: null,
+        importanceMax: null,
+        q: null,
+        updatedFrom: null,
+        updatedTo: null,
+      }),
+    ).rejects.toThrow(/memories array/)
+  })
+
+  it('rejects a malformed entity row', async () => {
+    installFetchStub([
+      {
+        match: '/api/v1/entities',
+        handler: () =>
+          jsonResponse({
+            entities: [null],
+            total: 1,
+            limit: 10,
+            offset: 0,
+          }),
+      },
+    ])
+
+    await expect(listEntities({ entityType: null, limit: 10, offset: 0, q: null })).rejects.toThrow(
+      /malformed entities row/,
+    )
   })
 
   it('rejects invalid documents pagination metadata', async () => {

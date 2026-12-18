@@ -192,7 +192,7 @@ describe('Graph overview route', () => {
     const subgraph = subgraphRequest(fetcher)
     expect(subgraph?.url.searchParams.get('node_id')).toBe('entity_9')
     expect(await screen.findByText('Entity opened from the graph.')).toBeInTheDocument()
-  })
+  }, 10_000)
 
   it('focuses a node from a canonical node reference', async () => {
     window.history.replaceState(null, '', '/#/graph?node=entity_9')

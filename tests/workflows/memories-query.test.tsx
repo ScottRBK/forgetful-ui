@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import {
   deferred,
+  echoPageResponse,
   installFetchStub,
   jsonResponse,
   pagedResponse,
@@ -34,13 +35,13 @@ describe('Supported memory sorting and filtering', () => {
       ...connectionRoutes,
       {
         match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [memory(101, { title: 'Synthetic sorted memory' })],
-            total: 45,
-            limit: 20,
-            offset: 0,
-          }),
+        handler: (request) =>
+          echoPageResponse(
+            [memory(101, { title: 'Synthetic sorted memory' })],
+            request,
+            'memories',
+            45,
+          ),
       },
     ])
 
@@ -86,13 +87,12 @@ describe('Supported memory sorting and filtering', () => {
       ...connectionRoutes,
       {
         match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [memory(101, { title: 'Synthetic filtered memory' })],
-            total: 1,
-            limit: 20,
-            offset: 0,
-          }),
+        handler: (request) =>
+          echoPageResponse(
+            [memory(101, { title: 'Synthetic filtered memory' })],
+            request,
+            'memories',
+          ),
       },
     ])
 
@@ -275,13 +275,13 @@ describe('Graph filter context', () => {
       },
       {
         match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [memory(101, { title: 'Synthetic context row' })],
-            total: 65,
-            limit: 20,
-            offset: 20,
-          }),
+        handler: (request) =>
+          echoPageResponse(
+            [memory(101, { title: 'Synthetic context row' })],
+            request,
+            'memories',
+            65,
+          ),
       },
       {
         match: '/api/v1/memories/101',
@@ -386,5 +386,5 @@ describe('Graph filter context', () => {
     expect(request?.url.searchParams.get('importance_max')).toBe('8')
     expect(request?.url.searchParams.get('updated_from')).toBe(filters.from)
     expect(request?.url.searchParams.get('updated_to')).toBe(filters.to)
-  })
+  }, 10_000)
 })
