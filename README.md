@@ -85,7 +85,7 @@ The app uses hash routing:
 - `#/dashboard`
 - `#/memories`
 - `#/memories/<id>?page=<n>&project=<id>&sort=...&order=...&importance=...&max=...&q=...&from=...&to=...`
-- `#/graph?project=<id>&types=<comma-separated>&hide=<memory,project>`
+- `#/graph?project=<id>&types=<comma-separated>&hide=<memory,project>&hideEdges=<comma-separated>`
 - `#/graph?node=<type>_<id>&depth=<1-3>`
 - `#/projects?page=<n>&status=...&repo=...` and `#/projects/<id>?page=<n>&status=...&repo=...`
 - `#/plans?page=<n>&project=...&status=...`

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ForceGraphMethods, LinkObject, NodeObject } from 'react-force-graph-2d'
 import ForceGraph2D from 'react-force-graph-2d'
 import type { GraphNodeRecord, SubgraphEdge } from '../api/types'
+import { edgeGroupStyleFor, edgeRelationshipSubtype, scaledDash } from '../lib/graphEdges'
 import { nodeColorFor } from '../lib/graphStyle'
 
 interface GraphNode extends NodeObject {
@@ -15,6 +16,7 @@ interface GraphNode extends NodeObject {
 interface GraphLink extends LinkObject {
   id: string
   type: string
+  data?: Record<string, unknown> | null
 }
 
 interface GraphCanvasProps {
@@ -24,6 +26,9 @@ interface GraphCanvasProps {
   centerId: string | null
   onSelect: (id: string) => void
 }
+
+const HIGHLIGHT = '#f6d7d6'
+const HIGHLIGHT_LINK = 'rgba(246,215,214,0.95)'
 
 function importanceFrom(node: GraphNodeRecord): number {
   const value = node.data.importance
@@ -54,6 +59,16 @@ function shorten(value: string, limit: number): string {
   return value.length > limit ? `${value.slice(0, limit - 1)}…` : value
 }
 
+// Canvas strokes take the group colour at a faint alpha until the edge is
+// incident to the hovered or selected node.
+function withAlpha(hex: string, alpha: number): string {
+  const value = hex.replace('#', '')
+  const red = Number.parseInt(value.slice(0, 2), 16)
+  const green = Number.parseInt(value.slice(2, 4), 16)
+  const blue = Number.parseInt(value.slice(4, 6), 16)
+  return `rgba(${red},${green},${blue},${alpha})`
+}
+
 function safeTooltipLabel(node: GraphNode): ReactHTMLElement<HTMLElement> {
   // The graph library accepts a DOM element and appends it without parsing HTML.
   const element = document.createElement('span')
@@ -72,6 +87,7 @@ export default function GraphCanvas({
   const graphRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined)
   const autoFitPending = useRef(true)
   const configuredData = useRef<typeof graphData | null>(null)
+  const zoomRef = useRef(1)
   const [size, setSize] = useState({ width: 0, height: 0 })
   const [hoveredId, setHoveredId] = useState<string | null>(null)
 
@@ -170,7 +186,7 @@ export default function GraphCanvas({
         context.lineWidth = selected || hovered ? 2.4 : highlighted ? 1.8 : isCenter ? 1.7 : 1
         context.strokeStyle =
           selected || hovered
-            ? '#f6d7b6'
+            ? HIGHLIGHT
             : highlighted
               ? '#9ce7dc'
               : isCenter
@@ -221,6 +237,23 @@ export default function GraphCanvas({
     [],
   )
 
+  const linkTooltip = useMemo(() => {
+    const labels = new Map(nodes.map((node) => [node.id, node.label]))
+    return (link: GraphLink): ReactHTMLElement<HTMLElement> => {
+      const element = document.createElement('span')
+      const source = endpointId(link.source)
+      const target = endpointId(link.target)
+      const style = edgeGroupStyleFor(link.type)
+      const subtype = edgeRelationshipSubtype(link)
+      const label = style.id === 'other' ? `${style.label} (${link.type})` : style.label
+      const ends = `${source === null ? 'unknown' : (labels.get(source) ?? source)} to ${
+        target === null ? 'unknown' : (labels.get(target) ?? target)
+      }`
+      element.textContent = [ends, label, subtype].filter(Boolean).join(' · ')
+      return element as unknown as ReactHTMLElement<HTMLElement>
+    }
+  }, [nodes])
+
   return (
     <div
       ref={containerRef}
@@ -236,10 +269,22 @@ export default function GraphCanvas({
           height={size.height}
           graphData={graphData}
           backgroundColor="#0c1722"
+          onRenderFramePre={(context) => {
+            // The library already paints its backgroundColor, so this fill
+            // changes nothing on screen; it only makes the canvas pixels
+            // themselves carry the background colour for image samplers.
+            const { canvas } = context
+            context.save()
+            context.setTransform(1, 0, 0, 1, 0, 0)
+            context.fillStyle = '#0c1722'
+            context.fillRect(0, 0, canvas.width, canvas.height)
+            context.restore()
+          }}
           nodeId="id"
           linkSource="source"
           linkTarget="target"
           nodeLabel={safeTooltipLabel}
+          linkLabel={linkTooltip}
           nodeColor={(node) => nodeColorFor(node.type)}
           nodeVal={(node) =>
             node.type === 'memory' ? 1 + node.importance / 4 : node.type === 'project' ? 4 : 1.4
@@ -248,12 +293,18 @@ export default function GraphCanvas({
           nodeCanvasObject={drawNode}
           nodePointerAreaPaint={drawPointer}
           linkColor={(link) =>
-            linkIsActive(link) ? 'rgba(246,215,182,0.95)' : 'rgba(148,171,182,0.22)'
+            linkIsActive(link)
+              ? HIGHLIGHT_LINK
+              : withAlpha(edgeGroupStyleFor(link.type).color, 0.55)
           }
-          linkWidth={(link) => (linkIsActive(link) ? 1.8 : 0.6)}
+          linkWidth={(link) => (linkIsActive(link) ? 1.8 : edgeGroupStyleFor(link.type).width)}
+          linkLineDash={(link) => {
+            if (linkIsActive(link)) return null
+            return scaledDash(edgeGroupStyleFor(link.type).dash, zoomRef.current)
+          }}
           linkDirectionalArrowLength={4}
           linkDirectionalArrowColor={(link) =>
-            linkIsActive(link) ? 'rgba(246,215,182,0.95)' : 'rgba(170,195,205,0.38)'
+            linkIsActive(link) ? HIGHLIGHT_LINK : withAlpha(edgeGroupStyleFor(link.type).color, 0.8)
           }
           linkDirectionalArrowRelPos={0.92}
           onNodeHover={(node) => setHoveredId(node ? String(node.id) : null)}
@@ -261,6 +312,7 @@ export default function GraphCanvas({
             if (typeof node.id === 'string') onSelect(node.id)
           }}
           onZoom={(transform) => {
+            zoomRef.current = transform.k
             if (containerRef.current) {
               const camera = `${transform.k}:${transform.x}:${transform.y}`
               containerRef.current.dataset.graphCamera = camera
