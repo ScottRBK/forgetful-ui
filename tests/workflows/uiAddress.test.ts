@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   CHECKOUT_IDENTITY_PATH,
   checkoutIdentity,
@@ -203,9 +203,15 @@ describe('resolveDevServerAddress modes', () => {
     expect(resolveDevServerAddress(undefined, dir).port).toBe(5222)
   })
 
-  it('starts the Playwright web server from the development address', () => {
-    const config = readFileSync(join(process.cwd(), 'playwright.config.ts'), 'utf8')
-    expect(config).toContain("resolveDevServerAddress('development')")
+  it('starts the Playwright web server from the development address', async () => {
+    process.env[PORT_KEY] = '5311'
+    vi.resetModules()
+    const config = (await import('../../playwright.config')).default as {
+      use?: { baseURL?: string }
+      webServer?: { url?: string }
+    }
+    expect(config.use?.baseURL).toBe('http://127.0.0.1:5311')
+    expect(config.webServer?.url).toBe('http://127.0.0.1:5311')
   })
 })
 
@@ -216,20 +222,33 @@ describe('dev server reuse', () => {
     expect(shouldReuseDevServer({ PLAYWRIGHT_REUSE_DEV_SERVER: '1' })).toBe(true)
   })
 
-  it('requires an explicit opt-in in the Playwright config', () => {
-    const config = readFileSync(join(process.cwd(), 'playwright.config.ts'), 'utf8')
-    const resolver = readFileSync(join(process.cwd(), 'uiAddress.ts'), 'utf8')
-    expect(config).toContain('shouldReuseDevServer')
-    expect(resolver).toContain('PLAYWRIGHT_REUSE_DEV_SERVER')
-    expect(config).not.toContain('reuseExistingServer: !process.env.CI')
+  it('requires an explicit opt-in in the Playwright config', async () => {
+    type WebServerConfig = { reuseExistingServer?: boolean }
+    delete process.env.PLAYWRIGHT_REUSE_DEV_SERVER
+    vi.resetModules()
+    const off = (await import('../../playwright.config')).default as {
+      webServer?: WebServerConfig
+    }
+    expect(off.webServer?.reuseExistingServer).toBe(false)
+
+    process.env.PLAYWRIGHT_REUSE_DEV_SERVER = '1'
+    vi.resetModules()
+    const on = (await import('../../playwright.config')).default as {
+      webServer?: WebServerConfig
+    }
+    expect(on.webServer?.reuseExistingServer).toBe(true)
   })
 })
 
 describe('shared resolver hygiene', () => {
   it('reads the merged file env instead of layering shell fallbacks', () => {
-    const source = readFileSync(join(process.cwd(), 'uiAddress.ts'), 'utf8')
-    expect(source).not.toContain('process.env.FORGETFUL_UI_HOST ||')
-    expect(source).not.toContain('process.env.FORGETFUL_UI_PORT ||')
+    const dir = makeTempDir()
+    writeEnv(dir, '.env.development.local', PORT_KEY, '5211')
+    process.env[PORT_KEY] = '5311'
+    // Shell wins over the file value in the one merged resolution.
+    expect(resolveDevServerAddress('development', dir).port).toBe(5311)
+    delete process.env[PORT_KEY]
+    expect(resolveDevServerAddress('development', dir).port).toBe(5211)
   })
 })
 
@@ -354,5 +373,26 @@ describe('checkout identity fetch classification', () => {
     expect(message).toContain('belongs to a different checkout')
     expect(message).toContain(JSON.stringify(expected))
     expect(message).toContain(JSON.stringify(foreign))
+  })
+})
+
+describe('wildcard and empty hosts', () => {
+  it.each([
+    ['0', 'http://127.0.0.1'],
+    ['::0', 'http://[::1]'],
+    ['0:0:0:0:0:0:0:0', 'http://[::1]'],
+  ] as const)('maps wildcard host %s to a loopback URL when opted in', (value, expectedOrigin) => {
+    const dir = makeTempDir()
+    process.env[HOST_KEY] = value
+    process.env[ALLOW_NONLOOPBACK_KEY] = '1'
+    const resolved = resolveDevServerAddress('development', dir)
+    expect(resolved.baseURL).toBe(`${expectedOrigin}:${resolved.port}`)
+  })
+
+  it.each([['   '], ['[]'], ['[  ]']] as const)('rejects empty host %j by name', (value) => {
+    const dir = makeTempDir()
+    process.env[HOST_KEY] = value
+    process.env[ALLOW_NONLOOPBACK_KEY] = '1'
+    expect(() => resolveDevServerAddress('development', dir)).toThrowError(/host is empty/)
   })
 })

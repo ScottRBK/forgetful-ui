@@ -164,8 +164,8 @@ function formatHostForUrl(host: string): string {
 // above; a wildcard bind is also reachable over loopback, so the browser
 // suite can keep using its loopback URL in that case.
 function urlHostFor(bindHost: string): string {
-  if (bindHost === '0.0.0.0') return DEFAULT_UI_HOST
-  if (bindHost === '::') return '::1'
+  if (bindHost === '0.0.0.0' || bindHost === '0') return DEFAULT_UI_HOST
+  if (bindHost === '::' || bindHost === '::0' || bindHost === '0:0:0:0:0:0:0:0') return '::1'
   return bindHost
 }
 
@@ -250,6 +250,11 @@ export function resolveDevServerAddress(mode?: string, envDir: string = process.
   const fileEnv = loadEnv(mode ?? process.env.NODE_ENV ?? 'development', envDir, '')
   const rawHost = fileEnv.FORGETFUL_UI_HOST || DEFAULT_UI_HOST
   const host = stripBrackets(rawHost)
+  if (host.trim() === '') {
+    throw new Error(
+      `Invalid FORGETFUL_UI_HOST ${JSON.stringify(rawHost)}: host is empty, so no usable URL can be formed. Leave it unset for ${DEFAULT_UI_HOST}:${DEFAULT_UI_PORT}.`,
+    )
+  }
   const allowNonLoopbackHost = fileEnv[ALLOW_NONLOOPBACK_HOST_ENV_VAR]?.trim() === '1'
   assertLoopbackHost(rawHost, host, allowNonLoopbackHost)
   const rawPortValue = fileEnv.FORGETFUL_UI_PORT
