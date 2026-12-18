@@ -115,6 +115,17 @@ seed, reset, or migrate the connected database.
   force-graph mutating edge endpoints to node objects. Highlighting redraws without restarting
   simulation, recentering, refitting, or fetching data. Clear hover on exit and dataset
   replacement.
+- Group connections by meaning instead of drawing every edge the same way: memory links, entity
+  relationships, record references, project membership, and plan tasks each get a colour, width
+  and dash treatment. Keep the set faint until hover or selection. Unknown edge types use a
+  defined default group rather than disappearing, because the server can add types without a
+  client release. Legend keys sit below the canvas so they wrap on narrow viewports instead of
+  covering it.
+- Show the entity relationship subtype in the connection summary and on the link tooltip; do not
+  discard the field.
+- Filter connection groups from the graph chrome. Persist the hidden groups as `hideEdges` in the
+  hash, carry them through focus, depth, overview and reload, and leave the other route parameters
+  unchanged when one control changes.
 - Project nodes are larger and visibly named. Memory labels appear when zoomed in, hovered, or
   selected. Plan nodes use a distinct magenta from copper entities, with labels retained so colour
   is not the only identifier. Keep tooltips inert and pointer areas reliable.

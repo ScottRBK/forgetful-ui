@@ -1,6 +1,7 @@
 import { getSkill, getSkillLinks, listSkills } from '../api/client'
 import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
+import IdTitleList from '../components/IdTitleList'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
 import { ProjectSelect } from '../components/ProjectSelect'
@@ -10,13 +11,9 @@ import { type CapabilityState, featureState } from '../hooks/useCapabilities'
 import { formatDate } from '../lib/format'
 import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
 import type { SkillsRoute } from '../router'
-import { navigate, skillsHref } from '../router'
+import { codeHref, documentsHref, filesHref, memoriesHref, navigate, skillsHref } from '../router'
 
-function listLabel(values: number[] | undefined): string {
-  return values && values.length > 0 ? values.join(', ') : 'None'
-}
-
-function SkillDetail({ skillId }: { skillId: number }) {
+function SkillDetail({ skillId, filesEnabled }: { skillId: number; filesEnabled: boolean }) {
   const detail = useApiData(`skill-${skillId}`, (signal) => getSkill(skillId, signal))
   const links = useApiData(`skill-links-${skillId}`, (signal) => getSkillLinks(skillId, signal))
   if (detail.state.status === 'loading')
@@ -91,14 +88,38 @@ function SkillDetail({ skillId }: { skillId: number }) {
         {links.state.status === 'ready' && (
           <dl className="px-3 py-1">
             <DetailField label="Linked memories">
-              {listLabel(links.state.data.memory_ids)}
+              <IdTitleList
+                kind="memory"
+                ids={links.state.data.memory_ids ?? []}
+                hrefForId={(id) => memoriesHref({ memoryId: id })}
+              />
             </DetailField>
-            <DetailField label="Linked files">{listLabel(links.state.data.file_ids)}</DetailField>
+            {/* All four groups go through IdTitleList. The server resolves
+                titles for memories, documents, files and code artifacts
+                (see idTitles.ts); against an older server a group
+                degrades to plain ids. Fetching full records to label
+                them is not an option. */}
+            <DetailField label="Linked files">
+              <IdTitleList
+                kind="file"
+                resolveTitles={filesEnabled}
+                ids={links.state.data.file_ids ?? []}
+                hrefForId={(id) => filesHref({ fileId: id })}
+              />
+            </DetailField>
             <DetailField label="Linked code artifacts">
-              {listLabel(links.state.data.code_artifact_ids)}
+              <IdTitleList
+                kind="codeArtifact"
+                ids={links.state.data.code_artifact_ids ?? []}
+                hrefForId={(id) => codeHref({ artifactId: id })}
+              />
             </DetailField>
             <DetailField label="Linked documents">
-              {listLabel(links.state.data.document_ids)}
+              <IdTitleList
+                kind="document"
+                ids={links.state.data.document_ids ?? []}
+                hrefForId={(id) => documentsHref({ documentId: id })}
+              />
             </DetailField>
           </dl>
         )}
@@ -117,6 +138,7 @@ export default function SkillsScreen({
   retryCapabilities: () => void
 }) {
   const skillsState = featureState(capabilities, 'skills')
+  const filesState = featureState(capabilities, 'files')
   const canRead = skillsState === 'enabled' || skillsState === 'unknown'
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
   const list = useApiData(
@@ -305,7 +327,7 @@ export default function SkillsScreen({
         }
         detail={
           route.skillId !== null ? (
-            <SkillDetail skillId={route.skillId} />
+            <SkillDetail skillId={route.skillId} filesEnabled={filesState !== 'disabled'} />
           ) : (
             <div className="p-4">
               <p className="text-[13px] font-medium text-ink">Select a skill</p>

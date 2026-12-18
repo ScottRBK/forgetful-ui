@@ -13,6 +13,16 @@ import { AlertIcon, ArrowLeftIcon, RefreshIcon } from '../components/Icons'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
 import { asString, asStringList, nodeNumber } from '../lib/format'
 import {
+  EDGE_GROUP_ORDER,
+  EDGE_GROUP_STYLES,
+  type EdgeGroupId,
+  type EdgeGroupStyle,
+  edgeGroupFor,
+  edgeGroupsInUse,
+  entityRelationshipSubtypes,
+  normalizeHiddenEdgeGroups,
+} from '../lib/graphEdges'
+import {
   CORE_GRAPH_NODE_TYPES,
   GRAPH_NODE_TYPES,
   isGraphNodeType,
@@ -41,6 +51,31 @@ function memoryQueryContext(route: MemoryQuery): MemoryQuery {
     updatedFrom: route.updatedFrom,
     updatedTo: route.updatedTo,
   }
+}
+
+// Every graph link keeps the whole route, so changing one control never drops
+// the others from the address bar.
+function graphRouteHref(
+  route: GraphRoute,
+  overrides: {
+    focus?: GraphFocus | null
+    depth?: number
+    nodeTypes?: GraphNodeType[]
+    hiddenNodeTypes?: GraphNodeType[]
+    hiddenEdgeGroups?: readonly EdgeGroupId[]
+    projectId?: number | null
+  } = {},
+): string {
+  return graphHref({
+    focus: overrides.focus === undefined ? route.focus : overrides.focus,
+    depth: overrides.depth ?? route.depth,
+    page: route.page,
+    projectId: overrides.projectId === undefined ? route.projectId : overrides.projectId,
+    nodeTypes: overrides.nodeTypes ?? route.nodeTypes,
+    hiddenNodeTypes: overrides.hiddenNodeTypes ?? route.hiddenNodeTypes,
+    hiddenEdgeGroups: overrides.hiddenEdgeGroups ?? route.hiddenEdgeGroups,
+    ...memoryQueryContext(route),
+  })
 }
 
 const MAX_NODES = 100
@@ -193,15 +228,73 @@ function NodeDetailPanel({
   )
 }
 
-function Legend({ types }: { types: string[] }) {
-  if (types.length === 0) return null
+function EdgeGroupSwatch({ group, tone }: { group: EdgeGroupStyle; tone: 'canvas' | 'chrome' }) {
   return (
-    <div
-      className="flex flex-wrap items-center gap-x-3 gap-y-1.5 border-t border-white/10
-      px-3 py-2"
-    >
+    <svg viewBox="0 0 28 8" className="h-2 w-7 shrink-0" aria-hidden="true" focusable="false">
+      <line
+        x1="1.5"
+        y1="4"
+        x2="26.5"
+        y2="4"
+        stroke={tone === 'canvas' ? group.color : group.chromeColor}
+        strokeWidth={Math.max(1.5, group.width)}
+        strokeLinecap="round"
+        strokeDasharray={group.dash ? group.dash.join(' ') : undefined}
+      />
+    </svg>
+  )
+}
+
+function EdgeGroupFilter({
+  hidden,
+  onToggle,
+}: {
+  hidden: readonly EdgeGroupId[]
+  onToggle: (group: EdgeGroupId, visible: boolean) => void
+}) {
+  return (
+    <fieldset className="min-w-0">
+      <legend className="text-[10px] font-medium uppercase tracking-[0.1em] text-sidebar-muted">
+        Connection groups
+      </legend>
+      <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1.5">
+        {EDGE_GROUP_ORDER.map((id) => {
+          const group = EDGE_GROUP_STYLES[id]
+          return (
+            <label
+              key={id}
+              className="inline-flex items-center gap-1.5 text-[11px] text-sidebar-muted"
+              title={group.summary}
+            >
+              <input
+                type="checkbox"
+                className="accent-teal"
+                checked={!hidden.includes(id)}
+                onChange={(event) => onToggle(id, event.target.checked)}
+                aria-label={`Show ${group.label} connections`}
+              />
+              <EdgeGroupSwatch group={group} tone="canvas" />
+              {group.label}
+            </label>
+          )
+        })}
+      </div>
+      <p className="mt-1 text-[10px] text-sidebar-muted">
+        Unchecked groups are hidden from this view and kept in the address bar.
+      </p>
+    </fieldset>
+  )
+}
+
+function Legend({ types, edgeGroups }: { types: string[]; edgeGroups: EdgeGroupStyle[] }) {
+  if (types.length === 0 && edgeGroups.length === 0) return null
+  return (
+    <section className="flex flex-wrap items-center gap-x-3 gap-y-1.5" aria-label="Graph legend">
       {types.map((type) => (
-        <span key={type} className="inline-flex items-center gap-1.5 text-[10px] text-slate-300">
+        <span
+          key={type}
+          className="inline-flex items-center gap-1.5 text-[10px] text-sidebar-muted"
+        >
           <span
             className="h-1.5 w-1.5 rounded-full"
             style={{ backgroundColor: nodeColorFor(type) }}
@@ -210,8 +303,18 @@ function Legend({ types }: { types: string[] }) {
           {nodeTypeLabel(type)}
         </span>
       ))}
-      <span className="ml-auto text-[10px] text-slate-400">Drag · scroll to zoom</span>
-    </div>
+      {edgeGroups.map((group) => (
+        <span
+          key={group.id}
+          className="inline-flex items-center gap-1.5 text-[10px] text-sidebar-muted"
+          title={group.summary}
+        >
+          <EdgeGroupSwatch group={group} tone="canvas" />
+          {group.label}
+        </span>
+      ))}
+      <span className="ml-auto text-[10px] text-sidebar-muted">Drag · scroll to zoom</span>
+    </section>
   )
 }
 
@@ -503,6 +606,8 @@ function GraphViewBody({
   onRetryDetail,
   focusHref,
   hiddenEdgeCount = 0,
+  hiddenEdgeGroups,
+  onToggleEdgeGroup,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -513,10 +618,24 @@ function GraphViewBody({
   onRetryDetail: () => void
   focusHref?: (node: GraphNodeRecord) => string | null
   hiddenEdgeCount?: number
+  hiddenEdgeGroups: readonly EdgeGroupId[]
+  onToggleEdgeGroup: (group: EdgeGroupId, visible: boolean) => void
 }) {
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? null
   const selectedFocusHref = selectedNode && focusHref ? focusHref(selectedNode) : null
   const types = Array.from(new Set(nodes.map((node) => node.type)))
+  const edgeSummary = useMemo(() => {
+    const counts = new Map<EdgeGroupId, number>()
+    for (const edge of edges) {
+      const group = edgeGroupFor(edge.type)
+      counts.set(group, (counts.get(group) ?? 0) + 1)
+    }
+    return {
+      groups: edgeGroupsInUse(edges),
+      counts,
+      subtypes: entityRelationshipSubtypes(edges),
+    }
+  }, [edges])
 
   return (
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
@@ -541,7 +660,15 @@ function GraphViewBody({
             />
           </Suspense>
         </div>
-        <Legend types={types} />
+        <div className="border-t border-sidebar-line px-3 py-2">
+          <Legend
+            types={types}
+            edgeGroups={edgeSummary.groups.map((id) => EDGE_GROUP_STYLES[id])}
+          />
+          <div className="mt-2 border-t border-sidebar-line pt-2">
+            <EdgeGroupFilter hidden={hiddenEdgeGroups} onToggle={onToggleEdgeGroup} />
+          </div>
+        </div>
       </section>
 
       <aside className="min-w-0 space-y-4 lg:sticky lg:top-4">
@@ -625,6 +752,55 @@ function GraphViewBody({
               {hiddenEdgeCount} edge{hiddenEdgeCount === 1 ? '' : 's'} hidden because an endpoint is
               outside this view.
             </p>
+          )}
+        </section>
+
+        <section className="overflow-hidden rounded-md border border-line bg-panel">
+          <div className="flex items-center justify-between border-b border-line px-3 py-2.5">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+              Connections in this view
+            </p>
+            <span className="text-[10px] text-muted">{edges.length}</span>
+          </div>
+          {edges.length === 0 ? (
+            <p className="p-3 text-[11px] text-muted">
+              {hiddenEdgeGroups.length >= EDGE_GROUP_ORDER.length
+                ? 'Every connection group is hidden. Show a group to see its connections.'
+                : 'No connections between the visible nodes.'}
+            </p>
+          ) : (
+            <ul className="p-1.5" aria-label="Connection groups in this graph">
+              {edgeSummary.groups.map((id) => {
+                const group = EDGE_GROUP_STYLES[id]
+                return (
+                  <li
+                    key={id}
+                    className="flex items-center gap-2 rounded px-2 py-1.5 text-[11px] text-ink-soft"
+                    title={group.summary}
+                  >
+                    <EdgeGroupSwatch group={group} tone="chrome" />
+                    <span className="min-w-0 flex-1 truncate">{group.label}</span>
+                    <span className="shrink-0 text-[10px] text-muted">
+                      {edgeSummary.counts.get(id) ?? 0}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+          {edgeSummary.subtypes.length > 0 && (
+            <div className="border-t border-line px-3 py-2">
+              <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted">
+                Entity relationship types
+              </p>
+              <ul className="mt-1 flex flex-wrap gap-1" aria-label="Entity relationship types">
+                {edgeSummary.subtypes.map((subtype) => (
+                  <li key={subtype} className="chip bg-teal-soft text-teal-ink">
+                    {subtype}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
         </section>
       </aside>
@@ -713,14 +889,20 @@ function OverviewGraphView({
     [rawData, route.projectId],
   )
   const display = useMemo(() => {
-    const hidden = new Set(route.hiddenNodeTypes)
-    const nodes = scoped.nodes.filter((node) => !hidden.has(node.type))
+    const hiddenTypes = new Set(route.hiddenNodeTypes)
+    const hiddenGroups = new Set(route.hiddenEdgeGroups)
+    const nodes = scoped.nodes.filter((node) => !hiddenTypes.has(node.type))
     const ids = new Set(nodes.map((node) => node.id))
     return {
       nodes,
-      edges: scoped.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target)),
+      edges: scoped.edges.filter(
+        (edge) =>
+          ids.has(edge.source) &&
+          ids.has(edge.target) &&
+          !hiddenGroups.has(edgeGroupFor(edge.type)),
+      ),
     }
-  }, [scoped, route.hiddenNodeTypes])
+  }, [scoped, route.hiddenNodeTypes, route.hiddenEdgeGroups])
   const visibilityEmpty =
     overviewState.status === 'ready' && display.nodes.length === 0 && scoped.nodes.length > 0
   const selectedNode = display.nodes.find((node) => node.id === selectedNodeId) ?? null
@@ -748,19 +930,29 @@ function OverviewGraphView({
     nodeTypes?: GraphNodeType[]
     projectId?: number | null
     hiddenNodeTypes?: GraphNodeType[]
+    hiddenEdgeGroups?: readonly EdgeGroupId[]
   }): void {
-    const nextTypes = params.nodeTypes ?? effectiveTypes
-    const hidden =
-      params.hiddenNodeTypes === undefined ? route.hiddenNodeTypes : params.hiddenNodeTypes
     navigate(
-      graphHref({
-        page: route.page,
-        projectId: params.projectId === undefined ? route.projectId : params.projectId,
-        nodeTypes: nextTypes,
-        hiddenNodeTypes: normalizeHiddenGraphNodeTypes(hidden),
-        ...memoryQueryContext(route),
+      graphRouteHref(route, {
+        nodeTypes: params.nodeTypes ?? effectiveTypes,
+        projectId: params.projectId,
+        hiddenNodeTypes:
+          params.hiddenNodeTypes === undefined
+            ? route.hiddenNodeTypes
+            : normalizeHiddenGraphNodeTypes(params.hiddenNodeTypes),
+        hiddenEdgeGroups:
+          params.hiddenEdgeGroups === undefined
+            ? route.hiddenEdgeGroups
+            : normalizeHiddenEdgeGroups(params.hiddenEdgeGroups),
       }),
     )
+  }
+
+  function toggleEdgeGroup(group: EdgeGroupId, visible: boolean): void {
+    const hidden = new Set(route.hiddenEdgeGroups)
+    if (visible) hidden.delete(group)
+    else hidden.add(group)
+    updateRoute({ hiddenEdgeGroups: Array.from(hidden) })
   }
 
   function setCoreVisible(type: GraphNodeType, visible: boolean): void {
@@ -976,18 +1168,12 @@ function OverviewGraphView({
             onSelect={setSelectedNodeId}
             detailState={detail.state}
             onRetryDetail={detail.retry}
+            hiddenEdgeGroups={route.hiddenEdgeGroups}
+            onToggleEdgeGroup={toggleEdgeGroup}
             focusHref={(node) => {
               const focus = parseGraphNodeId(node.id)
               if (focus === null) return null
-              return graphHref({
-                focus,
-                depth: 1,
-                page: route.page,
-                projectId: route.projectId,
-                nodeTypes: effectiveTypes,
-                hiddenNodeTypes: route.hiddenNodeTypes,
-                ...memoryQueryContext(route),
-              })
+              return graphRouteHref(route, { focus, depth: 1, nodeTypes: effectiveTypes })
             }}
           />
         ))}
@@ -1046,16 +1232,7 @@ function UnavailableFocusPanel({
             <ArrowLeftIcon className="h-3.5 w-3.5" />
             Back to memories
           </a>
-          <a
-            href={graphHref({
-              page: route.page,
-              projectId: route.projectId,
-              nodeTypes: route.nodeTypes,
-              hiddenNodeTypes: route.hiddenNodeTypes,
-              ...memoryQueryContext(route),
-            })}
-            className="btn-secondary"
-          >
+          <a href={graphRouteHref(route, { focus: null })} className="btn-secondary">
             Overview
           </a>
           <button type="button" className="btn-secondary" onClick={onRetry} disabled={waiting}>
@@ -1123,20 +1300,25 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
   const nodes = graphState.status === 'ready' ? graphState.data.nodes : []
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const detail = useNodeDetail(selectedNode, refreshToken)
-  const visibleEdges = useMemo(() => {
+  const endpointEdges = useMemo(() => {
     if (graphState.status !== 'ready') return []
     const ids = new Set(graphState.data.nodes.map((node) => node.id))
     return graphState.data.edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target))
   }, [graphState])
+  const visibleEdges = useMemo(() => {
+    const hiddenGroups = new Set(route.hiddenEdgeGroups)
+    return endpointEdges.filter((edge) => !hiddenGroups.has(edgeGroupFor(edge.type)))
+  }, [endpointEdges, route.hiddenEdgeGroups])
   const hiddenEdgeCount =
-    graphState.status === 'ready' ? graphState.data.edges.length - visibleEdges.length : 0
-  const overviewHref = graphHref({
-    page: route.page,
-    projectId: route.projectId,
-    nodeTypes: route.nodeTypes,
-    hiddenNodeTypes: route.hiddenNodeTypes,
-    ...memoryQueryContext(route),
-  })
+    graphState.status === 'ready' ? graphState.data.edges.length - endpointEdges.length : 0
+  const overviewHref = graphRouteHref(route, { focus: null, depth: 1 })
+
+  function toggleEdgeGroup(group: EdgeGroupId, visible: boolean): void {
+    const hidden = new Set(route.hiddenEdgeGroups)
+    if (visible) hidden.delete(group)
+    else hidden.add(group)
+    navigate(graphRouteHref(route, { hiddenEdgeGroups: Array.from(hidden) }))
+  }
 
   return (
     <div className="space-y-4 p-4 sm:p-5">
@@ -1181,15 +1363,7 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
                 return (
                   <a
                     key={depth}
-                    href={graphHref({
-                      focus,
-                      depth,
-                      page: route.page,
-                      projectId: route.projectId,
-                      nodeTypes: route.nodeTypes,
-                      hiddenNodeTypes: route.hiddenNodeTypes,
-                      ...memoryQueryContext(route),
-                    })}
+                    href={graphRouteHref(route, { focus, depth })}
                     aria-current={active ? 'page' : undefined}
                     aria-label={`Depth ${depth}`}
                     className={`px-2.5 py-1 text-[11px] font-medium ${
@@ -1277,6 +1451,8 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
             detailState={detail.state}
             onRetryDetail={detail.retry}
             hiddenEdgeCount={hiddenEdgeCount}
+            hiddenEdgeGroups={route.hiddenEdgeGroups}
+            onToggleEdgeGroup={toggleEdgeGroup}
           />
         </>
       )}

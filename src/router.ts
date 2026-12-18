@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { type EntityTypeName, type GraphNodeType, parseEntityTypeName } from './api/types'
+import { type EdgeGroupId, normalizeHiddenEdgeGroups } from './lib/graphEdges'
 import {
   CORE_GRAPH_NODE_TYPES,
   normalizeGraphNodeTypes,
@@ -45,6 +46,7 @@ export interface GraphRoute extends MemoryQuery {
   projectId: number | null
   nodeTypes: GraphNodeType[]
   hiddenNodeTypes: GraphNodeType[]
+  hiddenEdgeGroups: EdgeGroupId[]
 }
 
 export interface DashboardRoute {
@@ -315,6 +317,9 @@ export function parseRoute(hash: string): AppRoute {
       hiddenNodeTypes: normalizeHiddenGraphNodeTypes(
         (params.get('hide') ?? '').split(',').filter(Boolean),
       ),
+      hiddenEdgeGroups: normalizeHiddenEdgeGroups(
+        (params.get('hideEdges') ?? '').split(',').filter(Boolean),
+      ),
       sortBy: DEFAULT_MEMORY_SORT_BY,
       sortOrder: DEFAULT_MEMORY_SORT_ORDER,
       importanceMin: null,
@@ -456,6 +461,7 @@ export function graphHref(params: {
   projectId?: number | null
   nodeTypes?: readonly GraphNodeType[]
   hiddenNodeTypes?: readonly GraphNodeType[]
+  hiddenEdgeGroups?: readonly EdgeGroupId[]
   sortBy?: MemorySortBy
   sortOrder?: MemorySortOrder
   importanceMin?: number | null
@@ -476,6 +482,7 @@ export function graphHref(params: {
     ...memoryListQueryValues(params),
     types: defaultTypes ? null : nodeTypes.join(','),
     hide: normalizeHiddenGraphNodeTypes(params.hiddenNodeTypes ?? []).join(','),
+    hideEdges: normalizeHiddenEdgeGroups(params.hiddenEdgeGroups ?? []).join(','),
   })
   return `#/graph${query}`
 }
