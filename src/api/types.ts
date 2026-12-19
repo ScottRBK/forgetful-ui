@@ -20,6 +20,9 @@ export interface MemoryRecord {
   confidence?: number | null
   encoding_agent?: string | null
   encoding_version?: string | null
+  agent_id?: string | null
+  agent_version?: string | null
+  agent_model?: string | null
   is_obsolete?: boolean
   obsolete_reason?: string | null
   superseded_by?: number | null
