@@ -826,3 +826,167 @@ export function getNodeDetail(
 ): Promise<NodeDetail> {
   return getJson<NodeDetail>(`${apiRoot()}/${detailPaths[type]}/${id}`, signal)
 }
+
+// Writes. These are only called from the write-mode UI, which the server
+// capability gates and this browser can opt out of. A fresh browser has not
+// opted out, so it gets the controls when the instance advertises rest_writes.
+
+export interface MemoryWriteInput {
+  title?: string
+  content?: string
+  context?: string
+  keywords?: string[]
+  tags?: string[]
+  importance?: number
+  project_ids?: number[]
+  code_artifact_ids?: number[]
+  document_ids?: number[]
+  file_ids?: number[]
+  skill_ids?: number[]
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+/**
+ * The whole create body the server accepts. Title, content, context, keywords
+ * and tags are required by the server validator, so they are always sent (an
+ * empty context or an empty list validates; a missing field does not). Every
+ * other field is optional and is omitted when empty rather than sent blank.
+ */
+export interface MemoryCreateInput {
+  title: string
+  content: string
+  context: string
+  keywords: string[]
+  tags: string[]
+  importance?: number
+  project_ids?: number[]
+  code_artifact_ids?: number[]
+  document_ids?: number[]
+  file_ids?: number[]
+  skill_ids?: number[]
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+/** The lightweight create answer: identity and associations, not the full record. */
+export interface MemoryCreateResult extends WriteWarnings {
+  id: number
+  title: string
+  linked_memory_ids?: number[]
+  project_ids?: number[]
+  code_artifact_ids?: number[]
+  document_ids?: number[]
+  file_ids?: number[]
+  skill_ids?: number[]
+  link_outcomes?: MemoryLinkOutcome[]
+}
+
+/** One advisory warning on a saved write. The server persists first: warnings never block. */
+export interface PluginWarning {
+  outcome: string
+  message: string
+  code?: string | null
+}
+
+/** One link outcome when a link plugin ran: created, rejected, skipped, removed or noop. */
+export interface MemoryLinkOutcome {
+  target_id: number
+  status: string
+}
+
+interface WriteWarnings {
+  plugin_warnings?: PluginWarning[]
+}
+
+export type MemoryWriteResult = MemoryRecord & WriteWarnings
+
+export function createMemory(
+  input: MemoryCreateInput,
+  signal?: AbortSignal,
+): Promise<MemoryCreateResult> {
+  return requestJson<MemoryCreateResult>('POST', `${apiRoot()}/memories`, input, signal)
+}
+
+export function updateMemory(
+  memoryId: number,
+  input: MemoryWriteInput,
+  signal?: AbortSignal,
+): Promise<MemoryWriteResult> {
+  return requestJson<MemoryWriteResult>('PUT', `${apiRoot()}/memories/${memoryId}`, input, signal)
+}
+
+export interface ObsoleteInput {
+  reason: string
+  superseded_by: number | null
+}
+
+export function markMemoryObsolete(
+  memoryId: number,
+  input: ObsoleteInput,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/memories/${memoryId}`,
+    input,
+    signal,
+  )
+}
+
+export function restoreMemory(
+  memoryId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'POST',
+    `${apiRoot()}/memories/${memoryId}/restore`,
+    undefined,
+    signal,
+  )
+}
+
+export type LinkResult = {
+  linked_ids: number[]
+  link_outcomes?: MemoryLinkOutcome[]
+} & WriteWarnings
+
+export function linkMemories(
+  memoryId: number,
+  relatedIds: number[],
+  signal?: AbortSignal,
+): Promise<LinkResult> {
+  return requestJson<LinkResult>(
+    'POST',
+    `${apiRoot()}/memories/${memoryId}/links`,
+    { related_ids: relatedIds },
+    signal,
+  )
+}
+
+export function unlinkMemory(
+  memoryId: number,
+  targetId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/memories/${memoryId}/links/${targetId}`,
+    undefined,
+    signal,
+  )
+}
