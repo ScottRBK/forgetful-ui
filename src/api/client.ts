@@ -713,6 +713,64 @@ export function listCodeArtifacts(
   )
 }
 
+export interface CodeArtifactCreateInput {
+  title: string
+  description: string
+  code: string
+  language: string
+  tags: string[]
+  project_id?: number
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type CodeArtifactWriteInput = Omit<
+  CodeArtifactCreateInput,
+  'title' | 'description' | 'code' | 'language' | 'tags'
+> &
+  Partial<Pick<CodeArtifactCreateInput, 'title' | 'description' | 'code' | 'language' | 'tags'>>
+
+export type CodeArtifactWriteResult = CodeArtifactRecord & WriteWarnings
+
+export function createCodeArtifact(
+  input: CodeArtifactCreateInput,
+  signal?: AbortSignal,
+): Promise<CodeArtifactWriteResult> {
+  return requestJson<CodeArtifactWriteResult>('POST', `${apiRoot()}/code-artifacts`, input, signal)
+}
+
+export function updateCodeArtifact(
+  artifactId: number,
+  input: CodeArtifactWriteInput,
+  signal?: AbortSignal,
+): Promise<CodeArtifactWriteResult> {
+  return requestJson<CodeArtifactWriteResult>(
+    'PUT',
+    `${apiRoot()}/code-artifacts/${artifactId}`,
+    input,
+    signal,
+  )
+}
+
+export function deleteCodeArtifact(
+  artifactId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/code-artifacts/${artifactId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function getCodeArtifact(
   artifactId: number,
   signal?: AbortSignal,
