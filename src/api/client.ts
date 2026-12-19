@@ -31,6 +31,9 @@ import type {
   PlanRecord,
   ProjectListResponse,
   ProjectRecord,
+  SessionDetailRecord,
+  SessionListResponse,
+  SessionRecordsResponse,
   SkillLinks,
   SkillListResponse,
   SkillRecord,
@@ -382,6 +385,7 @@ export async function getCapabilities(signal?: AbortSignal): Promise<CapabilityS
     skills: asFlag(capabilities.skills),
     files: asFlag(capabilities.files),
     activityStream: asFlag(capabilities.activity_stream),
+    sessions: asFlag(capabilities.sessions),
   }
 }
 
@@ -633,6 +637,40 @@ export function getSkill(skillId: number, signal?: AbortSignal): Promise<SkillRe
 
 export function getSkillLinks(skillId: number, signal?: AbortSignal): Promise<SkillLinks> {
   return getJson<SkillLinks>(`${apiRoot()}/skills/${skillId}/links`, signal)
+}
+
+export function listSessions(
+  params: { limit: number; offset: number },
+  signal?: AbortSignal,
+): Promise<SessionListResponse> {
+  return getResourcePage<SessionListResponse>(
+    queryPath(`${apiRoot()}/sessions`, {
+      limit: params.limit,
+      offset: params.offset,
+    }),
+    params.limit,
+    params.offset,
+    'sessions',
+    signal,
+  )
+}
+
+export function getSession(sessionId: number, signal?: AbortSignal): Promise<SessionDetailRecord> {
+  return getJson<SessionDetailRecord>(`${apiRoot()}/sessions/${sessionId}`, signal)
+}
+
+export function listSessionRecords(
+  sessionId: number,
+  params: { limit: number; cursor?: string | null },
+  signal?: AbortSignal,
+): Promise<SessionRecordsResponse> {
+  return getJson<SessionRecordsResponse>(
+    queryPath(`${apiRoot()}/sessions/${sessionId}/records`, {
+      limit: params.limit,
+      cursor: params.cursor ?? null,
+    }),
+    signal,
+  )
 }
 
 export function listEntities(
