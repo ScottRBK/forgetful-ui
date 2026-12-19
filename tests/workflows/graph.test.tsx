@@ -81,6 +81,322 @@ describe('Graph overview route', () => {
     ).toBe(false)
   })
 
+  it('warns when the response says the entity collection was truncated', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+              {
+                id: 'entity_10',
+                type: 'entity',
+                label: 'Second entity',
+                data: { id: 10, name: 'Second entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 2,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+              collection_limits: {
+                mode: 'bounded',
+                limit_per_type: 2,
+                truncated: true,
+                truncated_types: ['entity'],
+              },
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Entity results are capped by the API; some entities may be missing/),
+    ).toBeInTheDocument()
+  })
+
+  it('does not warn when the response says nothing was truncated', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 1,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+              collection_limits: {
+                mode: 'bounded',
+                limit_per_type: 1000,
+                truncated: false,
+              },
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(screen.queryByText(/Entity results are capped/)).not.toBeInTheDocument()
+  })
+
+  it('falls back to the count threshold when the response carries no truncation signal', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 10000,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Entity results are capped by the API; some entities may be missing/),
+    ).toBeInTheDocument()
+  })
+
+  it('names documents when only the document collection was truncated', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity,document')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+              {
+                id: 'document_5',
+                type: 'document',
+                label: 'Overview document',
+                data: { id: 5, title: 'Overview document' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 1,
+              project_count: 0,
+              document_count: 1,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+              collection_limits: {
+                mode: 'bounded',
+                limit_per_type: 20,
+                truncated: true,
+                truncated_types: ['document'],
+              },
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Document results are capped by the API; some documents may be missing/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Entity results are capped/)).not.toBeInTheDocument()
+  })
+
+  it('names every truncated collection when several were capped', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity,document')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 1,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+              collection_limits: {
+                mode: 'bounded',
+                limit_per_type: 20,
+                truncated: true,
+                truncated_types: ['entity', 'document'],
+              },
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Entities and documents results are capped by the API; some entities and documents may be missing/,
+      ),
+    ).toBeInTheDocument()
+  })
+
   it('focuses an entity node from the overview', async () => {
     window.history.replaceState(null, '', '/#/graph?types=entity')
     const fetcher = installFetchStub([
