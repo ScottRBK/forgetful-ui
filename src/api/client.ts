@@ -545,6 +545,52 @@ export function getProject(projectId: number, signal?: AbortSignal): Promise<Pro
   return getJson<ProjectRecord>(`${apiRoot()}/projects/${projectId}`, signal)
 }
 
+/**
+ * The writable project fields, as carried on `ProjectRecord`: `name` is the
+ * only required one. `memory_count`, `last_encoding_point`, and the
+ * timestamps are server-maintained and are not sent.
+ */
+export interface ProjectCreateInput {
+  name: string
+  description?: string
+  notes?: string
+  project_type?: string
+  status?: string
+  repo_name?: string
+}
+
+export type ProjectWriteInput = Omit<ProjectCreateInput, 'name'> &
+  Partial<Pick<ProjectCreateInput, 'name'>>
+
+export type ProjectWriteResult = ProjectRecord & WriteWarnings
+
+export function createProject(
+  input: ProjectCreateInput,
+  signal?: AbortSignal,
+): Promise<ProjectWriteResult> {
+  return requestJson<ProjectWriteResult>('POST', `${apiRoot()}/projects`, input, signal)
+}
+
+export function updateProject(
+  projectId: number,
+  input: ProjectWriteInput,
+  signal?: AbortSignal,
+): Promise<ProjectWriteResult> {
+  return requestJson<ProjectWriteResult>('PUT', `${apiRoot()}/projects/${projectId}`, input, signal)
+}
+
+export function deleteProject(
+  projectId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/projects/${projectId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function listPlans(
   params: {
     projectId: number | null
