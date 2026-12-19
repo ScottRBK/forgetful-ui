@@ -645,6 +645,153 @@ export function listTasks(
   )
 }
 
+export interface TaskCreateInput {
+  title: string
+  plan_id: number
+  description?: string
+  priority?: string
+  assigned_agent?: string
+  criteria?: { description: string }[]
+  dependency_ids?: number[]
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export interface TaskWriteInput {
+  title?: string
+  description?: string
+  priority?: string
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type TaskWriteResult = TaskDetailRecord & WriteWarnings
+
+export function createTask(input: TaskCreateInput, signal?: AbortSignal): Promise<TaskWriteResult> {
+  return requestJson<TaskWriteResult>('POST', `${apiRoot()}/tasks`, input, signal)
+}
+
+export function updateTask(
+  taskId: number,
+  input: TaskWriteInput,
+  signal?: AbortSignal,
+): Promise<TaskWriteResult> {
+  return requestJson<TaskWriteResult>('PUT', `${apiRoot()}/tasks/${taskId}`, input, signal)
+}
+
+export function deleteTask(
+  taskId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/tasks/${taskId}`,
+    undefined,
+    signal,
+  )
+}
+
+export type TaskTransitionResult = TaskDetailRecord & WriteWarnings
+
+/** A state transition the server rejected because the record changed first. */
+export class TaskConflictError extends ApiError {
+  constructor(message: string) {
+    super(message, 409)
+    this.name = 'TaskConflictError'
+  }
+}
+
+export async function transitionTask(
+  taskId: number,
+  state: string,
+  version: number,
+  signal?: AbortSignal,
+): Promise<TaskTransitionResult> {
+  try {
+    return await requestJson<TaskTransitionResult>(
+      'POST',
+      `${apiRoot()}/tasks/${taskId}/transition`,
+      { state, version },
+      signal,
+    )
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      throw new TaskConflictError(error.message)
+    }
+    throw error
+  }
+}
+
+export async function claimTask(
+  taskId: number,
+  agentId: string,
+  version: number,
+  signal?: AbortSignal,
+): Promise<TaskTransitionResult> {
+  try {
+    return await requestJson<TaskTransitionResult>(
+      'POST',
+      `${apiRoot()}/tasks/${taskId}/claim`,
+      { agent_id: agentId, version },
+      signal,
+    )
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      throw new TaskConflictError(error.message)
+    }
+    throw error
+  }
+}
+
+export interface TaskDependencyRecord {
+  id: number
+  task_id: number
+  depends_on_task_id: number
+  created_at?: string
+}
+
+export type TaskDependencyWriteResult = TaskDependencyRecord & WriteWarnings
+
+export function addTaskDependency(
+  taskId: number,
+  dependsOnTaskId: number,
+  signal?: AbortSignal,
+): Promise<TaskDependencyWriteResult> {
+  return requestJson<TaskDependencyWriteResult>(
+    'POST',
+    `${apiRoot()}/tasks/${taskId}/dependencies`,
+    { depends_on_task_id: dependsOnTaskId },
+    signal,
+  )
+}
+
+export function removeTaskDependency(
+  taskId: number,
+  dependsOnTaskId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/tasks/${taskId}/dependencies/${dependsOnTaskId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function getTask(taskId: number, signal?: AbortSignal): Promise<TaskDetailRecord> {
   return getJson<TaskDetailRecord>(`${apiRoot()}/tasks/${taskId}`, signal)
 }

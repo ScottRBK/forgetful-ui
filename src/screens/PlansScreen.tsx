@@ -7,6 +7,14 @@ import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
 import { PlanCreateForm, PlanDelete, PlanEditor } from '../components/PlanWrite'
 import { ProjectSelectView } from '../components/ProjectSelect'
+import {
+  TaskClaim,
+  TaskCreateForm,
+  TaskDelete,
+  TaskDependencies,
+  TaskEditor,
+  TaskTransition,
+} from '../components/TaskWrite'
 import { type ApiDataState, useApiData } from '../hooks/useApiData'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
 import { useIdTitles } from '../hooks/useIdTitles'
@@ -224,6 +232,44 @@ function TaskDetailContent({
         <DetailField label="Version">{task.version ?? '—'}</DetailField>
         <DetailField label="Updated">{formatDate(task.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          {savedNotice !== null && savedNotice.taskId === task.id && (
+            <p className="text-[11px] text-teal-ink" role="status">
+              Saved.
+            </p>
+          )}
+          <TaskEditor
+            task={task}
+            onSaved={(updated) => {
+              setSavedNotice({ taskId: updated.id, version: updated.version })
+              retry()
+            }}
+            onEdited={() => setSavedNotice(null)}
+            onWriteRefused={() => undefined}
+          />
+          <TaskClaim
+            key={`claim-${task.version ?? 'none'}`}
+            task={task}
+            onChanged={retry}
+            onSaved={(updated) => setSavedNotice({ taskId: updated.id, version: updated.version })}
+            onWriteRefused={() => undefined}
+          />
+          <TaskTransition
+            key={task.version ?? 'none'}
+            task={task}
+            onChanged={retry}
+            onSaved={(updated) => setSavedNotice({ taskId: updated.id, version: updated.version })}
+            onWriteRefused={() => undefined}
+          />
+          <TaskDependencies task={task} onChanged={retry} onWriteRefused={() => undefined} />
+          <TaskDelete
+            task={task}
+            onDeleted={() => navigate(plansHref({ planId }))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
       {criteria.length > 0 && (
         <div className="mt-4">
           <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted">
@@ -562,6 +608,17 @@ function PlanBoard({
             </button>
           </div>
         </div>
+
+        {writeMode && showCreate && (
+          <TaskCreateForm
+            planId={planId}
+            onCreated={() => {
+              setShowCreate(false)
+              refresh()
+            }}
+            onWriteRefused={() => undefined}
+          />
+        )}
 
         {planError && (
           <ErrorPanel
