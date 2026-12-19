@@ -173,6 +173,10 @@ function CheckingPanel() {
 export default function App() {
   const route = useHashRoute()
   const connection: ConnectionState = useConnection()
+  // Discovery is instance-wide: the banner, the header toggle and the sidebar
+  // read the same ceiling on every screen. Gating the fetch by route dropped
+  // the write indicator on Projects, Documents, Code, Entities and Timeline,
+  // then brought it back on Memories with no user action.
   const capabilityConnection =
     connection.status !== 'auth-required' && connection.status !== 'access-blocked'
   const capabilities = useCapabilities(capabilityConnection)
