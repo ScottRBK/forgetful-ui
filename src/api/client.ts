@@ -1261,6 +1261,143 @@ export function getEntityRelationships(
   )
 }
 
+/**
+ * The writable entity fields from the server's EntityCreate model: name and
+ * entity_type are required (custom_type is required when the type is
+ * Other); the rest are optional.
+ */
+export interface EntityCreateInput {
+  name: string
+  entity_type: string
+  custom_type?: string
+  notes?: string
+  tags?: string[]
+  aka?: string[]
+  project_ids?: number[]
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type EntityWriteInput = Omit<EntityCreateInput, 'name' | 'entity_type'> &
+  Partial<Pick<EntityCreateInput, 'name' | 'entity_type'>>
+
+export type EntityWriteResult = EntityRecord & WriteWarnings
+
+export function createEntity(
+  input: EntityCreateInput,
+  signal?: AbortSignal,
+): Promise<EntityWriteResult> {
+  return requestJson<EntityWriteResult>('POST', `${apiRoot()}/entities`, input, signal)
+}
+
+export function updateEntity(
+  entityId: number,
+  input: EntityWriteInput,
+  signal?: AbortSignal,
+): Promise<EntityWriteResult> {
+  return requestJson<EntityWriteResult>('PUT', `${apiRoot()}/entities/${entityId}`, input, signal)
+}
+
+export function deleteEntity(
+  entityId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/entities/${entityId}`,
+    undefined,
+    signal,
+  )
+}
+
+export function linkEntityToMemory(
+  entityId: number,
+  memoryId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean }> {
+  return requestJson<{ success: boolean }>(
+    'POST',
+    `${apiRoot()}/entities/${entityId}/memories`,
+    { memory_id: memoryId },
+    signal,
+  )
+}
+
+export function unlinkEntityFromMemory(
+  entityId: number,
+  memoryId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean }> {
+  return requestJson<{ success: boolean }>(
+    'DELETE',
+    `${apiRoot()}/entities/${entityId}/memories/${memoryId}`,
+    undefined,
+    signal,
+  )
+}
+
+export interface EntityRelationshipCreateInput {
+  target_entity_id: number
+  relationship_type: string
+  strength?: number
+  confidence?: number
+  metadata?: Record<string, unknown>
+}
+
+export interface EntityRelationshipUpdateInput {
+  relationship_type?: string
+  strength?: number
+  confidence?: number
+  metadata?: Record<string, unknown>
+}
+
+export type EntityRelationshipWriteResult = EntityRelationshipRecord & WriteWarnings
+
+export function createEntityRelationship(
+  entityId: number,
+  input: EntityRelationshipCreateInput,
+  signal?: AbortSignal,
+): Promise<EntityRelationshipWriteResult> {
+  return requestJson<EntityRelationshipWriteResult>(
+    'POST',
+    `${apiRoot()}/entities/${entityId}/relationships`,
+    input,
+    signal,
+  )
+}
+
+export function updateEntityRelationship(
+  relationshipId: number,
+  input: EntityRelationshipUpdateInput,
+  signal?: AbortSignal,
+): Promise<EntityRelationshipWriteResult> {
+  return requestJson<EntityRelationshipWriteResult>(
+    'PUT',
+    `${apiRoot()}/entities/relationships/${relationshipId}`,
+    input,
+    signal,
+  )
+}
+
+export function deleteEntityRelationship(
+  relationshipId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/entities/relationships/${relationshipId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function listActivity(
   params: {
     limit: number
