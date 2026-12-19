@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import type { AppRoute } from '../router'
-import { dashboardHref, filesHref, memoriesHref } from '../router'
+import { dashboardHref, filesHref, memoriesHref, sessionsHref } from '../router'
 import {
   CodeIcon,
   DashboardIcon,
@@ -11,6 +11,7 @@ import {
   MemoriesIcon,
   PlansIcon,
   ProjectsIcon,
+  SessionsIcon,
   SkillsIcon,
   TimelineIcon,
 } from './Icons'
@@ -18,6 +19,7 @@ import {
 interface SidebarProps {
   route: AppRoute
   graphHref: string
+  sessionsEnabled?: boolean
 }
 
 function navClass(active: boolean): string {
@@ -62,6 +64,7 @@ export function BrandMark({ compact = false }: { compact?: boolean }) {
 function navItems(
   route: AppRoute,
   graphHref: string,
+  sessionsEnabled = false,
 ): {
   label: string
   href: string
@@ -103,6 +106,16 @@ function navItems(
       active: route.kind === 'entities',
       icon: EntitiesIcon,
     },
+    ...(sessionsEnabled
+      ? [
+          {
+            label: 'Sessions',
+            href: sessionsHref({}),
+            active: route.kind === 'sessions',
+            icon: SessionsIcon,
+          },
+        ]
+      : []),
     {
       label: 'Timeline',
       href: '#/timeline',
@@ -113,7 +126,7 @@ function navItems(
   ]
 }
 
-export function Sidebar({ route, graphHref }: SidebarProps) {
+export function Sidebar({ route, graphHref, sessionsEnabled = false }: SidebarProps) {
   return (
     <aside
       className={`
@@ -145,7 +158,7 @@ export function Sidebar({ route, graphHref }: SidebarProps) {
           md:flex-col md:overflow-visible md:px-3 md:py-1
         `}
       >
-        {navItems(route, graphHref).map((item) => (
+        {navItems(route, graphHref, sessionsEnabled).map((item) => (
           <a
             key={item.label}
             href={item.href}

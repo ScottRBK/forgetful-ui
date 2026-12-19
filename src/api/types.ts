@@ -161,6 +161,7 @@ export interface CapabilitySet {
   skills: boolean | null
   files: boolean | null
   activityStream: boolean | null
+  sessions: boolean | null
 }
 
 export interface ProjectRecord {
@@ -281,6 +282,59 @@ export interface SkillRecord {
   project_id?: number | null
   created_at?: string
   updated_at?: string
+}
+
+export interface SessionSummaryRecord {
+  id: number
+  title: string | null
+  cwd: string
+  source_updated_at: string | null
+  agent: string
+  project_ids: number[]
+  prompt_preview: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export interface SessionListResponse {
+  sessions: SessionSummaryRecord[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface SessionSourceRecord {
+  namespace: string
+  agent_name: string
+  agent_version?: string | null
+}
+
+export interface SessionDetailRecord {
+  id: number
+  protocol_version?: number
+  source: SessionSourceRecord
+  info: Record<string, unknown>
+  project_ids: number[]
+  created_at?: string
+  updated_at?: string
+}
+
+export interface SessionRecordRecord {
+  id: number
+  session_id: number
+  stream_id: string
+  record_id: string
+  kind: string
+  payload: Record<string, unknown>
+  sequence: number | null
+  occurred_at: string | null
+  request_id: string | number | null
+  recorded_at?: string
+}
+
+export interface SessionRecordsResponse {
+  records: SessionRecordRecord[]
+  next_cursor: string | null
 }
 
 export interface SkillLinks {
