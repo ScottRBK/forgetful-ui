@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getCodeArtifact, listCodeArtifacts } from '../api/client'
+import { CodeCreateForm, CodeDelete, CodeEditor } from '../components/CodeWrite'
 import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
@@ -7,13 +8,22 @@ import { PaginationBar } from '../components/PaginationBar'
 import { ProjectSelect } from '../components/ProjectSelect'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
 import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
 import type { CodeRoute } from '../router'
 import { codeHref, navigate } from '../router'
 
-function CodeDetail({ artifactId }: { artifactId: number }) {
+function CodeDetail({
+  artifactId,
+  writesAdvertised,
+}: {
+  artifactId: number
+  writesAdvertised: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
   const detail = useApiData(`code-${artifactId}`, (signal) => getCodeArtifact(artifactId, signal))
+  const [savedNotice, setSavedNotice] = useState<{ id: number } | null>(null)
   if (detail.state.status === 'loading')
     return <p className="p-4 text-[12px] text-muted">Loading code…</p>
   if (detail.state.status === 'error') {
@@ -58,11 +68,42 @@ function CodeDetail({ artifactId }: { artifactId: number }) {
         <DetailField label="Created">{formatDate(artifact.created_at)}</DetailField>
         <DetailField label="Updated">{formatDate(artifact.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          {savedNotice !== null && savedNotice.id === artifact.id && (
+            <p className="text-[11px] text-teal-ink" role="status">
+              Saved.
+            </p>
+          )}
+          <CodeEditor
+            artifact={artifact}
+            onSaved={(updated) => {
+              setSavedNotice({ id: updated.id })
+              detail.retry()
+            }}
+            onEdited={() => setSavedNotice(null)}
+            onWriteRefused={() => undefined}
+          />
+          <CodeDelete
+            artifact={artifact}
+            onDeleted={() => navigate(codeHref({}))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
     </div>
   )
 }
 
-export default function CodeScreen({ route }: { route: CodeRoute }) {
+export default function CodeScreen({
+  route,
+  writesAdvertised = false,
+}: {
+  route: CodeRoute
+  writesAdvertised?: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const [languageInput, setLanguageInput] = useState(route.language ?? '')
   useEffect(() => setLanguageInput(route.language ?? ''), [route.language])
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
@@ -111,6 +152,20 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
       })}
       list={
         <>
+          {writeMode && (
+            <div className="border-b border-line px-3 py-2.5">
+              {showCreate ? (
+                <CodeCreateForm
+                  onCreated={(result) => navigate(codeHref({ artifactId: result.id }))}
+                  onWriteRefused={() => undefined}
+                />
+              ) : (
+                <button type="button" className="btn-secondary" onClick={() => setShowCreate(true)}>
+                  New code artifact
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
             <ProjectSelect
               value={route.projectId}
@@ -222,7 +277,7 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
       }
       detail={
         route.artifactId !== null ? (
-          <CodeDetail artifactId={route.artifactId} />
+          <CodeDetail artifactId={route.artifactId} writesAdvertised={writesAdvertised} />
         ) : (
           <div className="p-4">
             <p className="text-[13px] font-medium text-ink">Select a code artifact</p>
