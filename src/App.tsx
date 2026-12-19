@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect } from 'react'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
-import { useCapabilities } from './hooks/useCapabilities'
+import { featureState, useCapabilities } from './hooks/useCapabilities'
 import type { ConnectionState } from './hooks/useConnection'
 import { useConnection } from './hooks/useConnection'
 import { FORGETFUL_CLEAR_GRAPH_SELECTION, useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
@@ -20,6 +20,7 @@ const SkillsScreen = lazy(() => import('./screens/SkillsScreen'))
 const EntitiesScreen = lazy(() => import('./screens/EntitiesScreen'))
 const SearchScreen = lazy(() => import('./screens/SearchScreen'))
 const TimelineScreen = lazy(() => import('./screens/TimelineScreen'))
+const SessionsScreen = lazy(() => import('./screens/SessionsScreen'))
 
 function screenDetails(route: ReturnType<typeof useHashRoute>): {
   title: string
@@ -74,6 +75,12 @@ function screenDetails(route: ReturnType<typeof useHashRoute>): {
     return {
       title: 'Entities',
       subtitle: route.entityId ? `Entity #${route.entityId}` : 'Browse entities',
+    }
+  }
+  if (route.kind === 'sessions') {
+    return {
+      title: 'Sessions',
+      subtitle: route.sessionId ? `Session #${route.sessionId}` : 'Browse agent sessions',
     }
   }
   if (route.kind === 'timeline') {
@@ -177,10 +184,12 @@ export default function App() {
     route.kind === 'plans' ||
     route.kind === 'files' ||
     route.kind === 'skills' ||
+    route.kind === 'sessions' ||
     route.kind === 'graph'
   const capabilityConnection =
     connection.status !== 'auth-required' && connection.status !== 'access-blocked'
   const capabilities = useCapabilities(capabilityRoute && capabilityConnection)
+  const sessionsEnabled = featureState(capabilities.state, 'sessions') === 'enabled'
   const details = screenDetails(route)
   useEffect(() => {
     document.title = `${details.title} · Forgetful`
@@ -215,7 +224,7 @@ export default function App() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas md:h-dvh md:flex-row md:overflow-hidden">
-      <Sidebar route={route} graphHref={graphLink} />
+      <Sidebar route={route} graphHref={graphLink} sessionsEnabled={sessionsEnabled} />
       <div className="flex min-w-0 flex-1 flex-col md:overflow-hidden">
         <Topbar title={details.title} subtitle={details.subtitle} connection={connection} />
         <main className="min-w-0 flex-1 md:overflow-y-auto">
@@ -288,6 +297,10 @@ export default function App() {
                   connection.status === 'online' ? connection.forgetfulVersion : null
                 }
               />
+            </Suspense>
+          ) : route.kind === 'sessions' ? (
+            <Suspense fallback={<ScreenFallback />}>
+              <SessionsScreen route={route} capabilities={capabilities.state} />
             </Suspense>
           ) : route.kind === 'timeline' ? (
             <Suspense fallback={<ScreenFallback />}>
