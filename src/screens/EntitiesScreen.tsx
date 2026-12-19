@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { getEntity, getEntityMemories, getEntityRelationships, listEntities } from '../api/client'
 import {
   ENTITY_TYPE_OPTIONS,
@@ -8,11 +8,20 @@ import {
 } from '../api/types'
 import { DetailField } from '../components/DetailField'
 import { EntityFilterVersionNotice } from '../components/EntityFilterVersionNotice'
+import {
+  EntityCreateForm,
+  EntityDelete,
+  EntityEditor,
+  EntityMemoryLinks,
+  EntityRelationshipCreateForm,
+  RelationshipControls,
+} from '../components/EntityWrite'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { ArrowLeftIcon, ArrowRightIcon } from '../components/Icons'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
 import { entityListFilterSupported } from '../lib/forgetfulVersion'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
 import { pageItems } from '../lib/pagination'
 import type { EntitiesRoute } from '../router'
@@ -35,11 +44,13 @@ function RelatedEntityLink({
   selfId,
   route,
   summaries,
+  manage,
 }: {
   relationship: EntityRelationshipRecord
   selfId: number
   route: EntitiesRoute
   summaries: Map<number, EntitySummary>
+  manage?: ReactNode
 }) {
   const relatedId =
     relationship.source_entity_id === selfId
@@ -70,6 +81,7 @@ function RelatedEntityLink({
           <span>{direction}</span>
         </span>
       </a>
+      {manage}
     </li>
   )
 }
@@ -78,11 +90,14 @@ function EntityDetail({
   entityId,
   route,
   summaries,
+  writesAdvertised = false,
 }: {
   entityId: number
   route: EntitiesRoute
   summaries: Map<number, EntitySummary>
+  writesAdvertised?: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
   const detail = useApiData(`entity-${entityId}`, (signal) => getEntity(entityId, signal))
   const memories = useApiData(`entity-memories-${entityId}`, (signal) =>
     getEntityMemories(entityId, signal),
@@ -147,6 +162,16 @@ function EntityDetail({
         <DetailField label="Updated">{formatDate(entity.updated_at)}</DetailField>
       </dl>
 
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          <EntityEditor entity={entity} onSaved={detail.retry} onWriteRefused={() => undefined} />
+          <EntityDelete
+            entity={entity}
+            onDeleted={() => navigate(entitiesHref({}))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
       <section className="mt-4 rounded border border-line" aria-label="Linked memories">
         <p
           className={`
@@ -168,6 +193,14 @@ function EntityDetail({
         )}
         {memories.state.status === 'ready' && memories.state.data.memories.length === 0 && (
           <p className="p-3 text-[11px] text-muted">No linked memories.</p>
+        )}
+        {writeMode && (
+          <EntityMemoryLinks
+            entity={entity}
+            memories={memories.state.status === 'ready' ? memories.state.data.memories : []}
+            onChanged={memories.retry}
+            onWriteRefused={() => undefined}
+          />
         )}
         {memories.state.status === 'ready' && memories.state.data.memories.length > 0 && (
           <ul className="divide-y divide-line px-1 py-1">
@@ -223,11 +256,27 @@ function EntityDetail({
                   selfId={entityId}
                   route={route}
                   summaries={summaries}
+                  manage={
+                    writeMode ? (
+                      <RelationshipControls
+                        relationship={relationship}
+                        onChanged={relationships.retry}
+                        onWriteRefused={() => undefined}
+                      />
+                    ) : undefined
+                  }
                 />
               ))}
             </ul>
           )}
       </section>
+      {writeMode && (
+        <EntityRelationshipCreateForm
+          entity={entity}
+          onChanged={relationships.retry}
+          onWriteRefused={() => undefined}
+        />
+      )}
     </div>
   )
 }
@@ -235,10 +284,14 @@ function EntityDetail({
 export default function EntitiesScreen({
   route,
   forgetfulVersion = null,
+  writesAdvertised = false,
 }: {
   route: EntitiesRoute
   forgetfulVersion?: string | null
+  writesAdvertised?: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const offset = (route.page - 1) * PAGE_SIZE
   const [nameInput, setNameInput] = useState(route.q ?? '')
 
@@ -339,12 +392,28 @@ export default function EntitiesScreen({
                 </option>
               ))}
             </select>
+            {writeMode && !showCreate && (
+              <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
+                New entity
+              </button>
+            )}
           </div>
           {showEntityFilterNotice ? (
             <div className="border-b border-line px-3 py-2">
               <EntityFilterVersionNotice show />
             </div>
           ) : null}
+          {writeMode && showCreate && (
+            <div className="border-b border-line p-3">
+              <EntityCreateForm
+                onCreated={() => {
+                  setShowCreate(false)
+                  list.retry()
+                }}
+                onWriteRefused={() => undefined}
+              />
+            </div>
+          )}
           {list.state.status === 'loading' && (
             <p className="p-4 text-[12px] text-muted">Loading entities…</p>
           )}
@@ -519,7 +588,12 @@ export default function EntitiesScreen({
       }
       detail={
         route.entityId !== null ? (
-          <EntityDetail entityId={route.entityId} route={route} summaries={summaries} />
+          <EntityDetail
+            entityId={route.entityId}
+            route={route}
+            summaries={summaries}
+            writesAdvertised={writesAdvertised}
+          />
         ) : (
           <div className="p-4">
             <p className="text-[13px] font-medium text-ink">Select an entity</p>
