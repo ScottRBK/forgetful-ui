@@ -13,6 +13,7 @@ import type {
   EntityListResponse,
   EntityMemoriesResponse,
   EntityRecord,
+  EntityRelationshipRecord,
   EntityRelationshipsResponse,
   FileListResponse,
   FileRecord,
@@ -45,6 +46,13 @@ import type {
 } from './types'
 
 export const ACCESS_DENIED_EVENT = 'forgetful:access-denied'
+
+/** Fired when the instance refuses a write because REST writes are disabled.
+ *  The app lowers the write gate on this instead of replacing the screen. */
+export const WRITE_DISABLED_EVENT = 'forgetful:write-disabled'
+
+/** Exact refusal the server sends while REST_WRITES_ENABLED is false. */
+export const WRITES_DISABLED_MESSAGE = 'Writes are disabled on this instance'
 
 export interface AccessDeniedDetail {
   status: 401 | 403
@@ -84,6 +92,31 @@ export function errorNamesField(error: unknown, field: string): boolean {
   return false
 }
 
+/** Whether the error is the instance refusing a write while REST writes are disabled. */
+export function isWritesDisabledError(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.status === 403 && error.message === WRITES_DISABLED_MESSAGE
+  )
+}
+
+/**
+ * Whether a failed write is known not to have been applied. Only a 4xx
+ * response proves that: the server understood the request and refused it. A
+ * network failure, a 5xx, or a 2xx whose body could not be read leaves open
+ * whether the write committed before the answer was lost.
+ */
+export function isDefinitiveWriteRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500
+}
+
+/** Whether the server refused a save because the record changed since it was read (409/412). */
+export function isMemoryConflictError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  if (error.status === 409 || error.status === 412) return true
+  const body = error.body as { error_code?: unknown } | null
+  return body?.error_code === 'version_conflict' || body?.error_code === 'precondition_failed'
+}
+
 export function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
 }
@@ -103,43 +136,88 @@ export function apiRoot(pathname = window.location.pathname): string {
   return `${deploymentPrefix(pathname)}/api/v1`
 }
 
+type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
+
+/** One FastAPI/Pydantic validation failure: `loc` names the field, `msg` says why. */
+interface ValidationFailure {
+  loc?: unknown
+  msg?: unknown
+}
+
+function formatValidationError(error: unknown): string | null {
+  if (typeof error === 'string') return error === '' ? null : error
+  if (Array.isArray(error)) {
+    const parts: string[] = []
+    for (const item of error as ValidationFailure[]) {
+      if (typeof item === 'string') {
+        if (item !== '') parts.push(item)
+        continue
+      }
+      if (item !== null && typeof item === 'object') {
+        const loc = Array.isArray(item.loc) ? item.loc.map(String).join('.') : null
+        const msg = typeof item.msg === 'string' ? item.msg : null
+        if (loc && msg) parts.push(`${loc}: ${msg}`)
+        else if (msg) parts.push(msg)
+        else parts.push(JSON.stringify(item))
+      }
+    }
+    return parts.length > 0 ? parts.join('; ') : null
+  }
+  return null
+}
+
 async function parseJsonResponse<T>(
   response: Response,
   options?: { suppressAccessDenied?: boolean },
 ): Promise<T> {
   if (!response.ok) {
-    if (!options?.suppressAccessDenied && (response.status === 401 || response.status === 403)) {
+    let message = `Request failed with status ${response.status}`
+    let errorBody: unknown
+    try {
+      const body = (await response.json()) as { error?: unknown; detail?: unknown }
+      errorBody = body
+      const formatted = formatValidationError(body.error) ?? formatValidationError(body.detail)
+      if (formatted !== null) message = formatted
+    } catch {
+      // Keep the status-based message when the body is not JSON.
+    }
+    if (response.status === 403 && message === WRITES_DISABLED_MESSAGE) {
+      // The instance disabled REST writes. Lower the write gate instead of
+      // replacing the app: the draft and the screen stay exactly as they were.
+      window.dispatchEvent(new Event(WRITE_DISABLED_EVENT))
+    } else if (
+      !options?.suppressAccessDenied &&
+      (response.status === 401 || response.status === 403)
+    ) {
       window.dispatchEvent(
         new CustomEvent<AccessDeniedDetail>(ACCESS_DENIED_EVENT, {
           detail: { status: response.status },
         }),
       )
     }
-
-    let message = `Request failed with status ${response.status}`
-    let errorBody: unknown
-    try {
-      const body = (await response.json()) as { error?: unknown; detail?: unknown }
-      errorBody = body
-      if (typeof body.error === 'string') message = body.error
-      else if (typeof body.detail === 'string') message = body.detail
-      else if (Array.isArray(body.error)) {
-        const messages = body.error
-          .map((item) =>
-            item !== null && typeof item === 'object'
-              ? String((item as { msg?: unknown }).msg ?? '')
-              : '',
-          )
-          .filter((text) => text !== '')
-        if (messages.length > 0) message = messages.join('; ')
-      }
-    } catch {
-      // Keep the status-based message when the body is not JSON.
-    }
     throw new ApiError(message, response.status, errorBody)
   }
 
   return (await response.json()) as T
+}
+
+async function requestJson<T>(
+  method: RequestMethod,
+  url: string,
+  body: unknown,
+  signal?: AbortSignal,
+  options?: { suppressAccessDenied?: boolean },
+): Promise<T> {
+  const hasBody = body !== undefined
+  const response = await fetch(url, {
+    method,
+    headers: hasBody
+      ? { Accept: 'application/json', 'Content-Type': 'application/json' }
+      : { Accept: 'application/json' },
+    body: hasBody ? JSON.stringify(body) : undefined,
+    signal,
+  })
+  return parseJsonResponse<T>(response, options)
 }
 
 async function getJson<T>(
@@ -386,6 +464,7 @@ export async function getCapabilities(signal?: AbortSignal): Promise<CapabilityS
     files: asFlag(capabilities.files),
     activityStream: asFlag(capabilities.activity_stream),
     sessions: asFlag(capabilities.sessions),
+    restWrites: asFlag(capabilities.rest_writes),
   }
 }
 
