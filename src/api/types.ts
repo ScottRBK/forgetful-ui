@@ -224,6 +224,7 @@ export interface TaskSummaryRecord {
   criteria_met?: number
   criteria_total?: number
   blocked?: boolean
+  dependency_ids?: number[]
   created_at?: string
   updated_at?: string
 }
@@ -239,6 +240,15 @@ export interface TaskDetailRecord {
   version?: number
   criteria?: TaskCriterion[]
   dependency_ids?: number[]
+  source_repo?: string | null
+  source_files?: string[] | null
+  source_url?: string | null
+  confidence?: number | null
+  encoding_agent?: string | null
+  encoding_version?: string | null
+  agent_id?: string | null
+  agent_version?: string | null
+  agent_model?: string | null
   created_at?: string
   updated_at?: string
 }
