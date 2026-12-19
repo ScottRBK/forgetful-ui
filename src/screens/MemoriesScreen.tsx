@@ -5,6 +5,8 @@ import {
   getMemory,
   isAbortError,
   listMemories,
+  type MemoryCreateResult,
+  type PluginWarning,
   SEMANTIC_SEARCH_K,
   searchMemoriesSemantic,
 } from '../api/client'
@@ -17,9 +19,16 @@ import type {
 import { EmptyPanel, ErrorPanel, LoadingRows } from '../components/Feedback'
 import { ArrowLeftIcon, ArrowRightIcon, ExternalIcon, RefreshIcon } from '../components/Icons'
 import IdTitleList from '../components/IdTitleList'
+import { MemoryArchive } from '../components/MemoryArchive'
+import { MemoryCreate } from '../components/MemoryCreate'
+import { MemoryEditor } from '../components/MemoryEditor'
+import { MemoryLinks } from '../components/MemoryLinks'
+import { PluginWarnings } from '../components/WriteFeedback'
 import { useProjectOptions } from '../hooks/useProjectOptions'
 import { useResizablePane } from '../hooks/useResizablePane'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate, formatShortDate, pluralMemories, safeHttpUrl } from '../lib/format'
+import { clearIdTitleCache } from '../lib/idTitles'
 import {
   datetimeLocalValueToIso,
   hasActiveMemoryFilters,
@@ -88,13 +97,34 @@ function DetailPane({
   memoryId,
   route,
   onRetry,
+  onMemoryChanged,
+  onWriteRefused,
+  writesAdvertised,
+  writeLocked,
 }: {
   state: DetailState
   projects: ProjectRecord[]
   memoryId: number | null
   route: MemoryRoute
   onRetry: () => void
+  onMemoryChanged: () => void
+  onWriteRefused: () => void
+  writesAdvertised: boolean
+  writeLocked: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [savedNotice, setSavedNotice] = useState<{ memoryId: number } | null>(null)
+  // The restore result lives here, not in the archived panel: the refetch
+  // after a restore flips the record to not-obsolete and unmounts that
+  // panel, which used to take the confirmation and its warnings with it.
+  const [restoreNotice, setRestoreNotice] = useState<{
+    memoryId: number
+    warnings: PluginWarning[]
+  } | null>(null)
+  const archivedNow = state.status === 'ready' && state.memory.is_obsolete
+  useEffect(() => {
+    if (archivedNow) setRestoreNotice(null)
+  }, [archivedNow])
   const projectNames = useMemo(
     () => new Map(projects.map((project) => [project.id, project.name])),
     [projects],
@@ -279,6 +309,48 @@ function DetailPane({
           {[memory.encoding_agent, memory.encoding_version].filter(Boolean).join(' · ') || '—'}
         </DetailField>
       </dl>
+
+      {(writeMode || writeLocked) && (
+        <section className="mt-4 space-y-3" aria-label="Write actions">
+          {writeLocked && !writeMode && (
+            <p className="rounded border border-copper/25 bg-copper-soft/60 p-2 text-[11px] leading-relaxed text-copper">
+              Writes are disabled on this instance. The forms below kept your work; sending it was
+              refused.
+            </p>
+          )}
+          {savedNotice !== null && savedNotice.memoryId === memory.id && (
+            <p className="text-[11px] text-teal-ink" role="status">
+              Saved.
+            </p>
+          )}
+          <MemoryEditor
+            memory={memory}
+            onSaved={(updated) => {
+              setSavedNotice({ memoryId: updated.id })
+              onMemoryChanged()
+            }}
+            onEdited={() => setSavedNotice(null)}
+            onWriteRefused={onWriteRefused}
+          />
+          <MemoryLinks
+            memory={memory}
+            onChanged={onMemoryChanged}
+            onWriteRefused={onWriteRefused}
+          />
+          {restoreNotice !== null && restoreNotice.memoryId === memory.id && (
+            <div className="rounded border border-line p-3" role="status">
+              <p className="text-[11px] text-teal-ink">Restored.</p>
+              <PluginWarnings warnings={restoreNotice.warnings} />
+            </div>
+          )}
+          <MemoryArchive
+            memory={memory}
+            onChanged={onMemoryChanged}
+            onWriteRefused={onWriteRefused}
+            onRestored={(warnings) => setRestoreNotice({ memoryId: memory.id, warnings })}
+          />
+        </section>
+      )}
     </div>
   )
 }
@@ -336,11 +408,25 @@ function SortHeader({
   )
 }
 
-export function MemoriesScreen({ route }: { route: MemoryRoute }) {
+export function MemoriesScreen({
+  route,
+  writesAdvertised,
+}: {
+  route: MemoryRoute
+  writesAdvertised: boolean
+}) {
   const [listState, setListState] = useState<ListState>({ status: 'loading' })
   const [detailState, setDetailState] = useState<DetailState>({ status: 'idle' })
   const projectOptions = useProjectOptions()
   const [refreshToken, setRefreshToken] = useState(0)
+  // A memory whose write was refused after the instance disabled writes keeps
+  // its forms mounted: the gate lowers everywhere else, but this detail holds
+  // the refusal error and the draft that produced it.
+  const [refusedId, setRefusedId] = useState<number | null>(null)
+  const [writeNotice, setWriteNotice] = useState<string | null>(null)
+  const [showCreate, setShowCreate] = useState(false)
+  const [createRefused, setCreateRefused] = useState(false)
+  const createWriteMode = useWriteMode(writesAdvertised)
   const [searchInput, setSearchInput] = useState(route.q ?? '')
   const [searchModeInput, setSearchModeInput] = useState<MemorySearchMode>(route.mode)
   const fallbackNoticeRef = useRef<{ q: string; notice: string } | null>(null)
@@ -521,7 +607,15 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
     const controller = new AbortController()
     let active = true
 
-    setDetailState({ status: 'loading', memoryId })
+    // A refresh of the same memory (after a save, link or archive) keeps the
+    // ready record on screen while the refetch runs. Resetting to loading
+    // here unmounts all three write forms, which drops "Saved." status and
+    // warnings and discards an unsaved editor draft when you add a link.
+    setDetailState((previous) => {
+      if (previous.status === 'ready' && previous.memoryId === memoryId) return previous
+      if (previous.status === 'loading' && previous.memoryId === memoryId) return previous
+      return { status: 'loading', memoryId }
+    })
     getMemory(memoryId, controller.signal)
       .then((memory) => {
         if (!active || controller.signal.aborted) return
@@ -747,6 +841,9 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
   }
 
   function retry(): void {
+    // Every explicit refresh and every post-write refetch on this screen
+    // (onMemoryChanged is this same function) starts from fresh titles.
+    clearIdTitleCache()
     setRefreshToken((value) => value + 1)
   }
 
@@ -844,15 +941,25 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
               <span className="hidden text-[11px] text-muted sm:inline">
                 {listState.status === 'ready' ? pluralMemories(total) : 'Loading'}
               </span>
+              {(createWriteMode || createRefused) && (
+                <button
+                  type="button"
+                  onClick={() => setShowCreate((value) => !value)}
+                  aria-expanded={showCreate}
+                  className="btn-secondary"
+                >
+                  New memory
+                </button>
+              )}
               <button
                 type="button"
                 onClick={retry}
-                aria-label="Refresh memories"
-                title="Refresh memories"
+                aria-label="Refresh memories and detail"
+                title="Refresh memories and detail"
                 className="btn-secondary"
               >
                 <RefreshIcon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Refresh</span>
+                <span>Refresh all</span>
               </button>
             </div>
           </div>
@@ -960,6 +1067,34 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
             </p>
           )}
         </div>
+
+        {writeNotice !== null && (
+          <p className="border-b border-line px-4 py-2 text-[11px] text-teal-ink" role="status">
+            {writeNotice}
+          </p>
+        )}
+
+        {(createWriteMode || createRefused) && showCreate && (
+          <div className="border-b border-line px-3 py-3 sm:px-4">
+            <MemoryCreate
+              onCreated={(result: MemoryCreateResult) => {
+                const warningText = (result.plugin_warnings ?? [])
+                  .map((warning) => warning.message)
+                  .join(' ')
+                setWriteNotice(
+                  warningText === ''
+                    ? `Created memory #${result.id}.`
+                    : `Created memory #${result.id}. Saved with warnings: ${warningText}`,
+                )
+                setShowCreate(false)
+                setCreateRefused(false)
+                retry()
+                navigate(memoriesHref({ memoryId: result.id, page: route.page, ...queryContext() }))
+              }}
+              onWriteRefused={() => setCreateRefused(true)}
+            />
+          </div>
+        )}
 
         {listState.status === 'loading' && <LoadingRows />}
 
@@ -1281,6 +1416,12 @@ export function MemoriesScreen({ route }: { route: MemoryRoute }) {
           memoryId={route.memoryId}
           route={route}
           onRetry={retry}
+          onMemoryChanged={retry}
+          onWriteRefused={() => {
+            if (route.memoryId !== null) setRefusedId(route.memoryId)
+          }}
+          writesAdvertised={writesAdvertised}
+          writeLocked={refusedId !== null && refusedId === route.memoryId}
         />
       </aside>
     </div>

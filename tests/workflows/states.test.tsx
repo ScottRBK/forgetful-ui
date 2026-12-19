@@ -275,7 +275,9 @@ describe('Refresh controls', () => {
     render(<App />)
     expect(await screen.findByRole('link', { name: 'Synthetic refresh 1' })).toBeInTheDocument()
 
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh memories' }))
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
 
     expect(await screen.findByRole('link', { name: 'Synthetic refresh 2' })).toBeInTheDocument()
     expect(requests).toBe(2)
@@ -368,7 +370,9 @@ describe('Access blocking after auth discovery failure', () => {
     ).toBeInTheDocument()
     expect(screen.getByText(/did not accept the anonymous session/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Refresh memories' })).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: 'Refresh memories and detail' }),
+    ).not.toBeInTheDocument()
 
     const count = fetcher.requests.filter(
       (request) => request.url.pathname === '/api/v1/memories',

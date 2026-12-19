@@ -38,7 +38,7 @@ describe('Memories workflow', () => {
     expect(screen.getByRole('heading', { name: 'Memories' })).toBeInTheDocument()
     expect(screen.getByLabelText('Project filter')).toHaveValue('')
     expect(screen.getByText('21 memories')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Refresh memories' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Refresh memories and detail' })).toBeInTheDocument()
     expect(fetchStub.requests.some((item) => item.url.pathname === '/api/v1/memories')).toBe(true)
   })
 })

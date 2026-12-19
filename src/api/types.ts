@@ -20,6 +20,9 @@ export interface MemoryRecord {
   confidence?: number | null
   encoding_agent?: string | null
   encoding_version?: string | null
+  agent_id?: string | null
+  agent_version?: string | null
+  agent_model?: string | null
   is_obsolete?: boolean
   obsolete_reason?: string | null
   superseded_by?: number | null
@@ -161,6 +164,9 @@ export interface CapabilitySet {
   skills: boolean | null
   files: boolean | null
   activityStream: boolean | null
+  sessions: boolean | null
+  /** Whether this instance offers REST write controls. Null when it does not say. */
+  restWrites: boolean | null
 }
 
 export interface ProjectRecord {
@@ -186,6 +192,15 @@ export interface PlanRecord {
   status?: string | null
   external_ref?: string | null
   task_count?: number
+  source_repo?: string | null
+  source_files?: string[] | null
+  source_url?: string | null
+  confidence?: number | null
+  encoding_agent?: string | null
+  encoding_version?: string | null
+  agent_id?: string | null
+  agent_version?: string | null
+  agent_model?: string | null
   created_at?: string
   updated_at?: string
 }
@@ -209,6 +224,7 @@ export interface TaskSummaryRecord {
   criteria_met?: number
   criteria_total?: number
   blocked?: boolean
+  dependency_ids?: number[]
   created_at?: string
   updated_at?: string
 }
@@ -224,6 +240,15 @@ export interface TaskDetailRecord {
   version?: number
   criteria?: TaskCriterion[]
   dependency_ids?: number[]
+  source_repo?: string | null
+  source_files?: string[] | null
+  source_url?: string | null
+  confidence?: number | null
+  encoding_agent?: string | null
+  encoding_version?: string | null
+  agent_id?: string | null
+  agent_version?: string | null
+  agent_model?: string | null
   created_at?: string
   updated_at?: string
 }
@@ -238,6 +263,15 @@ export interface DocumentRecord {
   size_bytes?: number | null
   tags?: string[]
   project_id?: number | null
+  source_repo?: string | null
+  source_files?: string[] | null
+  source_url?: string | null
+  confidence?: number | null
+  encoding_agent?: string | null
+  encoding_version?: string | null
+  agent_id?: string | null
+  agent_version?: string | null
+  agent_model?: string | null
   created_at?: string
   updated_at?: string
 }
@@ -250,6 +284,15 @@ export interface CodeArtifactRecord {
   language?: string | null
   tags?: string[]
   project_id?: number | null
+  source_repo?: string | null
+  source_files?: string[] | null
+  source_url?: string | null
+  confidence?: number | null
+  encoding_agent?: string | null
+  encoding_version?: string | null
+  agent_id?: string | null
+  agent_version?: string | null
+  agent_model?: string | null
   created_at?: string
   updated_at?: string
 }
@@ -263,6 +306,15 @@ export interface FileRecord {
   tags?: string[]
   project_id?: number | null
   data?: string
+  source_repo?: string | null
+  source_files?: string[] | null
+  source_url?: string | null
+  confidence?: number | null
+  encoding_agent?: string | null
+  encoding_version?: string | null
+  agent_id?: string | null
+  agent_version?: string | null
+  agent_model?: string | null
   created_at?: string
   updated_at?: string
 }
@@ -281,6 +333,59 @@ export interface SkillRecord {
   project_id?: number | null
   created_at?: string
   updated_at?: string
+}
+
+export interface SessionSummaryRecord {
+  id: number
+  title: string | null
+  cwd: string
+  source_updated_at: string | null
+  agent: string
+  project_ids: number[]
+  prompt_preview: string | null
+  created_at?: string
+  updated_at?: string
+}
+
+export interface SessionListResponse {
+  sessions: SessionSummaryRecord[]
+  total: number
+  limit: number
+  offset: number
+}
+
+export interface SessionSourceRecord {
+  namespace: string
+  agent_name: string
+  agent_version?: string | null
+}
+
+export interface SessionDetailRecord {
+  id: number
+  protocol_version?: number
+  source: SessionSourceRecord
+  info: Record<string, unknown>
+  project_ids: number[]
+  created_at?: string
+  updated_at?: string
+}
+
+export interface SessionRecordRecord {
+  id: number
+  session_id: number
+  stream_id: string
+  record_id: string
+  kind: string
+  payload: Record<string, unknown>
+  sequence: number | null
+  occurred_at: string | null
+  request_id: string | number | null
+  recorded_at?: string
+}
+
+export interface SessionRecordsResponse {
+  records: SessionRecordRecord[]
+  next_cursor: string | null
 }
 
 export interface SkillLinks {

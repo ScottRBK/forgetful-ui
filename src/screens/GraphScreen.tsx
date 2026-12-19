@@ -1,17 +1,20 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, getGraphOverview, getNodeDetail, getSubgraph, isAbortError } from '../api/client'
 import type {
   GraphNodeRecord,
   GraphNodeType,
   GraphOverviewMeta,
+  MemoryRecord,
   NodeDetail,
   SubgraphEdge,
   SubgraphResponse,
 } from '../api/types'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { AlertIcon, ArrowLeftIcon, RefreshIcon } from '../components/Icons'
+import { MemoryLinks } from '../components/MemoryLinks'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
-import { asString, asStringList, nodeNumber } from '../lib/format'
+import { useWriteMode } from '../hooks/useWriteMode'
+import { asNumber, asString, asStringList, nodeNumber } from '../lib/format'
 import {
   EDGE_GROUP_ORDER,
   EDGE_GROUP_STYLES,
@@ -33,6 +36,7 @@ import {
   normalizeHiddenGraphNodeTypes,
   parseGraphNodeId,
 } from '../lib/graphStyle'
+import { clearIdTitleCache } from '../lib/idTitles'
 import type { GraphFocus, GraphRoute, MemoryQuery } from '../router'
 import { graphHref, memoriesHref, navigate } from '../router'
 
@@ -528,6 +532,48 @@ function scopeOverviewData(
   }
 }
 
+function numericList(value: unknown): number[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is number => typeof item === 'number' && Number.isFinite(item))
+    : []
+}
+
+/**
+ * The record the link panel needs for a graph memory node. The graph already
+ * knows the node's type and id, and the node detail carries the stored links,
+ * so linking from here needs no trip through the memory page.
+ */
+function memoryRecordFromDetail(detail: NodeDetail, node: GraphNodeRecord): MemoryRecord | null {
+  const numericId = nodeNumber(node.id)
+  if (numericId === null) return null
+  return {
+    id: numericId,
+    title: detailHeading(detail, node.label),
+    content: asString(detail.content) ?? '',
+    context: asString(detail.context),
+    keywords: asStringList(detail.keywords),
+    tags: asStringList(detail.tags),
+    importance: asNumber(detail.importance) ?? 0,
+    created_at: asString(detail.created_at) ?? '',
+    updated_at: asString(detail.updated_at) ?? '',
+    project_ids: numericList(detail.project_ids),
+    linked_memory_ids: numericList(detail.linked_memory_ids),
+    code_artifact_ids: numericList(detail.code_artifact_ids),
+    document_ids: numericList(detail.document_ids),
+    file_ids: numericList(detail.file_ids),
+    skill_ids: numericList(detail.skill_ids),
+    source_repo: asString(detail.source_repo),
+    source_files: asStringList(detail.source_files),
+    source_url: asString(detail.source_url),
+    confidence: asNumber(detail.confidence),
+    encoding_agent: asString(detail.encoding_agent),
+    encoding_version: asString(detail.encoding_version),
+    agent_id: asString(detail.agent_id),
+    agent_version: asString(detail.agent_version),
+    agent_model: asString(detail.agent_model),
+  }
+}
+
 function useNodeDetail(
   selectedNode: GraphNodeRecord | null,
   refreshToken: number,
@@ -537,6 +583,11 @@ function useNodeDetail(
   const nodeId = selectedNode?.id ?? null
   const nodeType = selectedNode?.type ?? null
   const numericId = nodeId === null ? null : nodeNumber(nodeId)
+  // The last ready detail, keyed by node. A refresh of the same node (after
+  // linking, say) keeps it on screen instead of dropping to the skeleton and
+  // unmounting the write forms that hang off it, the same reason the memory
+  // detail keeps its ready record while a refetch runs.
+  const readyRef = useRef<{ key: string; detail: NodeDetail } | null>(null)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh/detail tokens reload
   useEffect(() => {
@@ -546,10 +597,16 @@ function useNodeDetail(
     }
     const controller = new AbortController()
     let active = true
-    setDetailState({ status: 'loading' })
+    const key = `${nodeType}:${numericId}`
+    setDetailState(() =>
+      readyRef.current?.key === key
+        ? { status: 'ready', detail: readyRef.current.detail }
+        : { status: 'loading' },
+    )
     getNodeDetail(nodeType, numericId, controller.signal)
       .then((detail) => {
         if (!active || controller.signal.aborted) return
+        readyRef.current = { key, detail }
         setDetailState({ status: 'ready', detail })
       })
       .catch((error: unknown) => {
@@ -608,6 +665,7 @@ function GraphViewBody({
   hiddenEdgeCount = 0,
   hiddenEdgeGroups,
   onToggleEdgeGroup,
+  writesAdvertised,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -620,7 +678,10 @@ function GraphViewBody({
   hiddenEdgeCount?: number
   hiddenEdgeGroups: readonly EdgeGroupId[]
   onToggleEdgeGroup: (group: EdgeGroupId, visible: boolean) => void
+  writesAdvertised: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [lockedForId, setLockedForId] = useState<number | null>(null)
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? null
   const selectedFocusHref = selectedNode && focusHref ? focusHref(selectedNode) : null
   const types = Array.from(new Set(nodes.map((node) => node.type)))
@@ -636,6 +697,16 @@ function GraphViewBody({
       subtypes: entityRelationshipSubtypes(edges),
     }
   }, [edges])
+  const selectedNumericId = selectedNode ? nodeNumber(selectedNode.id) : null
+  // Only memories can be linked, so the affordance exists only on a memory
+  // node. Other node types never reach the link panel.
+  const memoryForLinks =
+    selectedNode?.type === 'memory' && detailState.status === 'ready'
+      ? memoryRecordFromDetail(detailState.detail, selectedNode)
+      : null
+  const showLinks =
+    memoryForLinks !== null &&
+    (writeMode || (selectedNumericId !== null && lockedForId === selectedNumericId))
 
   return (
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
@@ -702,6 +773,18 @@ function GraphViewBody({
                   <a href={selectedFocusHref} className="btn-secondary">
                     Focus neighbourhood
                   </a>
+                </div>
+              )}
+              {showLinks && memoryForLinks !== null && (
+                <div className="border-t border-line p-3">
+                  <MemoryLinks
+                    key={memoryForLinks.id}
+                    memory={memoryForLinks}
+                    onChanged={onRetryDetail}
+                    onWriteRefused={() => {
+                      if (selectedNumericId !== null) setLockedForId(selectedNumericId)
+                    }}
+                  />
                 </div>
               )}
             </>
@@ -812,10 +895,12 @@ function OverviewGraphView({
   route,
   capabilities,
   retryCapabilities,
+  writesAdvertised,
 }: {
   route: GraphRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
+  writesAdvertised: boolean
 }) {
   const [overviewState, setOverviewState] = useState<OverviewState>({
     status: 'loading',
@@ -907,6 +992,14 @@ function OverviewGraphView({
     overviewState.status === 'ready' && display.nodes.length === 0 && scoped.nodes.length > 0
   const selectedNode = display.nodes.find((node) => node.id === selectedNodeId) ?? null
   const detail = useNodeDetail(selectedNode, refreshToken)
+  // A link change alters edges, not just the selected node's detail, so it
+  // refreshes the graph data too (useNodeDetail also refetches on the token).
+  // Selection state lives here and the canvas is not remounted, so neither
+  // the selection nor the camera moves.
+  const refreshGraphData = useCallback(() => {
+    clearIdTitleCache()
+    setRefreshToken((value) => value + 1)
+  }, [])
 
   useEffect(() => {
     setSelectedNodeId((current) =>
@@ -1015,7 +1108,7 @@ function OverviewGraphView({
           </div>
           <button
             type="button"
-            onClick={() => setRefreshToken((value) => value + 1)}
+            onClick={refreshGraphData}
             aria-label="Refresh overview"
             className="btn-secondary ml-auto"
           >
@@ -1141,7 +1234,7 @@ function OverviewGraphView({
             message={`${overviewState.message} Loaded ${overviewState.loadedMemories} of ${
               overviewState.totalMemories ?? '…'
             } memories before the failure.`}
-            onRetry={() => setRefreshToken((value) => value + 1)}
+            onRetry={refreshGraphData}
           />
         </div>
       )}
@@ -1167,9 +1260,10 @@ function OverviewGraphView({
             selectedId={selectedNodeId}
             onSelect={setSelectedNodeId}
             detailState={detail.state}
-            onRetryDetail={detail.retry}
+            onRetryDetail={refreshGraphData}
             hiddenEdgeGroups={route.hiddenEdgeGroups}
             onToggleEdgeGroup={toggleEdgeGroup}
+            writesAdvertised={writesAdvertised}
             focusHref={(node) => {
               const focus = parseGraphNodeId(node.id)
               if (focus === null) return null
@@ -1244,7 +1338,15 @@ function UnavailableFocusPanel({
   )
 }
 
-function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFocus }) {
+function FocusedGraphView({
+  route,
+  focus,
+  writesAdvertised,
+}: {
+  route: GraphRoute
+  focus: GraphFocus
+  writesAdvertised: boolean
+}) {
   const [graphState, setGraphState] = useState<GraphState>({ status: 'loading' })
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [refreshToken, setRefreshToken] = useState(0)
@@ -1300,6 +1402,10 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
   const nodes = graphState.status === 'ready' ? graphState.data.nodes : []
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const detail = useNodeDetail(selectedNode, refreshToken)
+  const refreshGraphData = useCallback(() => {
+    clearIdTitleCache()
+    setRefreshToken((value) => value + 1)
+  }, [])
   const endpointEdges = useMemo(() => {
     if (graphState.status !== 'ready') return []
     const ids = new Set(graphState.data.nodes.map((node) => node.id))
@@ -1379,7 +1485,7 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
             </nav>
             <button
               type="button"
-              onClick={() => setRefreshToken((value) => value + 1)}
+              onClick={refreshGraphData}
               aria-label="Refresh graph"
               title="Refresh graph"
               className="btn-secondary"
@@ -1426,7 +1532,7 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
           <ErrorPanel
             title="Could not load graph"
             message={graphState.message}
-            onRetry={() => setRefreshToken((value) => value + 1)}
+            onRetry={refreshGraphData}
           />
         </div>
       )}
@@ -1449,10 +1555,11 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
             onSelect={setSelectedNodeId}
             centerId={centerId}
             detailState={detail.state}
-            onRetryDetail={detail.retry}
+            onRetryDetail={refreshGraphData}
             hiddenEdgeCount={hiddenEdgeCount}
             hiddenEdgeGroups={route.hiddenEdgeGroups}
             onToggleEdgeGroup={toggleEdgeGroup}
+            writesAdvertised={writesAdvertised}
           />
         </>
       )}
@@ -1464,10 +1571,12 @@ export default function GraphScreen({
   route,
   capabilities,
   retryCapabilities,
+  writesAdvertised,
 }: {
   route: GraphRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
+  writesAdvertised: boolean
 }) {
   if (route.focus === null) {
     return (
@@ -1475,6 +1584,7 @@ export default function GraphScreen({
         route={route}
         capabilities={capabilities}
         retryCapabilities={retryCapabilities}
+        writesAdvertised={writesAdvertised}
       />
     )
   }
@@ -1489,5 +1599,5 @@ export default function GraphScreen({
       />
     )
   }
-  return <FocusedGraphView route={route} focus={route.focus} />
+  return <FocusedGraphView route={route} focus={route.focus} writesAdvertised={writesAdvertised} />
 }

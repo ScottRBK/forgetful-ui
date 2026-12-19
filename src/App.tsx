@@ -1,7 +1,9 @@
-import { lazy, Suspense, useEffect } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { WRITE_DISABLED_EVENT } from './api/client'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
-import { useCapabilities } from './hooks/useCapabilities'
+import { WriteModeBanner } from './components/WriteModeBanner'
+import { featureState, useCapabilities } from './hooks/useCapabilities'
 import type { ConnectionState } from './hooks/useConnection'
 import { useConnection } from './hooks/useConnection'
 import { nodeFocusLabel } from './lib/graphStyle'
@@ -18,6 +20,7 @@ const FilesScreen = lazy(() => import('./screens/FilesScreen'))
 const SkillsScreen = lazy(() => import('./screens/SkillsScreen'))
 const EntitiesScreen = lazy(() => import('./screens/EntitiesScreen'))
 const TimelineScreen = lazy(() => import('./screens/TimelineScreen'))
+const SessionsScreen = lazy(() => import('./screens/SessionsScreen'))
 
 function screenDetails(route: ReturnType<typeof useHashRoute>): {
   title: string
@@ -66,6 +69,12 @@ function screenDetails(route: ReturnType<typeof useHashRoute>): {
     return {
       title: 'Entities',
       subtitle: route.entityId ? `Entity #${route.entityId}` : 'Browse entities',
+    }
+  }
+  if (route.kind === 'sessions') {
+    return {
+      title: 'Sessions',
+      subtitle: route.sessionId ? `Session #${route.sessionId}` : 'Browse agent sessions',
     }
   }
   if (route.kind === 'timeline') {
@@ -164,15 +173,28 @@ function CheckingPanel() {
 export default function App() {
   const route = useHashRoute()
   const connection: ConnectionState = useConnection()
-  const capabilityRoute =
-    route.kind === 'dashboard' ||
-    route.kind === 'plans' ||
-    route.kind === 'files' ||
-    route.kind === 'skills' ||
-    route.kind === 'graph'
+  // Discovery is instance-wide: the banner, the header toggle and the sidebar
+  // read the same ceiling on every screen. Gating the fetch by route dropped
+  // the write indicator on Projects, Documents, Code, Entities and Timeline,
+  // then brought it back on Memories with no user action.
   const capabilityConnection =
     connection.status !== 'auth-required' && connection.status !== 'access-blocked'
-  const capabilities = useCapabilities(capabilityRoute && capabilityConnection)
+  const capabilities = useCapabilities(capabilityConnection)
+  const sessionsEnabled = featureState(capabilities.state, 'sessions') === 'enabled'
+  // Fail closed: only an explicit true in discovery lets write controls appear.
+  // The discovery key is rest_writes, not writes: the document describes the
+  // whole instance and the flag gates REST only.
+  // A refused write latches the gate closed for the session: while the
+  // instance disables REST writes, every screen stays read-only instead of
+  // replacing the app with an access error and losing the draft.
+  const [writesDisabled, setWritesDisabled] = useState(false)
+  useEffect(() => {
+    const onWritesDisabled = (): void => setWritesDisabled(true)
+    window.addEventListener(WRITE_DISABLED_EVENT, onWritesDisabled)
+    return () => window.removeEventListener(WRITE_DISABLED_EVENT, onWritesDisabled)
+  }, [])
+  const writesAdvertised =
+    featureState(capabilities.state, 'restWrites') === 'enabled' && !writesDisabled
   const details = screenDetails(route)
   useEffect(() => {
     document.title = `${details.title} · Forgetful`
@@ -192,9 +214,20 @@ export default function App() {
 
   return (
     <div className="flex min-h-dvh flex-col bg-canvas md:h-dvh md:flex-row md:overflow-hidden">
-      <Sidebar route={route} graphHref={graphLink} />
+      <Sidebar
+        route={route}
+        graphHref={graphLink}
+        sessionsEnabled={sessionsEnabled}
+        writesAdvertised={writesAdvertised}
+      />
       <div className="flex min-w-0 flex-1 flex-col md:overflow-hidden">
-        <Topbar title={details.title} subtitle={details.subtitle} connection={connection} />
+        <Topbar
+          title={details.title}
+          subtitle={details.subtitle}
+          connection={connection}
+          writesAdvertised={writesAdvertised}
+        />
+        <WriteModeBanner writesAdvertised={writesAdvertised} />
         <main className="min-w-0 flex-1 md:overflow-y-auto">
           {connection.status === 'checking' ? (
             <CheckingPanel />
@@ -203,7 +236,7 @@ export default function App() {
           ) : connection.status === 'access-blocked' ? (
             <AccessBlockedPanel reason={connection.reason} />
           ) : route.kind === 'memories' ? (
-            <MemoriesScreen route={route} />
+            <MemoriesScreen route={route} writesAdvertised={writesAdvertised} />
           ) : route.kind === 'dashboard' ? (
             <Suspense fallback={<ScreenFallback />}>
               <DashboardScreen
@@ -214,7 +247,7 @@ export default function App() {
             </Suspense>
           ) : route.kind === 'projects' ? (
             <Suspense fallback={<ScreenFallback />}>
-              <ProjectsScreen route={route} />
+              <ProjectsScreen route={route} writesAdvertised={writesAdvertised} />
             </Suspense>
           ) : route.kind === 'plans' ? (
             <Suspense fallback={<ScreenFallback />}>
@@ -222,15 +255,16 @@ export default function App() {
                 route={route}
                 capabilities={capabilities.state}
                 retryCapabilities={capabilities.retry}
+                writesAdvertised={writesAdvertised}
               />
             </Suspense>
           ) : route.kind === 'documents' ? (
             <Suspense fallback={<ScreenFallback />}>
-              <DocumentsScreen route={route} />
+              <DocumentsScreen route={route} writesAdvertised={writesAdvertised} />
             </Suspense>
           ) : route.kind === 'code' ? (
             <Suspense fallback={<ScreenFallback />}>
-              <CodeScreen route={route} />
+              <CodeScreen route={route} writesAdvertised={writesAdvertised} />
             </Suspense>
           ) : route.kind === 'files' ? (
             <Suspense fallback={<ScreenFallback />}>
@@ -238,6 +272,7 @@ export default function App() {
                 route={route}
                 capabilities={capabilities.state}
                 retryCapabilities={capabilities.retry}
+                writesAdvertised={writesAdvertised}
               />
             </Suspense>
           ) : route.kind === 'skills' ? (
@@ -246,11 +281,20 @@ export default function App() {
                 route={route}
                 capabilities={capabilities.state}
                 retryCapabilities={capabilities.retry}
+                writesAdvertised={writesAdvertised}
               />
             </Suspense>
           ) : route.kind === 'entities' ? (
             <Suspense fallback={<ScreenFallback />}>
-              <EntitiesScreen route={route} />
+              <EntitiesScreen route={route} writesAdvertised={writesAdvertised} />
+            </Suspense>
+          ) : route.kind === 'sessions' ? (
+            <Suspense fallback={<ScreenFallback />}>
+              <SessionsScreen
+                route={route}
+                capabilities={capabilities.state}
+                writesAdvertised={writesAdvertised}
+              />
             </Suspense>
           ) : route.kind === 'timeline' ? (
             <Suspense fallback={<ScreenFallback />}>
@@ -262,6 +306,7 @@ export default function App() {
                 route={route}
                 capabilities={capabilities.state}
                 retryCapabilities={capabilities.retry}
+                writesAdvertised={writesAdvertised}
               />
             </Suspense>
           ) : (

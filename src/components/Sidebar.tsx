@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react'
+import { useWriteGate } from '../hooks/useWriteMode'
 import type { AppRoute } from '../router'
-import { dashboardHref, filesHref, memoriesHref } from '../router'
+import { dashboardHref, filesHref, memoriesHref, sessionsHref } from '../router'
 import {
   CodeIcon,
   DashboardIcon,
@@ -11,6 +12,7 @@ import {
   MemoriesIcon,
   PlansIcon,
   ProjectsIcon,
+  SessionsIcon,
   SkillsIcon,
   TimelineIcon,
 } from './Icons'
@@ -18,6 +20,8 @@ import {
 interface SidebarProps {
   route: AppRoute
   graphHref: string
+  sessionsEnabled?: boolean
+  writesAdvertised: boolean
 }
 
 function navClass(active: boolean): string {
@@ -62,6 +66,7 @@ export function BrandMark({ compact = false }: { compact?: boolean }) {
 function navItems(
   route: AppRoute,
   graphHref: string,
+  sessionsEnabled = false,
 ): {
   label: string
   href: string
@@ -103,6 +108,16 @@ function navItems(
       active: route.kind === 'entities',
       icon: EntitiesIcon,
     },
+    ...(sessionsEnabled
+      ? [
+          {
+            label: 'Sessions',
+            href: sessionsHref({}),
+            active: route.kind === 'sessions',
+            icon: SessionsIcon,
+          },
+        ]
+      : []),
     {
       label: 'Timeline',
       href: '#/timeline',
@@ -113,7 +128,13 @@ function navItems(
   ]
 }
 
-export function Sidebar({ route, graphHref }: SidebarProps) {
+export function Sidebar({
+  route,
+  graphHref,
+  sessionsEnabled = false,
+  writesAdvertised,
+}: SidebarProps) {
+  const gate = useWriteGate(writesAdvertised)
   return (
     <aside
       className={`
@@ -134,7 +155,7 @@ export function Sidebar({ route, graphHref }: SidebarProps) {
             uppercase tracking-[0.12em] text-sidebar-muted md:hidden
           `}
         >
-          Read-only
+          {gate.allowed ? 'Writes on' : 'Read-only'}
         </span>
       </div>
 
@@ -145,7 +166,7 @@ export function Sidebar({ route, graphHref }: SidebarProps) {
           md:flex-col md:overflow-visible md:px-3 md:py-1
         `}
       >
-        {navItems(route, graphHref).map((item) => (
+        {navItems(route, graphHref, sessionsEnabled).map((item) => (
           <a
             key={item.label}
             href={item.href}
@@ -159,10 +180,28 @@ export function Sidebar({ route, graphHref }: SidebarProps) {
       </nav>
 
       <div className="mt-auto hidden border-t border-sidebar-line px-5 py-4 md:block">
-        <p className="text-[11px] font-medium text-slate-300">Read-only preview</p>
-        <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
-          Browse and inspect records. Nothing is written.
-        </p>
+        {gate.allowed ? (
+          <>
+            <p className="text-[11px] font-medium text-slate-300">Write mode on</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
+              Edits, archives and links are sent to the connected instance.
+            </p>
+          </>
+        ) : gate.serverAllows ? (
+          <>
+            <p className="text-[11px] font-medium text-slate-300">Read-only in this browser</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
+              This instance allows writes, and this browser has them switched off.
+            </p>
+          </>
+        ) : (
+          <>
+            <p className="text-[11px] font-medium text-slate-300">Read-only preview</p>
+            <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
+              Browse and inspect records. Nothing is written.
+            </p>
+          </>
+        )}
       </div>
     </aside>
   )

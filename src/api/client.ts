@@ -13,6 +13,7 @@ import type {
   EntityListResponse,
   EntityMemoriesResponse,
   EntityRecord,
+  EntityRelationshipRecord,
   EntityRelationshipsResponse,
   FileListResponse,
   FileRecord,
@@ -31,6 +32,9 @@ import type {
   PlanRecord,
   ProjectListResponse,
   ProjectRecord,
+  SessionDetailRecord,
+  SessionListResponse,
+  SessionRecordsResponse,
   SkillLinks,
   SkillListResponse,
   SkillRecord,
@@ -42,6 +46,13 @@ import type {
 } from './types'
 
 export const ACCESS_DENIED_EVENT = 'forgetful:access-denied'
+
+/** Fired when the instance refuses a write because REST writes are disabled.
+ *  The app lowers the write gate on this instead of replacing the screen. */
+export const WRITE_DISABLED_EVENT = 'forgetful:write-disabled'
+
+/** Exact refusal the server sends while REST_WRITES_ENABLED is false. */
+export const WRITES_DISABLED_MESSAGE = 'Writes are disabled on this instance'
 
 export interface AccessDeniedDetail {
   status: 401 | 403
@@ -81,6 +92,31 @@ export function errorNamesField(error: unknown, field: string): boolean {
   return false
 }
 
+/** Whether the error is the instance refusing a write while REST writes are disabled. */
+export function isWritesDisabledError(error: unknown): boolean {
+  return (
+    error instanceof ApiError && error.status === 403 && error.message === WRITES_DISABLED_MESSAGE
+  )
+}
+
+/**
+ * Whether a failed write is known not to have been applied. Only a 4xx
+ * response proves that: the server understood the request and refused it. A
+ * network failure, a 5xx, or a 2xx whose body could not be read leaves open
+ * whether the write committed before the answer was lost.
+ */
+export function isDefinitiveWriteRefusal(error: unknown): boolean {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500
+}
+
+/** Whether the server refused a save because the record changed since it was read (409/412). */
+export function isMemoryConflictError(error: unknown): boolean {
+  if (!(error instanceof ApiError)) return false
+  if (error.status === 409 || error.status === 412) return true
+  const body = error.body as { error_code?: unknown } | null
+  return body?.error_code === 'version_conflict' || body?.error_code === 'precondition_failed'
+}
+
 export function isAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === 'AbortError'
 }
@@ -100,43 +136,88 @@ export function apiRoot(pathname = window.location.pathname): string {
   return `${deploymentPrefix(pathname)}/api/v1`
 }
 
+type RequestMethod = 'GET' | 'POST' | 'PUT' | 'DELETE'
+
+/** One FastAPI/Pydantic validation failure: `loc` names the field, `msg` says why. */
+interface ValidationFailure {
+  loc?: unknown
+  msg?: unknown
+}
+
+function formatValidationError(error: unknown): string | null {
+  if (typeof error === 'string') return error === '' ? null : error
+  if (Array.isArray(error)) {
+    const parts: string[] = []
+    for (const item of error as ValidationFailure[]) {
+      if (typeof item === 'string') {
+        if (item !== '') parts.push(item)
+        continue
+      }
+      if (item !== null && typeof item === 'object') {
+        const loc = Array.isArray(item.loc) ? item.loc.map(String).join('.') : null
+        const msg = typeof item.msg === 'string' ? item.msg : null
+        if (loc && msg) parts.push(`${loc}: ${msg}`)
+        else if (msg) parts.push(msg)
+        else parts.push(JSON.stringify(item))
+      }
+    }
+    return parts.length > 0 ? parts.join('; ') : null
+  }
+  return null
+}
+
 async function parseJsonResponse<T>(
   response: Response,
   options?: { suppressAccessDenied?: boolean },
 ): Promise<T> {
   if (!response.ok) {
-    if (!options?.suppressAccessDenied && (response.status === 401 || response.status === 403)) {
+    let message = `Request failed with status ${response.status}`
+    let errorBody: unknown
+    try {
+      const body = (await response.json()) as { error?: unknown; detail?: unknown }
+      errorBody = body
+      const formatted = formatValidationError(body.error) ?? formatValidationError(body.detail)
+      if (formatted !== null) message = formatted
+    } catch {
+      // Keep the status-based message when the body is not JSON.
+    }
+    if (response.status === 403 && message === WRITES_DISABLED_MESSAGE) {
+      // The instance disabled REST writes. Lower the write gate instead of
+      // replacing the app: the draft and the screen stay exactly as they were.
+      window.dispatchEvent(new Event(WRITE_DISABLED_EVENT))
+    } else if (
+      !options?.suppressAccessDenied &&
+      (response.status === 401 || response.status === 403)
+    ) {
       window.dispatchEvent(
         new CustomEvent<AccessDeniedDetail>(ACCESS_DENIED_EVENT, {
           detail: { status: response.status },
         }),
       )
     }
-
-    let message = `Request failed with status ${response.status}`
-    let errorBody: unknown
-    try {
-      const body = (await response.json()) as { error?: unknown; detail?: unknown }
-      errorBody = body
-      if (typeof body.error === 'string') message = body.error
-      else if (typeof body.detail === 'string') message = body.detail
-      else if (Array.isArray(body.error)) {
-        const messages = body.error
-          .map((item) =>
-            item !== null && typeof item === 'object'
-              ? String((item as { msg?: unknown }).msg ?? '')
-              : '',
-          )
-          .filter((text) => text !== '')
-        if (messages.length > 0) message = messages.join('; ')
-      }
-    } catch {
-      // Keep the status-based message when the body is not JSON.
-    }
     throw new ApiError(message, response.status, errorBody)
   }
 
   return (await response.json()) as T
+}
+
+async function requestJson<T>(
+  method: RequestMethod,
+  url: string,
+  body: unknown,
+  signal?: AbortSignal,
+  options?: { suppressAccessDenied?: boolean },
+): Promise<T> {
+  const hasBody = body !== undefined
+  const response = await fetch(url, {
+    method,
+    headers: hasBody
+      ? { Accept: 'application/json', 'Content-Type': 'application/json' }
+      : { Accept: 'application/json' },
+    body: hasBody ? JSON.stringify(body) : undefined,
+    signal,
+  })
+  return parseJsonResponse<T>(response, options)
 }
 
 async function getJson<T>(
@@ -382,6 +463,8 @@ export async function getCapabilities(signal?: AbortSignal): Promise<CapabilityS
     skills: asFlag(capabilities.skills),
     files: asFlag(capabilities.files),
     activityStream: asFlag(capabilities.activity_stream),
+    sessions: asFlag(capabilities.sessions),
+    restWrites: asFlag(capabilities.rest_writes),
   }
 }
 
@@ -462,6 +545,52 @@ export function getProject(projectId: number, signal?: AbortSignal): Promise<Pro
   return getJson<ProjectRecord>(`${apiRoot()}/projects/${projectId}`, signal)
 }
 
+/**
+ * The writable project fields, as carried on `ProjectRecord`: `name` is the
+ * only required one. `memory_count`, `last_encoding_point`, and the
+ * timestamps are server-maintained and are not sent.
+ */
+export interface ProjectCreateInput {
+  name: string
+  description?: string
+  notes?: string
+  project_type?: string
+  status?: string
+  repo_name?: string
+}
+
+export type ProjectWriteInput = Omit<ProjectCreateInput, 'name'> &
+  Partial<Pick<ProjectCreateInput, 'name'>>
+
+export type ProjectWriteResult = ProjectRecord & WriteWarnings
+
+export function createProject(
+  input: ProjectCreateInput,
+  signal?: AbortSignal,
+): Promise<ProjectWriteResult> {
+  return requestJson<ProjectWriteResult>('POST', `${apiRoot()}/projects`, input, signal)
+}
+
+export function updateProject(
+  projectId: number,
+  input: ProjectWriteInput,
+  signal?: AbortSignal,
+): Promise<ProjectWriteResult> {
+  return requestJson<ProjectWriteResult>('PUT', `${apiRoot()}/projects/${projectId}`, input, signal)
+}
+
+export function deleteProject(
+  projectId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/projects/${projectId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function listPlans(
   params: {
     projectId: number | null
@@ -483,6 +612,52 @@ export function listPlans(
     params.limit,
     params.offset,
     'plans',
+    signal,
+  )
+}
+
+export interface PlanCreateInput {
+  title: string
+  project_id: number
+  goal?: string
+  context?: string
+  status?: string
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type PlanWriteInput = Omit<PlanCreateInput, 'project_id' | 'title'> &
+  Partial<Pick<PlanCreateInput, 'title'>>
+
+export type PlanWriteResult = PlanRecord & WriteWarnings
+
+export function createPlan(input: PlanCreateInput, signal?: AbortSignal): Promise<PlanWriteResult> {
+  return requestJson<PlanWriteResult>('POST', `${apiRoot()}/plans`, input, signal)
+}
+
+export function updatePlan(
+  planId: number,
+  input: PlanWriteInput,
+  signal?: AbortSignal,
+): Promise<PlanWriteResult> {
+  return requestJson<PlanWriteResult>('PUT', `${apiRoot()}/plans/${planId}`, input, signal)
+}
+
+export function deletePlan(
+  planId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/plans/${planId}`,
+    undefined,
     signal,
   )
 }
@@ -516,6 +691,153 @@ export function listTasks(
   )
 }
 
+export interface TaskCreateInput {
+  title: string
+  plan_id: number
+  description?: string
+  priority?: string
+  assigned_agent?: string
+  criteria?: { description: string }[]
+  dependency_ids?: number[]
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export interface TaskWriteInput {
+  title?: string
+  description?: string
+  priority?: string
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type TaskWriteResult = TaskDetailRecord & WriteWarnings
+
+export function createTask(input: TaskCreateInput, signal?: AbortSignal): Promise<TaskWriteResult> {
+  return requestJson<TaskWriteResult>('POST', `${apiRoot()}/tasks`, input, signal)
+}
+
+export function updateTask(
+  taskId: number,
+  input: TaskWriteInput,
+  signal?: AbortSignal,
+): Promise<TaskWriteResult> {
+  return requestJson<TaskWriteResult>('PUT', `${apiRoot()}/tasks/${taskId}`, input, signal)
+}
+
+export function deleteTask(
+  taskId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/tasks/${taskId}`,
+    undefined,
+    signal,
+  )
+}
+
+export type TaskTransitionResult = TaskDetailRecord & WriteWarnings
+
+/** A state transition the server rejected because the record changed first. */
+export class TaskConflictError extends ApiError {
+  constructor(message: string) {
+    super(message, 409)
+    this.name = 'TaskConflictError'
+  }
+}
+
+export async function transitionTask(
+  taskId: number,
+  state: string,
+  version: number,
+  signal?: AbortSignal,
+): Promise<TaskTransitionResult> {
+  try {
+    return await requestJson<TaskTransitionResult>(
+      'POST',
+      `${apiRoot()}/tasks/${taskId}/transition`,
+      { state, version },
+      signal,
+    )
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      throw new TaskConflictError(error.message)
+    }
+    throw error
+  }
+}
+
+export async function claimTask(
+  taskId: number,
+  agentId: string,
+  version: number,
+  signal?: AbortSignal,
+): Promise<TaskTransitionResult> {
+  try {
+    return await requestJson<TaskTransitionResult>(
+      'POST',
+      `${apiRoot()}/tasks/${taskId}/claim`,
+      { agent_id: agentId, version },
+      signal,
+    )
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 409) {
+      throw new TaskConflictError(error.message)
+    }
+    throw error
+  }
+}
+
+export interface TaskDependencyRecord {
+  id: number
+  task_id: number
+  depends_on_task_id: number
+  created_at?: string
+}
+
+export type TaskDependencyWriteResult = TaskDependencyRecord & WriteWarnings
+
+export function addTaskDependency(
+  taskId: number,
+  dependsOnTaskId: number,
+  signal?: AbortSignal,
+): Promise<TaskDependencyWriteResult> {
+  return requestJson<TaskDependencyWriteResult>(
+    'POST',
+    `${apiRoot()}/tasks/${taskId}/dependencies`,
+    { depends_on_task_id: dependsOnTaskId },
+    signal,
+  )
+}
+
+export function removeTaskDependency(
+  taskId: number,
+  dependsOnTaskId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/tasks/${taskId}/dependencies/${dependsOnTaskId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function getTask(taskId: number, signal?: AbortSignal): Promise<TaskDetailRecord> {
   return getJson<TaskDetailRecord>(`${apiRoot()}/tasks/${taskId}`, signal)
 }
@@ -539,6 +861,66 @@ export function listDocuments(
     params.limit,
     params.offset,
     'documents',
+    signal,
+  )
+}
+
+export interface DocumentCreateInput {
+  title: string
+  description: string
+  content: string
+  document_type?: string
+  filename?: string
+  size_bytes?: number
+  tags: string[]
+  project_id?: number
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type DocumentWriteInput = Omit<
+  DocumentCreateInput,
+  'title' | 'description' | 'content' | 'tags'
+> &
+  Partial<Pick<DocumentCreateInput, 'title' | 'description' | 'content' | 'tags'>>
+
+export type DocumentWriteResult = DocumentRecord & WriteWarnings
+
+export function createDocument(
+  input: DocumentCreateInput,
+  signal?: AbortSignal,
+): Promise<DocumentWriteResult> {
+  return requestJson<DocumentWriteResult>('POST', `${apiRoot()}/documents`, input, signal)
+}
+
+export function updateDocument(
+  documentId: number,
+  input: DocumentWriteInput,
+  signal?: AbortSignal,
+): Promise<DocumentWriteResult> {
+  return requestJson<DocumentWriteResult>(
+    'PUT',
+    `${apiRoot()}/documents/${documentId}`,
+    input,
+    signal,
+  )
+}
+
+export function deleteDocument(
+  documentId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/documents/${documentId}`,
+    undefined,
     signal,
   )
 }
@@ -570,6 +952,64 @@ export function listCodeArtifacts(
   )
 }
 
+export interface CodeArtifactCreateInput {
+  title: string
+  description: string
+  code: string
+  language: string
+  tags: string[]
+  project_id?: number
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type CodeArtifactWriteInput = Omit<
+  CodeArtifactCreateInput,
+  'title' | 'description' | 'code' | 'language' | 'tags'
+> &
+  Partial<Pick<CodeArtifactCreateInput, 'title' | 'description' | 'code' | 'language' | 'tags'>>
+
+export type CodeArtifactWriteResult = CodeArtifactRecord & WriteWarnings
+
+export function createCodeArtifact(
+  input: CodeArtifactCreateInput,
+  signal?: AbortSignal,
+): Promise<CodeArtifactWriteResult> {
+  return requestJson<CodeArtifactWriteResult>('POST', `${apiRoot()}/code-artifacts`, input, signal)
+}
+
+export function updateCodeArtifact(
+  artifactId: number,
+  input: CodeArtifactWriteInput,
+  signal?: AbortSignal,
+): Promise<CodeArtifactWriteResult> {
+  return requestJson<CodeArtifactWriteResult>(
+    'PUT',
+    `${apiRoot()}/code-artifacts/${artifactId}`,
+    input,
+    signal,
+  )
+}
+
+export function deleteCodeArtifact(
+  artifactId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/code-artifacts/${artifactId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function getCodeArtifact(
   artifactId: number,
   signal?: AbortSignal,
@@ -596,6 +1036,56 @@ export function listFiles(
     params.limit,
     params.offset,
     'files',
+    signal,
+  )
+}
+
+export interface FileCreateInput {
+  filename: string
+  description: string
+  data: string
+  mime_type: string
+  tags: string[]
+  project_id?: number
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type FileWriteInput = Omit<
+  FileCreateInput,
+  'filename' | 'description' | 'data' | 'mime_type' | 'tags'
+> &
+  Partial<Pick<FileCreateInput, 'filename' | 'description' | 'data' | 'mime_type' | 'tags'>>
+
+export type FileWriteResult = FileRecord & WriteWarnings
+
+export function createFile(input: FileCreateInput, signal?: AbortSignal): Promise<FileWriteResult> {
+  return requestJson<FileWriteResult>('POST', `${apiRoot()}/files`, input, signal)
+}
+
+export function updateFile(
+  fileId: number,
+  input: FileWriteInput,
+  signal?: AbortSignal,
+): Promise<FileWriteResult> {
+  return requestJson<FileWriteResult>('PUT', `${apiRoot()}/files/${fileId}`, input, signal)
+}
+
+export function deleteFile(
+  fileId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/files/${fileId}`,
+    undefined,
     signal,
   )
 }
@@ -635,6 +1125,145 @@ export function getSkillLinks(skillId: number, signal?: AbortSignal): Promise<Sk
   return getJson<SkillLinks>(`${apiRoot()}/skills/${skillId}/links`, signal)
 }
 
+export function listSessions(
+  params: { limit: number; offset: number },
+  signal?: AbortSignal,
+): Promise<SessionListResponse> {
+  return getResourcePage<SessionListResponse>(
+    queryPath(`${apiRoot()}/sessions`, {
+      limit: params.limit,
+      offset: params.offset,
+    }),
+    params.limit,
+    params.offset,
+    'sessions',
+    signal,
+  )
+}
+
+export function getSession(sessionId: number, signal?: AbortSignal): Promise<SessionDetailRecord> {
+  return getJson<SessionDetailRecord>(`${apiRoot()}/sessions/${sessionId}`, signal)
+}
+
+export function listSessionRecords(
+  sessionId: number,
+  params: { limit: number; cursor?: string | null },
+  signal?: AbortSignal,
+): Promise<SessionRecordsResponse> {
+  return getJson<SessionRecordsResponse>(
+    queryPath(`${apiRoot()}/sessions/${sessionId}/records`, {
+      limit: params.limit,
+      cursor: params.cursor ?? null,
+    }),
+    signal,
+  )
+}
+
+/**
+ * The session update contract is strict (extra keys rejected): the whole
+ * `info` object (sessionId/cwd required by the server validator) plus
+ * `project_ids`, and nothing else. Callers send back the info they read
+ * with only the changed field altered, so everything else is preserved.
+ */
+export interface SessionUpdateInput {
+  info: Record<string, unknown>
+  project_ids: number[]
+}
+
+export function updateSession(
+  sessionId: number,
+  input: SessionUpdateInput,
+  signal?: AbortSignal,
+): Promise<SessionDetailRecord> {
+  return requestJson<SessionDetailRecord>(
+    'PUT',
+    `${apiRoot()}/sessions/${sessionId}`,
+    input,
+    signal,
+  )
+}
+
+/** Delete answers 204 with no body; errors still parse through the shared path. */
+export async function deleteSession(
+  sessionId: number,
+  signal?: AbortSignal,
+): Promise<{ success: true }> {
+  const response = await fetch(`${apiRoot()}/sessions/${sessionId}`, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  if (!response.ok) return parseJsonResponse<{ success: true }>(response)
+  return { success: true }
+}
+
+/**
+ * The writable skill fields from the server's SkillCreate model: name,
+ * description, and content are required; the rest are optional, and
+ * importance (1-10, default 7) and project_id are accepted on create.
+ */
+export interface SkillCreateInput {
+  name: string
+  description: string
+  content: string
+  license?: string
+  compatibility?: string
+  allowed_tools?: string[]
+  metadata?: Record<string, unknown>
+  tags?: string[]
+  importance?: number
+  project_id?: number
+}
+
+export type SkillWriteInput = Omit<SkillCreateInput, 'name' | 'description' | 'content'> &
+  Partial<Pick<SkillCreateInput, 'name' | 'description' | 'content'>>
+
+export type SkillWriteResult = SkillRecord & WriteWarnings
+
+export function createSkill(
+  input: SkillCreateInput,
+  signal?: AbortSignal,
+): Promise<SkillWriteResult> {
+  return requestJson<SkillWriteResult>('POST', `${apiRoot()}/skills`, input, signal)
+}
+
+export function updateSkill(
+  skillId: number,
+  input: SkillWriteInput,
+  signal?: AbortSignal,
+): Promise<SkillWriteResult> {
+  return requestJson<SkillWriteResult>('PUT', `${apiRoot()}/skills/${skillId}`, input, signal)
+}
+
+export interface SkillImportInput {
+  skill_md: string
+  project_id?: number
+  importance?: number
+}
+
+export function importSkill(
+  input: SkillImportInput,
+  signal?: AbortSignal,
+): Promise<SkillWriteResult> {
+  return requestJson<SkillWriteResult>('POST', `${apiRoot()}/skills/import`, input, signal)
+}
+
+export function exportSkill(skillId: number, signal?: AbortSignal): Promise<{ skill_md: string }> {
+  return getJson<{ skill_md: string }>(`${apiRoot()}/skills/${skillId}/export`, signal)
+}
+
+export function deleteSkill(
+  skillId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/skills/${skillId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function listEntities(
   params: { entityType: string | null; limit: number; offset: number },
   signal?: AbortSignal,
@@ -666,6 +1295,143 @@ export function getEntityRelationships(
 ): Promise<EntityRelationshipsResponse> {
   return getJson<EntityRelationshipsResponse>(
     `${apiRoot()}/entities/${entityId}/relationships`,
+    signal,
+  )
+}
+
+/**
+ * The writable entity fields from the server's EntityCreate model: name and
+ * entity_type are required (custom_type is required when the type is
+ * Other); the rest are optional.
+ */
+export interface EntityCreateInput {
+  name: string
+  entity_type: string
+  custom_type?: string
+  notes?: string
+  tags?: string[]
+  aka?: string[]
+  project_ids?: number[]
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type EntityWriteInput = Omit<EntityCreateInput, 'name' | 'entity_type'> &
+  Partial<Pick<EntityCreateInput, 'name' | 'entity_type'>>
+
+export type EntityWriteResult = EntityRecord & WriteWarnings
+
+export function createEntity(
+  input: EntityCreateInput,
+  signal?: AbortSignal,
+): Promise<EntityWriteResult> {
+  return requestJson<EntityWriteResult>('POST', `${apiRoot()}/entities`, input, signal)
+}
+
+export function updateEntity(
+  entityId: number,
+  input: EntityWriteInput,
+  signal?: AbortSignal,
+): Promise<EntityWriteResult> {
+  return requestJson<EntityWriteResult>('PUT', `${apiRoot()}/entities/${entityId}`, input, signal)
+}
+
+export function deleteEntity(
+  entityId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/entities/${entityId}`,
+    undefined,
+    signal,
+  )
+}
+
+export function linkEntityToMemory(
+  entityId: number,
+  memoryId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean }> {
+  return requestJson<{ success: boolean }>(
+    'POST',
+    `${apiRoot()}/entities/${entityId}/memories`,
+    { memory_id: memoryId },
+    signal,
+  )
+}
+
+export function unlinkEntityFromMemory(
+  entityId: number,
+  memoryId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean }> {
+  return requestJson<{ success: boolean }>(
+    'DELETE',
+    `${apiRoot()}/entities/${entityId}/memories/${memoryId}`,
+    undefined,
+    signal,
+  )
+}
+
+export interface EntityRelationshipCreateInput {
+  target_entity_id: number
+  relationship_type: string
+  strength?: number
+  confidence?: number
+  metadata?: Record<string, unknown>
+}
+
+export interface EntityRelationshipUpdateInput {
+  relationship_type?: string
+  strength?: number
+  confidence?: number
+  metadata?: Record<string, unknown>
+}
+
+export type EntityRelationshipWriteResult = EntityRelationshipRecord & WriteWarnings
+
+export function createEntityRelationship(
+  entityId: number,
+  input: EntityRelationshipCreateInput,
+  signal?: AbortSignal,
+): Promise<EntityRelationshipWriteResult> {
+  return requestJson<EntityRelationshipWriteResult>(
+    'POST',
+    `${apiRoot()}/entities/${entityId}/relationships`,
+    input,
+    signal,
+  )
+}
+
+export function updateEntityRelationship(
+  relationshipId: number,
+  input: EntityRelationshipUpdateInput,
+  signal?: AbortSignal,
+): Promise<EntityRelationshipWriteResult> {
+  return requestJson<EntityRelationshipWriteResult>(
+    'PUT',
+    `${apiRoot()}/entities/relationships/${relationshipId}`,
+    input,
+    signal,
+  )
+}
+
+export function deleteEntityRelationship(
+  relationshipId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/entities/relationships/${relationshipId}`,
+    undefined,
     signal,
   )
 }
@@ -708,4 +1474,168 @@ export function getNodeDetail(
   signal?: AbortSignal,
 ): Promise<NodeDetail> {
   return getJson<NodeDetail>(`${apiRoot()}/${detailPaths[type]}/${id}`, signal)
+}
+
+// Writes. These are only called from the write-mode UI, which the server
+// capability gates and this browser can opt out of. A fresh browser has not
+// opted out, so it gets the controls when the instance advertises rest_writes.
+
+export interface MemoryWriteInput {
+  title?: string
+  content?: string
+  context?: string
+  keywords?: string[]
+  tags?: string[]
+  importance?: number
+  project_ids?: number[]
+  code_artifact_ids?: number[]
+  document_ids?: number[]
+  file_ids?: number[]
+  skill_ids?: number[]
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+/**
+ * The whole create body the server accepts. Title, content, context, keywords
+ * and tags are required by the server validator, so they are always sent (an
+ * empty context or an empty list validates; a missing field does not). Every
+ * other field is optional and is omitted when empty rather than sent blank.
+ */
+export interface MemoryCreateInput {
+  title: string
+  content: string
+  context: string
+  keywords: string[]
+  tags: string[]
+  importance?: number
+  project_ids?: number[]
+  code_artifact_ids?: number[]
+  document_ids?: number[]
+  file_ids?: number[]
+  skill_ids?: number[]
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+/** The lightweight create answer: identity and associations, not the full record. */
+export interface MemoryCreateResult extends WriteWarnings {
+  id: number
+  title: string
+  linked_memory_ids?: number[]
+  project_ids?: number[]
+  code_artifact_ids?: number[]
+  document_ids?: number[]
+  file_ids?: number[]
+  skill_ids?: number[]
+  link_outcomes?: MemoryLinkOutcome[]
+}
+
+/** One advisory warning on a saved write. The server persists first: warnings never block. */
+export interface PluginWarning {
+  outcome: string
+  message: string
+  code?: string | null
+}
+
+/** One link outcome when a link plugin ran: created, rejected, skipped, removed or noop. */
+export interface MemoryLinkOutcome {
+  target_id: number
+  status: string
+}
+
+interface WriteWarnings {
+  plugin_warnings?: PluginWarning[]
+}
+
+export type MemoryWriteResult = MemoryRecord & WriteWarnings
+
+export function createMemory(
+  input: MemoryCreateInput,
+  signal?: AbortSignal,
+): Promise<MemoryCreateResult> {
+  return requestJson<MemoryCreateResult>('POST', `${apiRoot()}/memories`, input, signal)
+}
+
+export function updateMemory(
+  memoryId: number,
+  input: MemoryWriteInput,
+  signal?: AbortSignal,
+): Promise<MemoryWriteResult> {
+  return requestJson<MemoryWriteResult>('PUT', `${apiRoot()}/memories/${memoryId}`, input, signal)
+}
+
+export interface ObsoleteInput {
+  reason: string
+  superseded_by: number | null
+}
+
+export function markMemoryObsolete(
+  memoryId: number,
+  input: ObsoleteInput,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/memories/${memoryId}`,
+    input,
+    signal,
+  )
+}
+
+export function restoreMemory(
+  memoryId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'POST',
+    `${apiRoot()}/memories/${memoryId}/restore`,
+    undefined,
+    signal,
+  )
+}
+
+export type LinkResult = {
+  linked_ids: number[]
+  link_outcomes?: MemoryLinkOutcome[]
+} & WriteWarnings
+
+export function linkMemories(
+  memoryId: number,
+  relatedIds: number[],
+  signal?: AbortSignal,
+): Promise<LinkResult> {
+  return requestJson<LinkResult>(
+    'POST',
+    `${apiRoot()}/memories/${memoryId}/links`,
+    { related_ids: relatedIds },
+    signal,
+  )
+}
+
+export function unlinkMemory(
+  memoryId: number,
+  targetId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/memories/${memoryId}/links/${targetId}`,
+    undefined,
+    signal,
+  )
 }
