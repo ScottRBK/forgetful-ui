@@ -267,6 +267,7 @@ export default function App() {
                 route={route}
                 capabilities={capabilities.state}
                 retryCapabilities={capabilities.retry}
+                writesAdvertised={writesAdvertised}
               />
             </Suspense>
           ) : route.kind === 'skills' ? (

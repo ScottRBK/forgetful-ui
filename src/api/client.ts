@@ -743,6 +743,56 @@ export function listFiles(
   )
 }
 
+export interface FileCreateInput {
+  filename: string
+  description: string
+  data: string
+  mime_type: string
+  tags: string[]
+  project_id?: number
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type FileWriteInput = Omit<
+  FileCreateInput,
+  'filename' | 'description' | 'data' | 'mime_type' | 'tags'
+> &
+  Partial<Pick<FileCreateInput, 'filename' | 'description' | 'data' | 'mime_type' | 'tags'>>
+
+export type FileWriteResult = FileRecord & WriteWarnings
+
+export function createFile(input: FileCreateInput, signal?: AbortSignal): Promise<FileWriteResult> {
+  return requestJson<FileWriteResult>('POST', `${apiRoot()}/files`, input, signal)
+}
+
+export function updateFile(
+  fileId: number,
+  input: FileWriteInput,
+  signal?: AbortSignal,
+): Promise<FileWriteResult> {
+  return requestJson<FileWriteResult>('PUT', `${apiRoot()}/files/${fileId}`, input, signal)
+}
+
+export function deleteFile(
+  fileId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/files/${fileId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function getFile(fileId: number, signal?: AbortSignal): Promise<FileRecord> {
   return getJson<FileRecord>(`${apiRoot()}/files/${fileId}`, signal)
 }
