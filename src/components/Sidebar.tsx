@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react'
 import type { AppRoute } from '../router'
-import { dashboardHref, filesHref, memoriesHref, searchHref } from '../router'
+import { dashboardHref, filesHref, memoriesHref, searchHref, sessionsHref } from '../router'
 import {
   CodeIcon,
   DashboardIcon,
@@ -12,6 +12,7 @@ import {
   PlansIcon,
   ProjectsIcon,
   SearchIcon,
+  SessionsIcon,
   SkillsIcon,
   TimelineIcon,
 } from './Icons'
@@ -19,6 +20,7 @@ import {
 interface SidebarProps {
   route: AppRoute
   graphHref: string
+  sessionsEnabled?: boolean
 }
 
 function navClass(active: boolean): string {
@@ -63,6 +65,7 @@ export function BrandMark({ compact = false }: { compact?: boolean }) {
 function navItems(
   route: AppRoute,
   graphHref: string,
+  sessionsEnabled = false,
 ): {
   label: string
   href: string
@@ -110,6 +113,16 @@ function navItems(
       active: route.kind === 'entities',
       icon: EntitiesIcon,
     },
+    ...(sessionsEnabled
+      ? [
+          {
+            label: 'Sessions',
+            href: sessionsHref({}),
+            active: route.kind === 'sessions',
+            icon: SessionsIcon,
+          },
+        ]
+      : []),
     {
       label: 'Timeline',
       href: '#/timeline',
@@ -120,7 +133,7 @@ function navItems(
   ]
 }
 
-export function Sidebar({ route, graphHref }: SidebarProps) {
+export function Sidebar({ route, graphHref, sessionsEnabled = false }: SidebarProps) {
   return (
     <aside
       className={`
@@ -152,7 +165,7 @@ export function Sidebar({ route, graphHref }: SidebarProps) {
           md:min-h-0 md:flex-1 md:flex-col md:overflow-x-hidden md:overflow-y-auto md:px-3 md:py-1
         `}
       >
-        {navItems(route, graphHref).map((item) => (
+        {navItems(route, graphHref, sessionsEnabled).map((item) => (
           <a
             key={item.label}
             href={item.href}
