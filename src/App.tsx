@@ -243,7 +243,7 @@ export default function App() {
             </Suspense>
           ) : route.kind === 'projects' ? (
             <Suspense fallback={<ScreenFallback />}>
-              <ProjectsScreen route={route} />
+              <ProjectsScreen route={route} writesAdvertised={writesAdvertised} />
             </Suspense>
           ) : route.kind === 'plans' ? (
             <Suspense fallback={<ScreenFallback />}>
@@ -295,6 +295,7 @@ export default function App() {
                 route={route}
                 capabilities={capabilities.state}
                 retryCapabilities={capabilities.retry}
+                writesAdvertised={writesAdvertised}
               />
             </Suspense>
           ) : (

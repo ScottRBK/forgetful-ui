@@ -13,7 +13,12 @@ The mock-up includes:
   **Files**, **Skills**.
 - **Timeline**: server-paginated stored activity history.
 
-There are no write controls, no login flow, and no session screen. Login and Sessions stay hidden.
+When the instance advertises REST writes, the memories list offers creating a memory, and the
+memory detail offers editing, marking a memory obsolete with a reason (the record is archived
+and can be restored), and linking or unlinking memories; linking is also
+available from a memory node in the graph. A banner stays visible while write mode is on. The server flag ships enabled and the browser setting is an opt-out, so a fresh
+browser gets write controls; turning write mode off in this browser hides them. There is no login
+flow and no session screen. Login and Sessions stay hidden.
 
 ## Requirements
 
