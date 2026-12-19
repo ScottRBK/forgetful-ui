@@ -259,7 +259,7 @@ export default function App() {
             </Suspense>
           ) : route.kind === 'code' ? (
             <Suspense fallback={<ScreenFallback />}>
-              <CodeScreen route={route} />
+              <CodeScreen route={route} writesAdvertised={writesAdvertised} />
             </Suspense>
           ) : route.kind === 'files' ? (
             <Suspense fallback={<ScreenFallback />}>

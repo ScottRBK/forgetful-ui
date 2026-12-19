@@ -626,6 +626,66 @@ export function listDocuments(
   )
 }
 
+export interface DocumentCreateInput {
+  title: string
+  description: string
+  content: string
+  document_type?: string
+  filename?: string
+  size_bytes?: number
+  tags: string[]
+  project_id?: number
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type DocumentWriteInput = Omit<
+  DocumentCreateInput,
+  'title' | 'description' | 'content' | 'tags'
+> &
+  Partial<Pick<DocumentCreateInput, 'title' | 'description' | 'content' | 'tags'>>
+
+export type DocumentWriteResult = DocumentRecord & WriteWarnings
+
+export function createDocument(
+  input: DocumentCreateInput,
+  signal?: AbortSignal,
+): Promise<DocumentWriteResult> {
+  return requestJson<DocumentWriteResult>('POST', `${apiRoot()}/documents`, input, signal)
+}
+
+export function updateDocument(
+  documentId: number,
+  input: DocumentWriteInput,
+  signal?: AbortSignal,
+): Promise<DocumentWriteResult> {
+  return requestJson<DocumentWriteResult>(
+    'PUT',
+    `${apiRoot()}/documents/${documentId}`,
+    input,
+    signal,
+  )
+}
+
+export function deleteDocument(
+  documentId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/documents/${documentId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function getDocument(documentId: number, signal?: AbortSignal): Promise<DocumentRecord> {
   return getJson<DocumentRecord>(`${apiRoot()}/documents/${documentId}`, signal)
 }
