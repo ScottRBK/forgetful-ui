@@ -162,6 +162,8 @@ export interface CapabilitySet {
   files: boolean | null
   activityStream: boolean | null
   sessions: boolean | null
+  /** Whether this instance offers REST write controls. Null when it does not say. */
+  restWrites: boolean | null
 }
 
 export interface ProjectRecord {
