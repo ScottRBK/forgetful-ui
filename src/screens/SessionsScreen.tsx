@@ -5,12 +5,14 @@ import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
 import { ResourceLayout } from '../components/ResourceLayout'
+import { SessionDelete, SessionTitleEditor } from '../components/SessionWrite'
 import { useApiData } from '../hooks/useApiData'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
 import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
 import type { SessionsRoute } from '../router'
-import { projectsHref, sessionsHref } from '../router'
+import { navigate, projectsHref, sessionsHref } from '../router'
 
 function textOf(value: unknown): string {
   if (typeof value === 'string') return value
@@ -68,7 +70,16 @@ function recordSummary(record: SessionRecordRecord): string {
   return variant
 }
 
-function SessionDetail({ sessionId, canRead }: { sessionId: number; canRead: boolean }) {
+function SessionDetail({
+  sessionId,
+  canRead,
+  writesAdvertised = false,
+}: {
+  sessionId: number
+  canRead: boolean
+  writesAdvertised?: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
   const detail = useApiData(
     `session-${sessionId}`,
     (signal) => getSession(sessionId, signal),
@@ -141,6 +152,20 @@ function SessionDetail({ sessionId, canRead }: { sessionId: number; canRead: boo
         <DetailField label="Updated">{formatDate(session.updated_at)}</DetailField>
       </dl>
 
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          <SessionTitleEditor
+            session={session}
+            onSaved={detail.retry}
+            onWriteRefused={() => undefined}
+          />
+          <SessionDelete
+            session={session}
+            onDeleted={() => navigate(sessionsHref({}))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
       <section className="mt-4 rounded border border-line" aria-label="Session records">
         <p
           className={`
@@ -205,9 +230,11 @@ function SessionDetail({ sessionId, canRead }: { sessionId: number; canRead: boo
 export default function SessionsScreen({
   route,
   capabilities,
+  writesAdvertised = false,
 }: {
   route: SessionsRoute
   capabilities: CapabilityState
+  writesAdvertised?: boolean
 }) {
   const sessionsState = featureState(capabilities, 'sessions')
   // Only an explicit enabled advertises the surface. Absent, disabled, or
@@ -309,7 +336,11 @@ export default function SessionsScreen({
       }
       detail={
         route.sessionId !== null ? (
-          <SessionDetail sessionId={route.sessionId} canRead={canRead} />
+          <SessionDetail
+            sessionId={route.sessionId}
+            canRead={canRead}
+            writesAdvertised={writesAdvertised}
+          />
         ) : (
           <div className="p-4">
             <p className="text-[13px] font-medium text-ink">Select a session</p>
