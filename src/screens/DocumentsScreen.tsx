@@ -1,19 +1,31 @@
 import { useEffect, useState } from 'react'
 import { getDocument, listDocuments } from '../api/client'
 import { DetailField } from '../components/DetailField'
+import { DocumentCreateForm, DocumentDelete, DocumentEditor } from '../components/DocumentWrite'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
 import { ProjectSelect } from '../components/ProjectSelect'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
 import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
 import type { DocumentsRoute } from '../router'
 import { documentsHref, navigate } from '../router'
 
-function DocumentDetail({ documentId }: { documentId: number }) {
+function DocumentDetail({
+  documentId,
+  writesAdvertised,
+  onWriteRefused,
+}: {
+  documentId: number
+  writesAdvertised: boolean
+  onWriteRefused: () => void
+}) {
   const detail = useApiData(`document-${documentId}`, (signal) => getDocument(documentId, signal))
+  const [savedNotice, setSavedNotice] = useState<{ id: number } | null>(null)
+  const writeMode = useWriteMode(writesAdvertised)
   if (detail.state.status === 'loading')
     return <p className="p-4 text-[12px] text-muted">Loading document…</p>
   if (detail.state.status === 'error') {
@@ -58,11 +70,42 @@ function DocumentDetail({ documentId }: { documentId: number }) {
         <DetailField label="Created">{formatDate(document.created_at)}</DetailField>
         <DetailField label="Updated">{formatDate(document.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          {savedNotice !== null && savedNotice.id === document.id && (
+            <p className="text-[11px] text-teal-ink" role="status">
+              Saved.
+            </p>
+          )}
+          <DocumentEditor
+            document={document}
+            onSaved={(updated) => {
+              setSavedNotice({ id: updated.id })
+              detail.retry()
+            }}
+            onEdited={() => setSavedNotice(null)}
+            onWriteRefused={onWriteRefused}
+          />
+          <DocumentDelete
+            document={document}
+            onDeleted={() => navigate(documentsHref({}))}
+            onWriteRefused={onWriteRefused}
+          />
+        </div>
+      )}
     </div>
   )
 }
 
-export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
+export default function DocumentsScreen({
+  route,
+  writesAdvertised = false,
+}: {
+  route: DocumentsRoute
+  writesAdvertised?: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const [typeInput, setTypeInput] = useState(route.documentType ?? '')
   useEffect(() => setTypeInput(route.documentType ?? ''), [route.documentType])
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
@@ -111,6 +154,20 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
       })}
       list={
         <>
+          {writeMode && (
+            <div className="border-b border-line px-3 py-2.5">
+              {showCreate ? (
+                <DocumentCreateForm
+                  onCreated={(result) => navigate(documentsHref({ documentId: result.id }))}
+                  onWriteRefused={() => undefined}
+                />
+              ) : (
+                <button type="button" className="btn-secondary" onClick={() => setShowCreate(true)}>
+                  New document
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
             <ProjectSelect
               value={route.projectId}
@@ -222,7 +279,11 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
       }
       detail={
         route.documentId !== null ? (
-          <DocumentDetail documentId={route.documentId} />
+          <DocumentDetail
+            documentId={route.documentId}
+            writesAdvertised={writesAdvertised}
+            onWriteRefused={() => undefined}
+          />
         ) : (
           <div className="p-4">
             <p className="text-[13px] font-medium text-ink">Select a document</p>
