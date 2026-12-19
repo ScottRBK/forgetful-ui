@@ -86,7 +86,70 @@ function graphRouteHref(
 
 const MAX_NODES = 100
 const OVERVIEW_PAGE_SIZE = 100
+// Fallback only, for servers that send no truncation signal in meta: the
+// notice fires when a page reports at least this many entities. The copy
+// never names this number, so a server-side limit change cannot make the
+// interface lie about the ceiling it was actually given.
 const ENTITY_CAP = 10_000
+
+/**
+ * Which collections this overview page's meta says were cut, or null when
+ * the response carries no truncation signal at all. `collection_limits`
+ * is authoritative when present (including an explicit not-truncated); a
+ * bare top-level `truncated` is next and names no collection, so it keeps
+ * the historical entity reading; an absent signal returns null so the
+ * caller can fall back to the count threshold.
+ */
+function truncatedCollectionsFromMeta(meta: GraphOverviewMeta): string[] | null {
+  const limits = meta.collection_limits
+  if (limits && typeof limits === 'object') {
+    if (limits.truncated === true) {
+      const types = limits.truncated_types
+      const valid = Array.isArray(types)
+        ? types.filter((t): t is string => typeof t === 'string' && t !== '')
+        : []
+      return valid.length > 0 ? valid : ['entity']
+    }
+    if (limits.truncated === false) return []
+  }
+  if (typeof meta.truncated === 'boolean') return meta.truncated ? ['entity'] : []
+  return null
+}
+
+const COLLECTION_LABELS: Record<string, [string, string, string]> = {
+  document: ['Document', 'Documents', 'documents'],
+  entity: ['Entity', 'Entities', 'entities'],
+  plan: ['Plan', 'Plans', 'plans'],
+  task: ['Task', 'Tasks', 'tasks'],
+  memory: ['Memory', 'Memories', 'memories'],
+  project: ['Project', 'Projects', 'projects'],
+  code_artifact: ['Code artifact', 'Code artifacts', 'code artifacts'],
+  file: ['File', 'Files', 'files'],
+  skill: ['Skill', 'Skills', 'skills'],
+}
+
+function joinLabels(parts: string[]): string {
+  if (parts.length <= 1) return parts[0] ?? ''
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
+function capNoticeText(collections: readonly string[]): string {
+  if (collections.length === 1 && collections[0] === 'entity') {
+    return 'Entity results are capped by the API; some entities may be missing.'
+  }
+  const labels: [string, string, string][] = collections.map(
+    (type) =>
+      COLLECTION_LABELS[type] ??
+      ([type[0]?.toUpperCase() + type.slice(1), type, type] as [string, string, string]),
+  )
+  const subject = joinLabels(
+    labels.map(([singular, plural, pluralLower], index) =>
+      collections.length === 1 ? singular : index === 0 ? plural : pluralLower,
+    ),
+  )
+  const objects = joinLabels(labels.map(([, , pluralLower]) => pluralLower))
+  return `${subject} results are capped by the API; some ${objects} may be missing.`
+}
 const DETAIL_SKELETON = ['one', 'two', 'three', 'four', 'five'] as const
 const OPTIONAL_GRAPH_TYPES = GRAPH_NODE_TYPES.filter(
   (type) => !CORE_GRAPH_NODE_TYPES.includes(type),
@@ -371,6 +434,7 @@ interface OverviewData {
   loadedMemories: number
   pages: number
   maxEntityCount: number
+  truncatedCollections: string[] | null
 }
 
 interface OverviewProgress {
@@ -400,6 +464,7 @@ async function loadGraphOverview(
   let pages = 0
   let totalMemories = 0
   let maxEntityCount = 0
+  let truncatedCollections: string[] | null = null
 
   for (;;) {
     const response = await getGraphOverview(
@@ -450,6 +515,10 @@ async function loadGraphOverview(
     }
     pages += 1
     maxEntityCount = Math.max(maxEntityCount, graphNumber(meta.entity_count) ?? 0)
+    const truncatedSignal = truncatedCollectionsFromMeta(meta)
+    if (truncatedSignal !== null) {
+      truncatedCollections = [...new Set([...(truncatedCollections ?? []), ...truncatedSignal])]
+    }
     onProgress({
       loadedMemories: seenMemoryIds.size,
       totalMemories,
@@ -480,6 +549,7 @@ async function loadGraphOverview(
     loadedMemories: seenMemoryIds.size,
     pages,
     maxEntityCount,
+    truncatedCollections,
   }
 }
 
@@ -1028,8 +1098,12 @@ function OverviewGraphView({
   const memoryCount = display.nodes.filter((node) => node.type === 'memory').length
   const projectCount = display.nodes.filter((node) => node.type === 'project').length
   const unavailableSelectedTypes = route.nodeTypes.filter((type) => !effectiveTypes.includes(type))
-  const entityCapped =
-    effectiveTypes.includes('entity') && (rawData?.maxEntityCount ?? 0) >= ENTITY_CAP
+  const truncatedCollections =
+    rawData?.truncatedCollections ??
+    ((rawData?.maxEntityCount ?? 0) >= ENTITY_CAP ? ['entity'] : null)
+  const shownTruncatedCollections = (truncatedCollections ?? []).filter((type) =>
+    effectiveTypes.includes(type as GraphNodeType),
+  )
 
   function updateRoute(params: {
     nodeTypes?: GraphNodeType[]
@@ -1211,9 +1285,9 @@ function OverviewGraphView({
             requested.
           </p>
         )}
-        {entityCapped && (
+        {shownTruncatedCollections.length > 0 && (
           <p className="mt-1 text-[10px] text-warn-ink">
-            Entity results are capped at 10,000 by the API; some entities may be missing.
+            {capNoticeText(shownTruncatedCollections)}
           </p>
         )}
         {capabilities.status === 'unknown' && (
