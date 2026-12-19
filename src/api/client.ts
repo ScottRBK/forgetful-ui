@@ -1160,6 +1160,44 @@ export function listSessionRecords(
 }
 
 /**
+ * The session update contract is strict (extra keys rejected): the whole
+ * `info` object (sessionId/cwd required by the server validator) plus
+ * `project_ids`, and nothing else. Callers send back the info they read
+ * with only the changed field altered, so everything else is preserved.
+ */
+export interface SessionUpdateInput {
+  info: Record<string, unknown>
+  project_ids: number[]
+}
+
+export function updateSession(
+  sessionId: number,
+  input: SessionUpdateInput,
+  signal?: AbortSignal,
+): Promise<SessionDetailRecord> {
+  return requestJson<SessionDetailRecord>(
+    'PUT',
+    `${apiRoot()}/sessions/${sessionId}`,
+    input,
+    signal,
+  )
+}
+
+/** Delete answers 204 with no body; errors still parse through the shared path. */
+export async function deleteSession(
+  sessionId: number,
+  signal?: AbortSignal,
+): Promise<{ success: true }> {
+  const response = await fetch(`${apiRoot()}/sessions/${sessionId}`, {
+    method: 'DELETE',
+    headers: { Accept: 'application/json' },
+    signal,
+  })
+  if (!response.ok) return parseJsonResponse<{ success: true }>(response)
+  return { success: true }
+}
+
+/**
  * The writable skill fields from the server's SkillCreate model: name,
  * description, and content are required; the rest are optional, and
  * importance (1-10, default 7) and project_id are accepted on create.
