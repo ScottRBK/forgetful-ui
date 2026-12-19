@@ -251,11 +251,12 @@ export default function App() {
                 route={route}
                 capabilities={capabilities.state}
                 retryCapabilities={capabilities.retry}
+                writesAdvertised={writesAdvertised}
               />
             </Suspense>
           ) : route.kind === 'documents' ? (
             <Suspense fallback={<ScreenFallback />}>
-              <DocumentsScreen route={route} />
+              <DocumentsScreen route={route} writesAdvertised={writesAdvertised} />
             </Suspense>
           ) : route.kind === 'code' ? (
             <Suspense fallback={<ScreenFallback />}>

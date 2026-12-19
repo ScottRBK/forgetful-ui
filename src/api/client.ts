@@ -570,6 +570,52 @@ export function listPlans(
   )
 }
 
+export interface PlanCreateInput {
+  title: string
+  project_id: number
+  goal?: string
+  context?: string
+  status?: string
+  source_repo?: string
+  source_files?: string[]
+  source_url?: string
+  confidence?: number
+  encoding_agent?: string
+  encoding_version?: string
+  agent_id?: string
+  agent_version?: string
+  agent_model?: string
+}
+
+export type PlanWriteInput = Omit<PlanCreateInput, 'project_id' | 'title'> &
+  Partial<Pick<PlanCreateInput, 'title'>>
+
+export type PlanWriteResult = PlanRecord & WriteWarnings
+
+export function createPlan(input: PlanCreateInput, signal?: AbortSignal): Promise<PlanWriteResult> {
+  return requestJson<PlanWriteResult>('POST', `${apiRoot()}/plans`, input, signal)
+}
+
+export function updatePlan(
+  planId: number,
+  input: PlanWriteInput,
+  signal?: AbortSignal,
+): Promise<PlanWriteResult> {
+  return requestJson<PlanWriteResult>('PUT', `${apiRoot()}/plans/${planId}`, input, signal)
+}
+
+export function deletePlan(
+  planId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/plans/${planId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function getPlan(planId: number, signal?: AbortSignal): Promise<PlanRecord> {
   return getJson<PlanRecord>(`${apiRoot()}/plans/${planId}`, signal)
 }
