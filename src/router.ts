@@ -47,6 +47,7 @@ export interface GraphRoute extends MemoryQuery {
   nodeTypes: GraphNodeType[]
   hiddenNodeTypes: GraphNodeType[]
   hiddenEdgeGroups: EdgeGroupId[]
+  crossPageEdges: boolean
 }
 
 export interface DashboardRoute {
@@ -317,6 +318,9 @@ export function parseRoute(hash: string): AppRoute {
       hiddenNodeTypes: normalizeHiddenGraphNodeTypes(
         (params.get('hide') ?? '').split(',').filter(Boolean),
       ),
+      // Cross-page memory links are on unless the shared link turned them
+      // off: the overview requested them before the toggle existed.
+      crossPageEdges: params.get('cross') !== '0',
       hiddenEdgeGroups: normalizeHiddenEdgeGroups(
         (params.get('hideEdges') ?? '').split(',').filter(Boolean),
       ),
@@ -462,6 +466,7 @@ export function graphHref(params: {
   nodeTypes?: readonly GraphNodeType[]
   hiddenNodeTypes?: readonly GraphNodeType[]
   hiddenEdgeGroups?: readonly EdgeGroupId[]
+  crossPageEdges?: boolean
   sortBy?: MemorySortBy
   sortOrder?: MemorySortOrder
   importanceMin?: number | null
@@ -483,6 +488,7 @@ export function graphHref(params: {
     types: defaultTypes ? null : nodeTypes.join(','),
     hide: normalizeHiddenGraphNodeTypes(params.hiddenNodeTypes ?? []).join(','),
     hideEdges: normalizeHiddenEdgeGroups(params.hiddenEdgeGroups ?? []).join(','),
+    cross: params.crossPageEdges === false ? '0' : null,
   })
   return `#/graph${query}`
 }
