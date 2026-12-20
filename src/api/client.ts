@@ -340,6 +340,7 @@ export function getGraphOverview(
       offset: params.offset,
       sort_by: 'created_at',
       sort_order: 'asc',
+      cross_page_edges: 'true',
     }),
     signal,
   )
