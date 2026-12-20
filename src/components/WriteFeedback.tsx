@@ -19,7 +19,7 @@ export function writeFailureHint(
 export function PluginWarnings({ warnings }: { warnings: PluginWarning[] }) {
   if (warnings.length === 0) return null
   return (
-    <div className="mt-2 rounded border border-copper/25 bg-copper-soft/60 p-2" role="status">
+    <div className="mt-2 rounded-md border border-copper/25 bg-copper-soft/60 p-2" role="status">
       <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-copper">
         Saved with warnings
       </p>
@@ -42,7 +42,7 @@ export function PluginWarnings({ warnings }: { warnings: PluginWarning[] }) {
  *  or a restore has no form to keep them in. */
 export function WriteError({ message, hint }: { message: string; hint?: string }) {
   return (
-    <div className="mt-2 rounded border border-danger-soft bg-danger-soft/60 p-2" role="alert">
+    <div className="mt-2 rounded-md border border-danger-soft bg-danger-soft/60 p-2" role="alert">
       <p className="text-[11px] leading-relaxed text-danger-ink">{message}</p>
       {hint !== undefined && <p className="mt-1 text-[10px] leading-relaxed text-muted">{hint}</p>}
     </div>

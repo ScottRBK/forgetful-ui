@@ -371,11 +371,11 @@ export function MemoryFields({
   disabled: boolean
 }) {
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <label className={labelClass}>
         Title
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1"
           value={values.title}
           onChange={(event) => onChange({ title: event.target.value })}
           disabled={disabled}
@@ -385,7 +385,7 @@ export function MemoryFields({
       <label className={labelClass}>
         Content
         <textarea
-          className="field mt-1 min-h-24 w-full"
+          className="field form-field mt-1 min-h-24"
           value={values.content}
           onChange={(event) => onChange({ content: event.target.value })}
           disabled={disabled}
@@ -395,92 +395,92 @@ export function MemoryFields({
       <label className={labelClass}>
         Context
         <textarea
-          className="field mt-1 min-h-16 w-full"
+          className="field form-field mt-1 min-h-16"
           value={values.context}
           onChange={(event) => onChange({ context: event.target.value })}
           disabled={disabled}
         />
       </label>
-      <div className="flex flex-wrap gap-2">
+      <label className={labelClass}>
+        Importance
+        <select
+          className="field form-field mt-1 w-20"
+          value={values.importance}
+          onChange={(event) => onChange({ importance: event.target.value })}
+          disabled={disabled}
+        >
+          {Array.from({ length: 10 }, (_, index) => String(index + 1)).map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
         <label className={labelClass}>
-          Importance
-          <select
-            className="field mt-1"
-            value={values.importance}
-            onChange={(event) => onChange({ importance: event.target.value })}
-            disabled={disabled}
-          >
-            {Array.from({ length: 10 }, (_, index) => String(index + 1)).map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
           Keywords
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.keywords}
             onChange={(event) => onChange({ keywords: event.target.value })}
             disabled={disabled}
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Tags
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.tags}
             onChange={(event) => onChange({ tags: event.target.value })}
             disabled={disabled}
           />
         </label>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
           Project ids
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-full max-w-40"
             value={values.projectIds}
             onChange={(event) => onChange({ projectIds: event.target.value })}
             disabled={disabled}
             placeholder="7, 12"
           />
         </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Code artifact ids
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-full max-w-40"
             value={values.codeArtifactIds}
             onChange={(event) => onChange({ codeArtifactIds: event.target.value })}
             disabled={disabled}
             placeholder="21"
           />
         </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Document ids
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-full max-w-40"
             value={values.documentIds}
             onChange={(event) => onChange({ documentIds: event.target.value })}
             disabled={disabled}
             placeholder="22"
           />
         </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           File ids
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-full max-w-40"
             value={values.fileIds}
             onChange={(event) => onChange({ fileIds: event.target.value })}
             disabled={disabled}
             placeholder="23"
           />
         </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Skill ids
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-full max-w-40"
             value={values.skillIds}
             onChange={(event) => onChange({ skillIds: event.target.value })}
             disabled={disabled}

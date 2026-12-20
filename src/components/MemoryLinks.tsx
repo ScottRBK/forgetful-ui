@@ -138,8 +138,8 @@ export function MemoryLinks({
   }
 
   return (
-    <div className="rounded border border-line p-3">
-      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
+    <div className="rounded-md border border-line bg-panel p-3">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
         Linked memories
       </p>
 
@@ -160,7 +160,7 @@ export function MemoryLinks({
                 <>
                   <button
                     type="button"
-                    className="btn-compact border border-danger-soft text-danger-ink"
+                    className="btn-compact border-danger-ink/25 text-danger-ink"
                     disabled={unlinking === id}
                     onClick={() => void unlink(id)}
                   >
@@ -189,25 +189,27 @@ export function MemoryLinks({
       <PluginWarnings warnings={unlinkWarnings} />
 
       <form
-        className="mt-3 flex flex-wrap items-end gap-2"
+        className="mt-3 space-y-3"
         onSubmit={(event) => {
           event.preventDefault()
           review()
         }}
       >
-        <label className="text-[11px] font-medium text-ink-soft">
+        <label className="block text-[11px] font-medium text-ink-soft">
           Link memory ids
           <input
-            className="field mt-1 w-48"
+            className="field form-field mt-1 w-48"
             value={input}
             onChange={(event) => handleInput(event.target.value)}
             disabled={state.status === 'linking'}
             placeholder="12, 34"
           />
         </label>
-        <button type="submit" className="btn-compact" disabled={state.status === 'linking'}>
-          Review
-        </button>
+        <div>
+          <button type="submit" className="btn-compact" disabled={state.status === 'linking'}>
+            Review
+          </button>
+        </div>
       </form>
 
       {state.status === 'preview' && (

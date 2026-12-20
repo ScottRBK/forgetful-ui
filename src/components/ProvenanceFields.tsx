@@ -57,100 +57,102 @@ export function ProvenanceFields({
   disabled: boolean
 }) {
   return (
-    <>
-      <div className="flex flex-wrap gap-2">
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+    <div className="space-y-3">
+      <div className="space-y-3">
+        <label className={labelClass}>
           Source repo
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.sourceRepo}
             onChange={(event) => onChange({ sourceRepo: event.target.value })}
             disabled={disabled}
             placeholder="owner/repo"
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Source files
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.sourceFiles}
             onChange={(event) => onChange({ sourceFiles: event.target.value })}
             disabled={disabled}
             placeholder="src/a.ts, src/b.ts"
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
-          Source URL
-          <input
-            className="field mt-1 w-full"
-            value={values.sourceUrl}
-            onChange={(event) => onChange({ sourceUrl: event.target.value })}
-            disabled={disabled}
-          />
-        </label>
-        <label className={labelClass}>
-          Confidence
-          <input
-            className="field mt-1 w-24"
-            type="number"
-            min="0"
-            max="1"
-            step="any"
-            value={values.confidence}
-            onChange={(event) => onChange({ confidence: event.target.value })}
-            disabled={disabled}
-            placeholder="0.8"
-          />
-        </label>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+      <label className={labelClass}>
+        Source URL
+        <input
+          className="field form-field mt-1"
+          value={values.sourceUrl}
+          onChange={(event) => onChange({ sourceUrl: event.target.value })}
+          disabled={disabled}
+        />
+      </label>
+      <label className={labelClass}>
+        Confidence
+        <input
+          className="field form-field mt-1 w-24"
+          type="number"
+          min="0"
+          max="1"
+          step="any"
+          value={values.confidence}
+          onChange={(event) => onChange({ confidence: event.target.value })}
+          disabled={disabled}
+          placeholder="0.8"
+        />
+      </label>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
           Encoding agent
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.encodingAgent}
             onChange={(event) => onChange({ encodingAgent: event.target.value })}
             disabled={disabled}
           />
         </label>
         <label className={labelClass}>
-          Encoding version
+          Agent id
           <input
-            className="field mt-1 w-32"
-            value={values.encodingVersion}
-            onChange={(event) => onChange({ encodingVersion: event.target.value })}
+            className="field form-field mt-1"
+            value={values.agentId}
+            onChange={(event) => onChange({ agentId: event.target.value })}
             disabled={disabled}
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
-          Agent id
+      </div>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
+          Encoding version
           <input
-            className="field mt-1 w-full"
-            value={values.agentId}
-            onChange={(event) => onChange({ agentId: event.target.value })}
+            className="field form-field mt-1 w-full max-w-32"
+            value={values.encodingVersion}
+            onChange={(event) => onChange({ encodingVersion: event.target.value })}
             disabled={disabled}
           />
         </label>
         <label className={labelClass}>
           Agent version
           <input
-            className="field mt-1 w-32"
+            className="field form-field mt-1 w-full max-w-32"
             value={values.agentVersion}
             onChange={(event) => onChange({ agentVersion: event.target.value })}
             disabled={disabled}
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
-          Agent model
-          <input
-            className="field mt-1 w-full"
-            value={values.agentModel}
-            onChange={(event) => onChange({ agentModel: event.target.value })}
-            disabled={disabled}
-          />
-        </label>
       </div>
-    </>
+      <label className={labelClass}>
+        Agent model
+        <input
+          className="field form-field mt-1"
+          value={values.agentModel}
+          onChange={(event) => onChange({ agentModel: event.target.value })}
+          disabled={disabled}
+        />
+      </label>
+    </div>
   )
 }
 

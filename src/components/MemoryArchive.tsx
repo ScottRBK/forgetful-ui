@@ -114,7 +114,7 @@ export function MemoryArchive({
   if (memory.is_obsolete) {
     const restoring = restoreState.status === 'restoring'
     return (
-      <div className="rounded border border-line p-3">
+      <div className="rounded-md border border-line bg-panel p-3">
         <p className="text-[11px] leading-relaxed text-ink-soft">
           This memory is archived. Restoring it clears the obsolete flag and puts it back into lists
           and graphs.
@@ -141,7 +141,7 @@ export function MemoryArchive({
     return (
       <button
         type="button"
-        className="btn-compact border border-danger-soft text-danger-ink"
+        className="btn-compact border-danger-ink/25 text-danger-ink"
         onClick={() => setState({ status: 'confirm' })}
       >
         Mark obsolete
@@ -151,7 +151,7 @@ export function MemoryArchive({
 
   if (state.status === 'archived') {
     return (
-      <div className="rounded border border-line p-3" role="status">
+      <div className="rounded-md border border-line bg-panel p-3" role="status">
         <p className="text-[11px] text-teal-ink">
           Memory #{memory.id} is archived and can be restored.
         </p>
@@ -166,7 +166,7 @@ export function MemoryArchive({
 
   return (
     <form
-      className="rounded border border-danger-soft p-3"
+      className="rounded-md border border-danger-soft bg-danger-soft/60 p-3"
       aria-label="Mark memory obsolete"
       onSubmit={(event) => {
         event.preventDefault()
@@ -178,20 +178,20 @@ export function MemoryArchive({
         The memory stays in the database and drops out of lists and graphs. Restore it from this
         panel when you need it back.
       </p>
-      <label className="mt-2 block text-[11px] font-medium text-ink-soft">
+      <label className="mt-3 block text-[11px] font-medium text-ink-soft">
         Reason
         <textarea
-          className="field mt-1 min-h-16 w-full"
+          className="field form-field mt-1 min-h-16"
           value={reason}
           onChange={(event) => setReason(event.target.value)}
           disabled={busy}
           required
         />
       </label>
-      <label className="mt-2 block text-[11px] font-medium text-ink-soft">
+      <label className="mt-3 block text-[11px] font-medium text-ink-soft">
         Superseded by memory id (optional)
         <input
-          className="field mt-1 w-32"
+          className="field form-field mt-1 w-24"
           value={supersededBy}
           onChange={(event) => setSupersededBy(event.target.value)}
           disabled={busy}
@@ -206,7 +206,7 @@ export function MemoryArchive({
       <div className="mt-3 flex items-center gap-2">
         <button
           type="submit"
-          className="btn-compact border border-danger-soft bg-danger-soft text-danger-ink"
+          className="btn-compact border-danger-ink/25 text-danger-ink"
           disabled={!canConfirm}
         >
           {busy ? 'Archiving…' : 'Mark obsolete'}

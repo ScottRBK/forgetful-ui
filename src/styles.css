@@ -131,6 +131,30 @@ body {
     outline-offset: 2px;
   }
 
+  /* Record forms need block controls and readable measures; .field alone is
+     also used by compact filter toolbars, whose intrinsic sizing stays put. */
+  .form-field {
+    display: block;
+    width: 100%;
+    max-width: 36rem;
+  }
+
+  textarea.form-field {
+    height: auto;
+    max-width: 42rem;
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  input[type="file"].form-field {
+    height: auto;
+    min-height: 2.5rem;
+    padding: 0.25rem;
+    line-height: 1.5;
+  }
+
   .th-label {
     padding: 0.5rem;
     color: var(--color-muted);
