@@ -397,6 +397,63 @@ describe('Graph overview route', () => {
     ).toBeInTheDocument()
   })
 
+  it('does not render the stale memory-links banner on the overview', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity,document')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 1,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Some connections between memories may be missing/),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/Forgetful #221/)).not.toBeInTheDocument()
+  })
+
   it('focuses an entity node from the overview', async () => {
     window.history.replaceState(null, '', '/#/graph?types=entity')
     const fetcher = installFetchStub([

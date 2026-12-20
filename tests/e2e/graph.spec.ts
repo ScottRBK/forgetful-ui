@@ -563,7 +563,7 @@ test('bare graph loads a paginated memory and project overview', async ({ page }
     page.getByText(
       'Some connections between memories may be missing until Forgetful #221 is fixed.',
     ),
-  ).toBeVisible()
+  ).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Synthetic overview project/ })).toBeVisible()
   await expect(page.getByLabel('Include Entity')).not.toBeChecked()
   await expect(page.getByLabel('Include File')).not.toBeChecked()

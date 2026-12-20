@@ -1046,16 +1046,6 @@ function OverviewGraphView({
     updateRoute({ nodeTypes: next })
   }
 
-  const overviewNotice = (
-    <div className="notice-warn">
-      <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-      <p>
-        Some connections between memories may be missing until Forgetful #221 is fixed. Each memory
-        page only includes links whose endpoints are on that page. Stored links are not lost.
-      </p>
-    </div>
-  )
-
   return (
     <div className="space-y-4 p-4 sm:p-5">
       <div className="rounded-md border border-line bg-panel px-3 py-3 sm:px-4">
@@ -1195,15 +1185,12 @@ function OverviewGraphView({
         )}
       </div>
 
-      {overviewNotice}
-
       {overviewState.status === 'loading' && (
         <div className="rounded-md border border-line bg-panel p-5" aria-busy="true">
           <p className="text-[12px] font-medium text-ink">Loading graph overview…</p>
           <p className="mt-1 text-[11px] text-muted">
             Loaded {overviewState.loadedMemories} of {overviewState.totalMemories ?? '…'} memories
-            {' · '}page {overviewState.pages || 0}. Links between memories are only included when
-            both endpoints are on the same page.
+            {' · '}page {overviewState.pages || 0}.
           </p>
         </div>
       )}
