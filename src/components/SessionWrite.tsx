@@ -118,7 +118,7 @@ export function SessionTitleEditor({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="Edit session title"
       onSubmit={(event) => {
         event.preventDefault()
@@ -128,7 +128,7 @@ export function SessionTitleEditor({
       <label className="block text-[11px] font-medium text-ink-soft">
         Session title
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1"
           value={title}
           onChange={(event) => setTitle(event.target.value)}
           disabled={saving}
@@ -154,7 +154,7 @@ export function SessionTitleEditor({
         )}
       </div>
       {state.status === 'conflict' && (
-        <div className="mt-3 rounded border border-warn-ink/25 bg-warn-soft p-3" role="alert">
+        <div className="mt-3 rounded-md border border-warn-ink/25 bg-warn-soft p-3" role="alert">
           <p className="text-[12px] text-warn-ink">
             Someone else changed this session since you opened it. Your text is still here, reload
             to see the current version.
@@ -215,7 +215,7 @@ export function SessionDelete({
     return (
       <button
         type="button"
-        className="btn-compact border border-danger-soft text-danger-ink"
+        className="btn-compact border-danger-ink/25 text-danger-ink"
         onClick={() => setState({ status: 'confirming' })}
       >
         Delete session
@@ -224,12 +224,12 @@ export function SessionDelete({
   }
 
   return (
-    <div className="rounded border border-danger-soft p-3">
+    <div className="rounded-md border border-danger-soft bg-danger-soft/60 p-3">
       <p className="text-[12px] text-danger-ink">{label} This cannot be undone.</p>
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          className="btn-compact border border-danger-soft text-danger-ink"
+          className="btn-compact border-danger-ink/25 text-danger-ink"
           disabled={state.status === 'deleting'}
           onClick={() => void remove()}
         >

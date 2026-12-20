@@ -160,22 +160,22 @@ function EntityFields({
   disabled: boolean
 }) {
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <label className={labelClass}>
         Name
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1"
           value={values.name}
           onChange={(event) => onChange({ name: event.target.value })}
           disabled={disabled}
           required
         />
       </label>
-      <div className="flex flex-wrap gap-2">
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
           Entity type
           <select
-            className="field mt-1 w-full"
+            className="field form-field mt-1 max-w-56"
             value={values.entityType}
             onChange={(event) => onChange({ entityType: event.target.value })}
             disabled={disabled}
@@ -188,10 +188,10 @@ function EntityFields({
             ))}
           </select>
         </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Custom type
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 max-w-56"
             value={values.customType}
             onChange={(event) => onChange({ customType: event.target.value })}
             disabled={disabled}
@@ -202,42 +202,42 @@ function EntityFields({
       <label className={labelClass}>
         Notes
         <textarea
-          className="field mt-1 min-h-16 w-full"
+          className="field form-field mt-1 min-h-16"
           value={values.notes}
           onChange={(event) => onChange({ notes: event.target.value })}
           disabled={disabled}
         />
       </label>
-      <div className="flex flex-wrap gap-2">
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+      <div className="space-y-3">
+        <label className={labelClass}>
           Tags
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.tags}
             onChange={(event) => onChange({ tags: event.target.value })}
             disabled={disabled}
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Also known as
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.aka}
             onChange={(event) => onChange({ aka: event.target.value })}
             disabled={disabled}
           />
         </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
-          Project ids
-          <input
-            className="field mt-1 w-full"
-            value={values.projectIds}
-            onChange={(event) => onChange({ projectIds: event.target.value })}
-            disabled={disabled}
-            placeholder="7, 12"
-          />
-        </label>
       </div>
+      <label className={labelClass}>
+        Project ids
+        <input
+          className="field form-field mt-1 max-w-xs"
+          value={values.projectIds}
+          onChange={(event) => onChange({ projectIds: event.target.value })}
+          disabled={disabled}
+          placeholder="7, 12"
+        />
+      </label>
       <ProvenanceFields values={values} onChange={onChange} disabled={disabled} />
     </div>
   )
@@ -389,7 +389,7 @@ export function EntityEditor({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="Edit entity"
       onSubmit={(event) => {
         event.preventDefault()
@@ -416,7 +416,7 @@ export function EntityEditor({
         )}
       </div>
       {state.status === 'conflict' && (
-        <div className="mt-3 rounded border border-warn-ink/25 bg-warn-soft p-3" role="alert">
+        <div className="mt-3 rounded-md border border-warn-ink/25 bg-warn-soft p-3" role="alert">
           <p className="text-[12px] text-warn-ink">
             Someone else changed this entity since you opened it. Your text is still here, reload to
             see the current version.
@@ -474,7 +474,7 @@ export function EntityDelete({
     return (
       <button
         type="button"
-        className="btn-compact border border-danger-soft text-danger-ink"
+        className="btn-compact border-danger-ink/25 text-danger-ink"
         onClick={() => setState({ status: 'confirming' })}
       >
         Delete entity
@@ -483,14 +483,14 @@ export function EntityDelete({
   }
 
   return (
-    <div className="rounded border border-danger-soft p-3">
+    <div className="rounded-md border border-danger-soft bg-danger-soft/60 p-3">
       <p className="text-[12px] text-danger-ink">
         Delete entity “{entity.name}” permanently? This cannot be undone.
       </p>
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          className="btn-compact border border-danger-soft text-danger-ink"
+          className="btn-compact border-danger-ink/25 text-danger-ink"
           disabled={state.status === 'deleting'}
           onClick={() => void remove()}
         >
@@ -589,7 +589,7 @@ export function EntityCreateForm({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="New entity"
       onSubmit={(event) => {
         event.preventDefault()
@@ -699,7 +699,7 @@ export function EntityMemoryLinks({
                 <>
                   <button
                     type="button"
-                    className="btn-compact border border-danger-soft text-danger-ink"
+                    className="btn-compact border-danger-ink/25 text-danger-ink"
                     disabled={busy}
                     onClick={() => void unlink(memory.id)}
                   >
@@ -729,20 +729,27 @@ export function EntityMemoryLinks({
           ))}
         </ul>
       )}
-      <div className="mt-2 flex flex-wrap items-end gap-2">
-        <label className="block min-w-40 flex-1 text-[11px] font-medium text-ink-soft">
+      <div className="mt-3 space-y-3">
+        <label className="block text-[11px] font-medium text-ink-soft">
           Memory id
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-24"
             value={input}
             onChange={(event) => setInput(event.target.value)}
             disabled={busy}
             placeholder="55"
           />
         </label>
-        <button type="button" className="btn-secondary" disabled={busy} onClick={() => void link()}>
-          {busy ? 'Linking…' : 'Link memory'}
-        </button>
+        <div>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={busy}
+            onClick={() => void link()}
+          >
+            {busy ? 'Linking…' : 'Link memory'}
+          </button>
+        </div>
       </div>
       {parsedId !== null && parsedId > 0 && (
         <p className="mt-1 text-[11px] text-muted" role="status">
@@ -916,7 +923,7 @@ export function RelationshipControls({
           <>
             <button
               type="button"
-              className="btn-compact border border-danger-soft text-danger-ink"
+              className="btn-compact border-danger-ink/25 text-danger-ink"
               disabled={busy}
               onClick={() => void remove()}
             >
@@ -934,7 +941,7 @@ export function RelationshipControls({
         ) : (
           <button
             type="button"
-            className="btn-compact border border-danger-soft text-danger-ink"
+            className="btn-compact border-danger-ink/25 text-danger-ink"
             disabled={busy}
             onClick={() => setConfirmingDelete(true)}
           >
@@ -947,32 +954,32 @@ export function RelationshipControls({
   }
 
   return (
-    <span className="mt-2 block rounded border border-line p-3">
+    <span className="mt-2 block space-y-3 rounded-md border border-line bg-panel p-3">
       <label className={labelClass}>
         Relationship type
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1 max-w-sm"
           value={type}
           onChange={(event) => setType(event.target.value)}
           disabled={busy}
           required
         />
       </label>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <label className={`min-w-28 flex-1 ${labelClass}`}>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
           Strength
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-24"
             value={strength}
             onChange={(event) => setStrength(event.target.value)}
             disabled={busy}
             placeholder="0 to 1"
           />
         </label>
-        <label className={`min-w-28 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Confidence
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-24"
             value={confidence}
             onChange={(event) => setConfidence(event.target.value)}
             disabled={busy}
@@ -980,17 +987,17 @@ export function RelationshipControls({
           />
         </label>
       </div>
-      <label className={`mt-2 ${labelClass}`}>
+      <label className={labelClass}>
         Metadata
         <textarea
-          className="field mt-1 min-h-16 w-full font-mono"
+          className="field form-field mt-1 min-h-16 font-mono"
           value={metadata}
           onChange={(event) => setMetadata(event.target.value)}
           disabled={busy}
           placeholder='{"role":"lead"}'
         />
       </label>
-      <span className="mt-2 flex items-center gap-2">
+      <span className="flex items-center gap-2">
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => void save()}>
           {busy ? 'Saving…' : 'Save relationship'}
         </button>
@@ -1131,59 +1138,57 @@ export function EntityRelationshipCreateForm({
 
   return (
     <form
-      className="mt-3 rounded border border-line p-3"
+      className="mt-3 space-y-3 rounded-md border border-line bg-panel p-3"
       aria-label="New relationship"
       onSubmit={(event) => {
         event.preventDefault()
         if (!busy) void create()
       }}
     >
-      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
         Add a relationship
       </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
-          Target entity id
-          <input
-            className="field mt-1 w-full"
-            value={targetId}
-            onChange={(event) => setTargetId(event.target.value)}
-            disabled={busy}
-            placeholder="12"
-          />
-        </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
-          Relationship type
-          <input
-            className="field mt-1 w-full"
-            value={type}
-            onChange={(event) => setType(event.target.value)}
-            disabled={busy}
-            required
-            placeholder="works_at"
-          />
-        </label>
-      </div>
+      <label className={labelClass}>
+        Target entity id
+        <input
+          className="field form-field mt-1 w-24"
+          value={targetId}
+          onChange={(event) => setTargetId(event.target.value)}
+          disabled={busy}
+          placeholder="12"
+        />
+      </label>
+      <label className={labelClass}>
+        Relationship type
+        <input
+          className="field form-field mt-1 max-w-sm"
+          value={type}
+          onChange={(event) => setType(event.target.value)}
+          disabled={busy}
+          required
+          placeholder="works_at"
+        />
+      </label>
       {targetName !== null && parsedTarget !== null && (
         <p className="mt-1 text-[11px] text-muted" role="status">
           {targetName} #{parsedTarget}
         </p>
       )}
-      <div className="mt-2 flex flex-wrap gap-2">
-        <label className={`min-w-28 flex-1 ${labelClass}`}>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
           Strength
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-24"
             value={strength}
             onChange={(event) => setStrength(event.target.value)}
             disabled={busy}
             placeholder="0 to 1"
           />
         </label>
-        <label className={`min-w-28 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Confidence
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-24"
             value={confidence}
             onChange={(event) => setConfidence(event.target.value)}
             disabled={busy}
@@ -1191,17 +1196,17 @@ export function EntityRelationshipCreateForm({
           />
         </label>
       </div>
-      <label className={`mt-2 ${labelClass}`}>
+      <label className={labelClass}>
         Metadata
         <textarea
-          className="field mt-1 min-h-16 w-full font-mono"
+          className="field form-field mt-1 min-h-16 font-mono"
           value={metadata}
           onChange={(event) => setMetadata(event.target.value)}
           disabled={busy}
           placeholder='{"role":"lead"}'
         />
       </label>
-      <div className="mt-2">
+      <div>
         <button type="submit" className="btn-secondary" disabled={busy}>
           {busy ? 'Adding…' : 'Add relationship'}
         </button>

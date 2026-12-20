@@ -126,11 +126,11 @@ function DocumentFields({
   disabled: boolean
 }) {
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <label className={labelClass}>
         Title
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1"
           value={values.title}
           onChange={(event) => onChange({ title: event.target.value })}
           disabled={disabled}
@@ -140,7 +140,7 @@ function DocumentFields({
       <label className={labelClass}>
         Description
         <textarea
-          className="field mt-1 min-h-16 w-full"
+          className="field form-field mt-1 min-h-16"
           value={values.description}
           onChange={(event) => onChange({ description: event.target.value })}
           disabled={disabled}
@@ -150,53 +150,53 @@ function DocumentFields({
       <label className={labelClass}>
         Content
         <textarea
-          className="field mt-1 min-h-32 w-full"
+          className="field form-field mt-1 min-h-32"
           value={values.content}
           onChange={(event) => onChange({ content: event.target.value })}
           disabled={disabled}
           required
         />
       </label>
-      <div className="flex flex-wrap gap-2">
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+      <div className="space-y-3">
+        <label className={labelClass}>
           Document type
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 max-w-40"
             value={values.documentType}
             onChange={(event) => onChange({ documentType: event.target.value })}
             disabled={disabled}
             placeholder="markdown"
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Filename
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.filename}
             onChange={(event) => onChange({ filename: event.target.value })}
             disabled={disabled}
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
-          Tags
-          <input
-            className="field mt-1 w-full"
-            value={values.tags}
-            onChange={(event) => onChange({ tags: event.target.value })}
-            disabled={disabled}
-          />
-        </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
-          Project id
-          <input
-            className="field mt-1 w-full"
-            value={values.projectId}
-            onChange={(event) => onChange({ projectId: event.target.value })}
-            disabled={disabled}
-            placeholder="7"
-          />
-        </label>
       </div>
+      <label className={labelClass}>
+        Tags
+        <input
+          className="field form-field mt-1"
+          value={values.tags}
+          onChange={(event) => onChange({ tags: event.target.value })}
+          disabled={disabled}
+        />
+      </label>
+      <label className={labelClass}>
+        Project id
+        <input
+          className="field form-field mt-1 w-24"
+          value={values.projectId}
+          onChange={(event) => onChange({ projectId: event.target.value })}
+          disabled={disabled}
+          placeholder="7"
+        />
+      </label>
       <ProvenanceFields values={values} onChange={onChange} disabled={disabled} />
     </div>
   )
@@ -343,7 +343,7 @@ export function DocumentEditor({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="Edit document"
       onSubmit={(event) => {
         event.preventDefault()
@@ -365,7 +365,7 @@ export function DocumentEditor({
         </button>
       </div>
       {state.status === 'conflict' && (
-        <div className="mt-3 rounded border border-warn-ink/25 bg-warn-soft p-3" role="alert">
+        <div className="mt-3 rounded-md border border-warn-ink/25 bg-warn-soft p-3" role="alert">
           <p className="text-[12px] text-warn-ink">
             Someone else changed this document since you opened it. Your text is still here, reload
             to see the current version.
@@ -423,7 +423,7 @@ export function DocumentDelete({
     return (
       <button
         type="button"
-        className="btn-compact border border-danger-soft text-danger-ink"
+        className="btn-compact border-danger-ink/25 text-danger-ink"
         onClick={() => setState({ status: 'confirming' })}
       >
         Delete document
@@ -432,14 +432,14 @@ export function DocumentDelete({
   }
 
   return (
-    <div className="rounded border border-danger-soft p-3">
+    <div className="rounded-md border border-danger-soft bg-danger-soft/60 p-3">
       <p className="text-[12px] text-danger-ink">
         Delete this document permanently? This cannot be undone.
       </p>
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          className="btn-compact border border-danger-soft text-danger-ink"
+          className="btn-compact border-danger-ink/25 text-danger-ink"
           disabled={state.status === 'deleting'}
           onClick={() => void remove()}
         >
@@ -520,7 +520,7 @@ export function DocumentCreateForm({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="New document"
       onSubmit={(event) => {
         event.preventDefault()

@@ -84,11 +84,11 @@ function TaskFields({
   creating: boolean
 }) {
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <label className={labelClass}>
         Title
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1"
           value={values.title}
           onChange={(event) => onChange({ title: event.target.value })}
           disabled={disabled}
@@ -98,61 +98,59 @@ function TaskFields({
       <label className={labelClass}>
         Description
         <textarea
-          className="field mt-1 min-h-16 w-full"
+          className="field form-field mt-1 min-h-16"
           value={values.description}
           onChange={(event) => onChange({ description: event.target.value })}
           disabled={disabled}
         />
       </label>
-      <div className="flex flex-wrap gap-2">
-        <label className={labelClass}>
-          Priority
-          <select
-            className="field mt-1"
-            value={values.priority}
-            onChange={(event) => onChange({ priority: event.target.value })}
-            disabled={disabled}
-          >
-            {TASK_PRIORITIES.map((priority) => (
-              <option key={priority} value={priority}>
-                {priority}
-              </option>
-            ))}
-          </select>
-        </label>
-        {creating && (
-          <>
-            <label className={`min-w-40 flex-1 ${labelClass}`}>
-              Assigned agent
-              <input
-                className="field mt-1 w-full"
-                value={values.assignedAgent}
-                onChange={(event) => onChange({ assignedAgent: event.target.value })}
-                disabled={disabled}
-              />
-            </label>
-            <label className={`min-w-40 flex-1 ${labelClass}`}>
-              Criteria (one per line)
-              <textarea
-                className="field mt-1 min-h-16 w-full"
-                value={values.criteria}
-                onChange={(event) => onChange({ criteria: event.target.value })}
-                disabled={disabled}
-              />
-            </label>
-            <label className={`min-w-32 flex-1 ${labelClass}`}>
-              Dependency ids
-              <input
-                className="field mt-1 w-full"
-                value={values.dependencyIds}
-                onChange={(event) => onChange({ dependencyIds: event.target.value })}
-                disabled={disabled}
-                placeholder="12, 34"
-              />
-            </label>
-          </>
-        )}
-      </div>
+      <label className={labelClass}>
+        Priority
+        <select
+          className="field form-field mt-1 w-20"
+          value={values.priority}
+          onChange={(event) => onChange({ priority: event.target.value })}
+          disabled={disabled}
+        >
+          {TASK_PRIORITIES.map((priority) => (
+            <option key={priority} value={priority}>
+              {priority}
+            </option>
+          ))}
+        </select>
+      </label>
+      {creating && (
+        <>
+          <label className={labelClass}>
+            Assigned agent
+            <input
+              className="field form-field mt-1"
+              value={values.assignedAgent}
+              onChange={(event) => onChange({ assignedAgent: event.target.value })}
+              disabled={disabled}
+            />
+          </label>
+          <label className={labelClass}>
+            Criteria (one per line)
+            <textarea
+              className="field form-field mt-1 min-h-16"
+              value={values.criteria}
+              onChange={(event) => onChange({ criteria: event.target.value })}
+              disabled={disabled}
+            />
+          </label>
+          <label className={labelClass}>
+            Dependency ids
+            <input
+              className="field form-field mt-1 max-w-xs"
+              value={values.dependencyIds}
+              onChange={(event) => onChange({ dependencyIds: event.target.value })}
+              disabled={disabled}
+              placeholder="12, 34"
+            />
+          </label>
+        </>
+      )}
       <ProvenanceFields values={values} onChange={onChange} disabled={disabled} />
     </div>
   )
@@ -307,7 +305,7 @@ export function TaskEditor({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="Edit task"
       onSubmit={(event) => {
         event.preventDefault()
@@ -329,7 +327,7 @@ export function TaskEditor({
         </button>
       </div>
       {state.status === 'conflict' && (
-        <div className="mt-3 rounded border border-warn-ink/25 bg-warn-soft p-3" role="alert">
+        <div className="mt-3 rounded-md border border-warn-ink/25 bg-warn-soft p-3" role="alert">
           <p className="text-[12px] text-warn-ink">
             Someone else changed this task since you opened it. Your text is still here, reload to
             see the current version.
@@ -414,30 +412,32 @@ export function TaskClaim({
   }
 
   return (
-    <div className="rounded border border-line p-3">
-      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">Claim task</p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <label className="block flex-1 text-[11px] font-medium text-ink-soft">
+    <div className="rounded-md border border-line bg-panel p-3">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">Claim task</p>
+      <div className="mt-3 space-y-3">
+        <label className="block text-[11px] font-medium text-ink-soft">
           Agent id
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={agentId}
             onChange={(event) => setAgentId(event.target.value)}
             disabled={saving}
             placeholder="agent-7"
           />
         </label>
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={saving}
-          onClick={() => void claim()}
-        >
-          {saving ? 'Claiming…' : 'Claim task'}
-        </button>
+        <div>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={saving}
+            onClick={() => void claim()}
+          >
+            {saving ? 'Claiming…' : 'Claim task'}
+          </button>
+        </div>
       </div>
       {state.status === 'conflict' && (
-        <div className="mt-3" role="alert">
+        <div className="mt-3 rounded-md border border-warn-ink/25 bg-warn-soft p-3" role="alert">
           <p className="text-[12px] text-warn-ink">
             Someone else changed this task since you opened it. Your text is still here, reload to
             see the current version.
@@ -514,25 +514,24 @@ export function TaskTransition({
   }
 
   return (
-    <div className="rounded border border-line p-3">
-      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">Task state</p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <label className="sr-only" htmlFor="task-state-select">
-          Task state
-        </label>
-        <select
-          id="task-state-select"
-          className="field"
-          value={selected}
-          onChange={(event) => setSelected(event.target.value)}
-          disabled={saving}
-        >
-          {TASK_STATES.map((value) => (
-            <option key={value} value={value}>
-              {value}
-            </option>
-          ))}
-        </select>
+    <div className="rounded-md border border-line bg-panel p-3">
+      <label className="block text-[11px] font-medium text-ink-soft" htmlFor="task-state-select">
+        Task state
+      </label>
+      <select
+        id="task-state-select"
+        className="field form-field mt-1 w-32"
+        value={selected}
+        onChange={(event) => setSelected(event.target.value)}
+        disabled={saving}
+      >
+        {TASK_STATES.map((value) => (
+          <option key={value} value={value}>
+            {value}
+          </option>
+        ))}
+      </select>
+      <div className="mt-3">
         <button
           type="button"
           className="btn-secondary"
@@ -543,7 +542,7 @@ export function TaskTransition({
         </button>
       </div>
       {state.status === 'conflict' && (
-        <div className="mt-3" role="alert">
+        <div className="mt-3 rounded-md border border-warn-ink/25 bg-warn-soft p-3" role="alert">
           <p className="text-[12px] text-warn-ink">
             Someone else changed this task since you opened it. Your selection is still here, reload
             to see the current version.
@@ -647,8 +646,8 @@ export function TaskDependencies({
   }
 
   return (
-    <div className="rounded border border-line p-3">
-      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
+    <div className="rounded-md border border-line bg-panel p-3">
+      <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
         Manage dependencies
       </p>
       {dependencyIds.length === 0 ? (
@@ -685,25 +684,27 @@ export function TaskDependencies({
           })}
         </ul>
       )}
-      <div className="mt-2 flex flex-wrap items-end gap-2">
-        <label className="block min-w-40 flex-1 text-[11px] font-medium text-ink-soft">
+      <div className="mt-3 space-y-3">
+        <label className="block text-[11px] font-medium text-ink-soft">
           Dependency task id
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-24"
             value={input}
             onChange={(event) => setInput(event.target.value)}
             disabled={saving}
             placeholder="42"
           />
         </label>
-        <button
-          type="button"
-          className="btn-secondary"
-          disabled={saving}
-          onClick={() => void add()}
-        >
-          {saving ? 'Adding…' : 'Add dependency'}
-        </button>
+        <div>
+          <button
+            type="button"
+            className="btn-secondary"
+            disabled={saving}
+            onClick={() => void add()}
+          >
+            {saving ? 'Adding…' : 'Add dependency'}
+          </button>
+        </div>
       </div>
       {parsedId !== null && parsedId > 0 && (
         <p className="mt-1 text-[11px] text-muted" role="status">
@@ -758,7 +759,7 @@ export function TaskDelete({
     return (
       <button
         type="button"
-        className="btn-compact border border-danger-soft text-danger-ink"
+        className="btn-compact border-danger-ink/25 text-danger-ink"
         onClick={() => setState({ status: 'confirming' })}
       >
         Delete task
@@ -767,14 +768,14 @@ export function TaskDelete({
   }
 
   return (
-    <div className="rounded border border-danger-soft p-3">
+    <div className="rounded-md border border-danger-soft bg-danger-soft/60 p-3">
       <p className="text-[12px] text-danger-ink">
         Delete this task permanently? This cannot be undone.
       </p>
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          className="btn-compact border border-danger-soft text-danger-ink"
+          className="btn-compact border-danger-ink/25 text-danger-ink"
           disabled={state.status === 'deleting'}
           onClick={() => void remove()}
         >
@@ -857,7 +858,7 @@ export function TaskCreateForm({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="New task"
       onSubmit={(event) => {
         event.preventDefault()
