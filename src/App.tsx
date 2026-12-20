@@ -255,7 +255,7 @@ export default function App() {
           ) : connection.status === 'access-blocked' ? (
             <AccessBlockedPanel reason={connection.reason} />
           ) : route.kind === 'memories' ? (
-            <MemoriesScreen route={route} />
+            <MemoriesScreen route={route} writesAdvertised={writesAdvertised} />
           ) : route.kind === 'dashboard' ? (
             <Suspense fallback={<ScreenFallback />}>
               <DashboardScreen
@@ -300,6 +300,7 @@ export default function App() {
                 route={route}
                 capabilities={capabilities.state}
                 retryCapabilities={capabilities.retry}
+                writesAdvertised={writesAdvertised}
               />
             </Suspense>
           ) : route.kind === 'entities' ? (
@@ -309,6 +310,7 @@ export default function App() {
                 forgetfulVersion={
                   connection.status === 'online' ? connection.forgetfulVersion : null
                 }
+                writesAdvertised={writesAdvertised}
               />
             </Suspense>
           ) : route.kind === 'search' ? (
