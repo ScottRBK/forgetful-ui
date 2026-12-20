@@ -9,6 +9,7 @@ import {
   jsonResponse,
   type RouteStub,
 } from '../helpers/fetchStub'
+import { memory, project, subgraph } from '../helpers/synthetic'
 
 // jsdom has no ResizeObserver; the canvas only observes its container.
 beforeEach(() => {
@@ -21,6 +22,82 @@ beforeEach(() => {
     },
   )
 })
+
+// The real canvas needs a browser; these tests exercise the node selection and
+// link panel around it. Playwright covers the canvas itself.
+vi.mock('../../src/components/GraphCanvas', () => ({
+  default: () => <div data-testid="graph-canvas" />,
+}))
+
+function focusedGraphRoutes(restWrites: boolean, linked: { ids: number[] }) {
+  const current101 = () => memory(101, { linked_memory_ids: linked.ids })
+  return [
+    { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+    {
+      match: '/api/v1/auth/info',
+      handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+    },
+    {
+      match: '/.well-known',
+      handler: () =>
+        jsonResponse({
+          schema_version: 1,
+          capabilities: {
+            planning: true,
+            skills: true,
+            files: true,
+            activity_stream: false,
+            rest_writes: restWrites,
+          },
+        }),
+    },
+    { match: '/api/v1/graph/subgraph', handler: () => jsonResponse(subgraph()) },
+    {
+      match: '/api/v1/memories/101/links/102',
+      handler: () => {
+        linked.ids = []
+        return jsonResponse({ success: true })
+      },
+    },
+    {
+      match: '/api/v1/memories/101/links',
+      handler: () => {
+        linked.ids = [102]
+        return jsonResponse({ linked_ids: [102] })
+      },
+    },
+    {
+      match: '/api/v1/memories/101',
+      handler: () => jsonResponse(current101()),
+    },
+    {
+      match: '/api/v1/memories/102',
+      handler: () => jsonResponse(memory(102)),
+    },
+    {
+      match: '/api/v1/projects/7',
+      handler: () => jsonResponse(project(7, 'Synthetic project')),
+    },
+    {
+      match: '/api/v1/entities/9',
+      handler: () => jsonResponse({ id: 9, name: 'Synthetic entity', entity_type: 'System' }),
+    },
+  ]
+}
+
+function postBodiesTo(pathname: string): unknown[] {
+  return vi
+    .mocked(globalThis.fetch)
+    .mock.calls.filter((call) => {
+      const url = new URL(String(call[0]), window.location.origin)
+      const init = call[1] as RequestInit | undefined
+      return url.pathname === pathname && init?.method === 'POST'
+    })
+    .map((call) => {
+      const body = (call[1] as RequestInit | undefined)?.body
+      return typeof body === 'string' ? (JSON.parse(body) as unknown) : undefined
+    })
+}
 
 describe('Graph overview route', () => {
   it('loads an empty overview without requesting a focused graph or memory list', async () => {
@@ -764,5 +841,89 @@ describe('Focused graph', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/file #12/i)
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})
+
+describe('Graph linking', () => {
+  it('links and unlinks from a selected memory node, and not from other node types', async () => {
+    const linked = { ids: [] as number[] }
+    const fetcher = installFetchStub(focusedGraphRoutes(true, linked))
+    window.history.replaceState(null, '', '/#/graph?memory=101')
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { name: 'Graph around memory #101' }),
+    ).toBeInTheDocument()
+
+    const user = userEvent.setup()
+    // The centre node starts selected, and it is a memory: the link panel is here.
+    const linkInput = await screen.findByLabelText('Link memory ids')
+    await user.type(linkInput, '102')
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    await user.click(screen.getByRole('button', { name: 'Add link' }))
+
+    expect(await screen.findByText('Linked 102.')).toBeInTheDocument()
+    expect(postBodiesTo('/api/v1/memories/101/links')).toEqual([{ related_ids: [102] }])
+
+    // The refreshed detail lists the new link, and unlinking works here too.
+    const remove = await screen.findByRole('button', { name: 'Remove' })
+    await user.click(remove)
+    await user.click(screen.getByRole('button', { name: 'Confirm remove' }))
+    await waitFor(() => {
+      expect(
+        fetcher.requests.some(
+          (request) =>
+            request.method === 'DELETE' &&
+            request.url.pathname === '/api/v1/memories/101/links/102',
+        ),
+      ).toBe(true)
+    })
+
+    // A project node cannot be linked, so no affordance appears for it.
+    await user.click(screen.getByRole('button', { name: /Synthetic project/ }))
+    expect(await screen.findByRole('heading', { name: 'Synthetic project' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Link memory ids')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Synthetic entity/ }))
+    expect(await screen.findByRole('heading', { name: 'Synthetic entity' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Link memory ids')).not.toBeInTheDocument()
+  })
+
+  it('refreshes the graph after linking while keeping the selection', async () => {
+    const linked = { ids: [] as number[] }
+    const fetcher = installFetchStub(focusedGraphRoutes(true, linked))
+    window.history.replaceState(null, '', '/#/graph?memory=101')
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { name: 'Graph around memory #101' }),
+    ).toBeInTheDocument()
+    const subgraphCount = () =>
+      fetcher.requests.filter((r) => r.url.pathname === '/api/v1/graph/subgraph').length
+    await waitFor(() => expect(subgraphCount()).toBeGreaterThanOrEqual(1))
+    const before = subgraphCount()
+
+    const user = userEvent.setup()
+    const linkInput = await screen.findByLabelText('Link memory ids')
+    await user.type(linkInput, '102')
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    await user.click(screen.getByRole('button', { name: 'Add link' }))
+    expect(await screen.findByText('Linked 102.')).toBeInTheDocument()
+
+    // The subgraph itself refetches (edges change), not only the detail.
+    await waitFor(() => expect(subgraphCount()).toBeGreaterThan(before))
+    // The centre node stays selected: its detail and link panel remain.
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 101' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Link memory ids')).toBeInTheDocument()
+  })
+
+  it('shows no link panel on a memory node when writes are not advertised', async () => {
+    const linked = { ids: [] as number[] }
+    installFetchStub(focusedGraphRoutes(false, linked))
+    window.history.replaceState(null, '', '/#/graph?memory=101')
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { name: 'Graph around memory #101' }),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 101' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Link memory ids')).not.toBeInTheDocument()
   })
 })

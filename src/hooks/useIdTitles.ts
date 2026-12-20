@@ -1,5 +1,11 @@
-import { useEffect, useState } from 'react'
-import { cachedIdTitles, type IdTitleKind, resolveIdTitles } from '../lib/idTitles'
+import { useEffect, useState, useSyncExternalStore } from 'react'
+import {
+  cachedIdTitles,
+  type IdTitleKind,
+  idTitleCacheVersion,
+  resolveIdTitles,
+  subscribeIdTitleCache,
+} from '../lib/idTitles'
 
 /**
  * Titles for a visible set of ids resolve in one batched request per
@@ -13,9 +19,17 @@ export function useIdTitles(
   enabled = true,
 ): ReadonlyMap<number, string> {
   const [titles, setTitles] = useState<ReadonlyMap<number, string>>(() => cachedIdTitles(kind, ids))
+  const cacheVersion = useSyncExternalStore(
+    subscribeIdTitleCache,
+    idTitleCacheVersion,
+    idTitleCacheVersion,
+  )
   const idsKey = ids.join(',')
 
   useEffect(() => {
+    // A cache clear (explicit refresh or post-write refetch) re-resolves
+    // even when the id set is unchanged.
+    void cacheVersion
     if (!enabled) return
     let active = true
     const requested = idsKey === '' ? [] : idsKey.split(',').map(Number)
@@ -26,7 +40,7 @@ export function useIdTitles(
     return () => {
       active = false
     }
-  }, [kind, idsKey, enabled])
+  }, [kind, idsKey, enabled, cacheVersion])
 
   return titles
 }
