@@ -1159,6 +1159,73 @@ export function listSessionRecords(
   )
 }
 
+/**
+ * The writable skill fields from the server's SkillCreate model: name,
+ * description, and content are required; the rest are optional, and
+ * importance (1-10, default 7) and project_id are accepted on create.
+ */
+export interface SkillCreateInput {
+  name: string
+  description: string
+  content: string
+  license?: string
+  compatibility?: string
+  allowed_tools?: string[]
+  metadata?: Record<string, unknown>
+  tags?: string[]
+  importance?: number
+  project_id?: number
+}
+
+export type SkillWriteInput = Omit<SkillCreateInput, 'name' | 'description' | 'content'> &
+  Partial<Pick<SkillCreateInput, 'name' | 'description' | 'content'>>
+
+export type SkillWriteResult = SkillRecord & WriteWarnings
+
+export function createSkill(
+  input: SkillCreateInput,
+  signal?: AbortSignal,
+): Promise<SkillWriteResult> {
+  return requestJson<SkillWriteResult>('POST', `${apiRoot()}/skills`, input, signal)
+}
+
+export function updateSkill(
+  skillId: number,
+  input: SkillWriteInput,
+  signal?: AbortSignal,
+): Promise<SkillWriteResult> {
+  return requestJson<SkillWriteResult>('PUT', `${apiRoot()}/skills/${skillId}`, input, signal)
+}
+
+export interface SkillImportInput {
+  skill_md: string
+  project_id?: number
+  importance?: number
+}
+
+export function importSkill(
+  input: SkillImportInput,
+  signal?: AbortSignal,
+): Promise<SkillWriteResult> {
+  return requestJson<SkillWriteResult>('POST', `${apiRoot()}/skills/import`, input, signal)
+}
+
+export function exportSkill(skillId: number, signal?: AbortSignal): Promise<{ skill_md: string }> {
+  return getJson<{ skill_md: string }>(`${apiRoot()}/skills/${skillId}/export`, signal)
+}
+
+export function deleteSkill(
+  skillId: number,
+  signal?: AbortSignal,
+): Promise<{ success: boolean } & WriteWarnings> {
+  return requestJson<{ success: boolean } & WriteWarnings>(
+    'DELETE',
+    `${apiRoot()}/skills/${skillId}`,
+    undefined,
+    signal,
+  )
+}
+
 export function listEntities(
   params: { entityType: string | null; limit: number; offset: number },
   signal?: AbortSignal,
