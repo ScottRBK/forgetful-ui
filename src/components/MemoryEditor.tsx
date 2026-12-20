@@ -197,7 +197,7 @@ export function MemoryEditor({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="Edit memory"
       onSubmit={(event) => {
         event.preventDefault()
@@ -221,7 +221,7 @@ export function MemoryEditor({
       </div>
 
       {state.status === 'conflict' && (
-        <div className="mt-3 rounded border border-warn-ink/25 bg-warn-soft p-3" role="alert">
+        <div className="mt-3 rounded-md border border-warn-ink/25 bg-warn-soft p-3" role="alert">
           <p className="text-[12px] text-warn-ink">
             Someone else changed this memory since you opened it. Your text is still here, reload to
             see the current version.

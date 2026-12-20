@@ -72,11 +72,11 @@ function PlanFields({
   creating: boolean
 }) {
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <label className={labelClass}>
         Title
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1"
           value={values.title}
           onChange={(event) => onChange({ title: event.target.value })}
           disabled={disabled}
@@ -87,7 +87,7 @@ function PlanFields({
         <label className={labelClass}>
           Project id
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1 w-24"
             value={values.projectId}
             onChange={(event) => onChange({ projectId: event.target.value })}
             disabled={disabled}
@@ -99,7 +99,7 @@ function PlanFields({
       <label className={labelClass}>
         Goal
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1"
           value={values.goal}
           onChange={(event) => onChange({ goal: event.target.value })}
           disabled={disabled}
@@ -108,7 +108,7 @@ function PlanFields({
       <label className={labelClass}>
         Context
         <textarea
-          className="field mt-1 min-h-16 w-full"
+          className="field form-field mt-1 min-h-16"
           value={values.context}
           onChange={(event) => onChange({ context: event.target.value })}
           disabled={disabled}
@@ -117,7 +117,7 @@ function PlanFields({
       <label className={labelClass}>
         Status
         <select
-          className="field mt-1"
+          className="field form-field mt-1 w-32"
           value={values.status}
           onChange={(event) => onChange({ status: event.target.value })}
           disabled={disabled}
@@ -257,7 +257,7 @@ export function PlanEditor({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="Edit plan"
       onSubmit={(event) => {
         event.preventDefault()
@@ -284,7 +284,7 @@ export function PlanEditor({
         )}
       </div>
       {state.status === 'conflict' && (
-        <div className="mt-3 rounded border border-warn-ink/25 bg-warn-soft p-3" role="alert">
+        <div className="mt-3 rounded-md border border-warn-ink/25 bg-warn-soft p-3" role="alert">
           <p className="text-[12px] text-warn-ink">
             Someone else changed this plan since you opened it. Your text is still here, reload to
             see the current version.
@@ -342,7 +342,7 @@ export function PlanDelete({
     return (
       <button
         type="button"
-        className="btn-compact border border-danger-soft text-danger-ink"
+        className="btn-compact border-danger-ink/25 text-danger-ink"
         onClick={() => setState({ status: 'confirming' })}
       >
         Delete plan
@@ -351,14 +351,14 @@ export function PlanDelete({
   }
 
   return (
-    <div className="rounded border border-danger-soft p-3">
+    <div className="rounded-md border border-danger-soft bg-danger-soft/60 p-3">
       <p className="text-[12px] text-danger-ink">
         Delete this plan permanently? Its tasks are deleted too. This cannot be undone.
       </p>
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          className="btn-compact border border-danger-soft text-danger-ink"
+          className="btn-compact border-danger-ink/25 text-danger-ink"
           disabled={state.status === 'deleting'}
           onClick={() => void remove()}
         >
@@ -447,7 +447,7 @@ export function PlanCreateForm({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="New plan"
       onSubmit={(event) => {
         event.preventDefault()

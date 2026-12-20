@@ -991,6 +991,14 @@ describe('Write mode', () => {
     await waitFor(() => expect(detailCount()).toBeGreaterThan(detailsBefore))
   })
 
+  it('shows a visible scope label on the refresh control at any width', async () => {
+    const fetcher = installFetchStub(routes())
+    await openDetail(fetcher)
+    const button = screen.getByRole('button', { name: 'Refresh memories and detail' })
+    expect(button).toHaveTextContent('Refresh all')
+    expect(button.querySelector('span')?.className ?? '').not.toContain('hidden')
+  })
+
   it('keeps the numeric id in linked rows when the title lookup fails', async () => {
     const withLinks = { ...detail, linked_memory_ids: [12] }
     const fetcher = installFetchStub(

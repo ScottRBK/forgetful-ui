@@ -178,11 +178,11 @@ function SkillFields({
   disabled: boolean
 }) {
   return (
-    <div className="space-y-2">
+    <div className="space-y-3">
       <label className={labelClass}>
         Name
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1"
           value={values.name}
           onChange={(event) => onChange({ name: event.target.value })}
           disabled={disabled}
@@ -193,7 +193,7 @@ function SkillFields({
       <label className={labelClass}>
         Description
         <textarea
-          className="field mt-1 min-h-16 w-full"
+          className="field form-field mt-1 min-h-16"
           value={values.description}
           onChange={(event) => onChange({ description: event.target.value })}
           disabled={disabled}
@@ -203,75 +203,75 @@ function SkillFields({
       <label className={labelClass}>
         Content
         <textarea
-          className="field mt-1 min-h-32 w-full"
+          className="field form-field mt-1 min-h-32"
           value={values.content}
           onChange={(event) => onChange({ content: event.target.value })}
           disabled={disabled}
           required
         />
       </label>
-      <div className="flex flex-wrap gap-2">
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
           License
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.license}
             onChange={(event) => onChange({ license: event.target.value })}
             disabled={disabled}
             placeholder="MIT"
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Compatibility
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.compatibility}
             onChange={(event) => onChange({ compatibility: event.target.value })}
             disabled={disabled}
             placeholder="Requires Python 3.14+"
           />
         </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
-          Importance
-          <select
-            className="field mt-1 w-full"
-            value={values.importance}
-            onChange={(event) => onChange({ importance: event.target.value })}
-            disabled={disabled}
-          >
-            {Array.from({ length: 10 }, (_, index) => String(index + 1)).map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
-          Project id
-          <input
-            className="field mt-1 w-full"
-            value={values.projectId}
-            onChange={(event) => onChange({ projectId: event.target.value })}
-            disabled={disabled}
-            placeholder="7"
-          />
-        </label>
       </div>
-      <div className="flex flex-wrap gap-2">
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+      <label className={labelClass}>
+        Importance
+        <select
+          className="field form-field mt-1 w-20"
+          value={values.importance}
+          onChange={(event) => onChange({ importance: event.target.value })}
+          disabled={disabled}
+        >
+          {Array.from({ length: 10 }, (_, index) => String(index + 1)).map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className={labelClass}>
+        Project id
+        <input
+          className="field form-field mt-1 w-24"
+          value={values.projectId}
+          onChange={(event) => onChange({ projectId: event.target.value })}
+          disabled={disabled}
+          placeholder="7"
+        />
+      </label>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
           Allowed tools
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.allowedTools}
             onChange={(event) => onChange({ allowedTools: event.target.value })}
             disabled={disabled}
             placeholder="Read, Bash"
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Tags
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={values.tags}
             onChange={(event) => onChange({ tags: event.target.value })}
             disabled={disabled}
@@ -281,7 +281,7 @@ function SkillFields({
       <label className={labelClass}>
         Metadata
         <textarea
-          className="field mt-1 min-h-16 w-full font-mono"
+          className="field form-field mt-1 min-h-16 font-mono"
           value={values.metadata}
           onChange={(event) => onChange({ metadata: event.target.value })}
           disabled={disabled}
@@ -425,7 +425,7 @@ export function SkillEditor({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="Edit skill"
       onSubmit={(event) => {
         event.preventDefault()
@@ -452,7 +452,7 @@ export function SkillEditor({
         )}
       </div>
       {state.status === 'conflict' && (
-        <div className="mt-3 rounded border border-warn-ink/25 bg-warn-soft p-3" role="alert">
+        <div className="mt-3 rounded-md border border-warn-ink/25 bg-warn-soft p-3" role="alert">
           <p className="text-[12px] text-warn-ink">
             Someone else changed this skill since you opened it. Your text is still here, reload to
             see the current version.
@@ -510,7 +510,7 @@ export function SkillDelete({
     return (
       <button
         type="button"
-        className="btn-compact border border-danger-soft text-danger-ink"
+        className="btn-compact border-danger-ink/25 text-danger-ink"
         onClick={() => setState({ status: 'confirming' })}
       >
         Delete skill
@@ -519,14 +519,14 @@ export function SkillDelete({
   }
 
   return (
-    <div className="rounded border border-danger-soft p-3">
+    <div className="rounded-md border border-danger-soft bg-danger-soft/60 p-3">
       <p className="text-[12px] text-danger-ink">
         Delete skill “{skill.name}” permanently? This cannot be undone.
       </p>
       <div className="mt-2 flex items-center gap-2">
         <button
           type="button"
-          className="btn-compact border border-danger-soft text-danger-ink"
+          className="btn-compact border-danger-ink/25 text-danger-ink"
           disabled={state.status === 'deleting'}
           onClick={() => void remove()}
         >
@@ -619,7 +619,7 @@ export function SkillCreateForm({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="rounded-md border border-line bg-panel p-3"
       aria-label="New skill"
       onSubmit={(event) => {
         event.preventDefault()
@@ -818,17 +818,17 @@ export function SkillImportForm({
 
   return (
     <form
-      className="rounded border border-line p-3"
+      className="space-y-3 rounded-md border border-line bg-panel p-3"
       aria-label="Import skill"
       onSubmit={(event) => {
         event.preventDefault()
         if (!importing) void submit()
       }}
     >
-      <label className={`${labelClass} mt-2 block`}>
+      <label className={labelClass}>
         Skill markdown file
         <input
-          className="field mt-1 w-full"
+          className="field form-field mt-1"
           type="file"
           disabled={importing}
           onChange={(event) => {
@@ -837,31 +837,31 @@ export function SkillImportForm({
           }}
         />
       </label>
-      <label className={`${labelClass} mt-2 block`}>
+      <label className={labelClass}>
         Skill markdown
         <textarea
-          className="field mt-1 min-h-32 w-full font-mono"
+          className="field form-field mt-1 min-h-32 font-mono"
           value={markdown}
           onChange={(event) => setMarkdown(event.target.value)}
           disabled={importing}
           placeholder="Paste SKILL.md contents"
         />
       </label>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
           License
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={license}
             onChange={(event) => setLicense(event.target.value)}
             disabled={importing}
             placeholder="MIT"
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Compatibility
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={compatibility}
             onChange={(event) => setCompatibility(event.target.value)}
             disabled={importing}
@@ -869,65 +869,63 @@ export function SkillImportForm({
           />
         </label>
       </div>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+      <div className="grid items-end gap-3 sm:grid-cols-2">
+        <label className={labelClass}>
           Allowed tools
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={allowedTools}
             onChange={(event) => setAllowedTools(event.target.value)}
             disabled={importing}
             placeholder="Read, Bash"
           />
         </label>
-        <label className={`min-w-40 flex-1 ${labelClass}`}>
+        <label className={labelClass}>
           Tags
           <input
-            className="field mt-1 w-full"
+            className="field form-field mt-1"
             value={tags}
             onChange={(event) => setTags(event.target.value)}
             disabled={importing}
           />
         </label>
       </div>
-      <label className={`${labelClass} mt-2 block`}>
+      <label className={labelClass}>
         Metadata
         <textarea
-          className="field mt-1 min-h-16 w-full font-mono"
+          className="field form-field mt-1 min-h-16 font-mono"
           value={metadata}
           onChange={(event) => setMetadata(event.target.value)}
           disabled={importing}
           placeholder='{"author":"me"}'
         />
       </label>
-      <div className="mt-2 flex flex-wrap gap-2">
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
-          Project id
-          <input
-            className="field mt-1 w-full"
-            value={projectId}
-            onChange={(event) => setProjectId(event.target.value)}
-            disabled={importing}
-            placeholder="7"
-          />
-        </label>
-        <label className={`min-w-32 flex-1 ${labelClass}`}>
-          Importance
-          <select
-            className="field mt-1 w-full"
-            value={importance}
-            onChange={(event) => setImportance(event.target.value)}
-            disabled={importing}
-          >
-            {Array.from({ length: 10 }, (_, index) => String(index + 1)).map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <div className="mt-3">
+      <label className={labelClass}>
+        Project id
+        <input
+          className="field form-field mt-1 w-24"
+          value={projectId}
+          onChange={(event) => setProjectId(event.target.value)}
+          disabled={importing}
+          placeholder="7"
+        />
+      </label>
+      <label className={labelClass}>
+        Importance
+        <select
+          className="field form-field mt-1 w-20"
+          value={importance}
+          onChange={(event) => setImportance(event.target.value)}
+          disabled={importing}
+        >
+          {Array.from({ length: 10 }, (_, index) => String(index + 1)).map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </select>
+      </label>
+      <div>
         <button type="submit" className="btn-secondary" disabled={importing}>
           {importing ? 'Importing…' : 'Import skill'}
         </button>

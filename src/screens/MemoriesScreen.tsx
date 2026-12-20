@@ -959,7 +959,7 @@ export function MemoriesScreen({
                 className="btn-secondary"
               >
                 <RefreshIcon className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Refresh</span>
+                <span>Refresh all</span>
               </button>
             </div>
           </div>
