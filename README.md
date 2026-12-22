@@ -1,6 +1,6 @@
 # Forgetful UI mock-up
 
-This is an experimental, read-only UI mock-up for
+This is an experimental UI mock-up for
 [Forgetful](https://github.com/ScottRBK/forgetful). It connects to a real Forgetful instance for
 layout and workflow testing. It is not production-ready and is not yet part of Forgetful.
 
@@ -13,7 +13,12 @@ The mock-up includes:
   **Files**, **Skills**.
 - **Timeline**: server-paginated stored activity history.
 
-There are no write controls, no login flow, and no session screen. Login and Sessions stay hidden.
+When the instance advertises REST writes, the memories list offers creating a memory, and the
+memory detail offers editing, marking a memory obsolete with a reason (the record is archived
+and can be restored), and linking or unlinking memories; linking is also
+available from a memory node in the graph. A banner stays visible while write mode is on. The server flag ships enabled and the browser setting is an opt-out, so a fresh
+browser gets write controls; turning write mode off in this browser hides them. There is no login
+flow and no session screen. Login and Sessions stay hidden.
 
 ## Requirements
 
@@ -175,8 +180,10 @@ use the unprefixed `/api/v1` path.
   refreshing label and previous data. Failures keep that view with an explicit error and retry.
   Focus, board scroll, and pane width are preserved. The panel uses the same stale-response and
   back/forward protections as other detail pages.
-- Files and Skills are optional. Capability discovery is read once per relevant screen. Explicitly
-  disabled features show an unavailable state and make no resource requests. Failed or malformed
+- Files and Skills are optional. Capability discovery is fetched when a capability-gated screen
+  opens, and again when returning to one or retrying, so a changed server is picked up rather
+  than assumed for the session. Explicitly disabled features show an unavailable state and
+  make no resource requests. Failed or malformed
   discovery means unknown, not disabled; unknown allows a careful read-only attempt and retry.
 - Timeline uses `GET /api/v1/activity` with server limit/offset and supports all five stored action
   filters: created, updated, deleted, read, and queried. `activity_stream: false` disables new
@@ -227,7 +234,7 @@ use the unprefixed `/api/v1` path.
 - Strict TypeScript, safe text rendering, and request cancellation are enabled.
 - Authentication is not implemented. If the instance reports that auth is enabled, the app
   stops loading records and explains why.
-- There is no persistent cache, offline mode, write operation, voice interaction, live SSE,
+- There is no persistent cache, offline mode, voice interaction, live SSE,
   file preview/download, or full-record graph preload.
 - Tag and obsolete memory list filters remain out of scope; sorting and filtering from #214 (except
   tags and `include_obsolete`) are available when the connected Forgetful instance supports them.

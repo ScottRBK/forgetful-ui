@@ -247,6 +247,23 @@ export function EntitiesIcon({ className = 'h-4 w-4' }: IconProps) {
   )
 }
 
+export function SessionsIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M4.6 6.2A8.5 8.5 0 1 1 4 13" />
+      <path d="M4 4v5h5" />
+      <path d="M12 8v4.5l3 2" />
+    </svg>
+  )
+}
+
 export function TimelineIcon({ className = 'h-4 w-4' }: IconProps) {
   return (
     <svg

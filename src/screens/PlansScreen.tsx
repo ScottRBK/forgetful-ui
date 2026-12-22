@@ -5,11 +5,22 @@ import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
+import { PlanCreateForm, PlanDelete, PlanEditor } from '../components/PlanWrite'
 import { ProjectSelectView } from '../components/ProjectSelect'
+import {
+  TaskClaim,
+  TaskCreateForm,
+  TaskDelete,
+  TaskDependencies,
+  TaskEditor,
+  TaskTransition,
+} from '../components/TaskWrite'
 import { type ApiDataState, useApiData } from '../hooks/useApiData'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
+import { useIdTitles } from '../hooks/useIdTitles'
 import { useProjectOptions } from '../hooks/useProjectOptions'
 import { useResizablePane } from '../hooks/useResizablePane'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
 import {
   collectResourcePages,
@@ -134,11 +145,17 @@ function TaskDetailContent({
   state,
   planId,
   retry,
+  writesAdvertised = false,
 }: {
   state: ApiDataState<TaskDetailRecord>
   planId: number
   retry: () => void
+  writesAdvertised?: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [savedNotice, setSavedNotice] = useState<{ taskId: number; version?: number } | null>(null)
+  const dependencyIds = state.status === 'ready' ? (state.data.dependency_ids ?? []) : []
+  const dependencyTitles = useIdTitles('task', dependencyIds)
   if (state.status === 'loading' || state.status === 'idle') {
     return <p className="p-4 text-[12px] text-muted">Loading task…</p>
   }
@@ -186,11 +203,73 @@ function TaskDetailContent({
           {metCriteria}/{criteria.length} met
         </DetailField>
         <DetailField label="Dependencies">
-          {(task.dependency_ids ?? []).length > 0 ? (task.dependency_ids ?? []).join(', ') : 'None'}
+          {dependencyIds.length > 0 ? (
+            <ul className="flex flex-wrap gap-1.5">
+              {dependencyIds.map((id) => {
+                const title = dependencyTitles.get(id)
+                return (
+                  <li key={id} className="min-w-0">
+                    <span className="chip inline-block break-words bg-canvas text-muted">
+                      {title !== undefined ? (
+                        <>
+                          {title}{' '}
+                          <span aria-hidden="true" className="opacity-70">
+                            #{id}
+                          </span>
+                        </>
+                      ) : (
+                        id
+                      )}
+                    </span>
+                  </li>
+                )
+              })}
+            </ul>
+          ) : (
+            'None'
+          )}
         </DetailField>
         <DetailField label="Version">{task.version ?? '—'}</DetailField>
         <DetailField label="Updated">{formatDate(task.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          {savedNotice !== null && savedNotice.taskId === task.id && (
+            <p className="text-[11px] text-teal-ink" role="status">
+              Saved.
+            </p>
+          )}
+          <TaskEditor
+            task={task}
+            onSaved={(updated) => {
+              setSavedNotice({ taskId: updated.id, version: updated.version })
+              retry()
+            }}
+            onEdited={() => setSavedNotice(null)}
+            onWriteRefused={() => undefined}
+          />
+          <TaskClaim
+            key={`claim-${task.version ?? 'none'}`}
+            task={task}
+            onChanged={retry}
+            onSaved={(updated) => setSavedNotice({ taskId: updated.id, version: updated.version })}
+            onWriteRefused={() => undefined}
+          />
+          <TaskTransition
+            key={task.version ?? 'none'}
+            task={task}
+            onChanged={retry}
+            onSaved={(updated) => setSavedNotice({ taskId: updated.id, version: updated.version })}
+            onWriteRefused={() => undefined}
+          />
+          <TaskDependencies task={task} onChanged={retry} onWriteRefused={() => undefined} />
+          <TaskDelete
+            task={task}
+            onDeleted={() => navigate(plansHref({ planId }))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
       {criteria.length > 0 && (
         <div className="mt-4">
           <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted">
@@ -221,13 +300,17 @@ function PlanBoard({
   canRead,
   unknownPlanning,
   retryCapabilities,
+  writesAdvertised = false,
 }: {
   route: PlansRoute
   planId: number
   canRead: boolean
   unknownPlanning: boolean
   retryCapabilities: () => void
+  writesAdvertised?: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const [planToken, setPlanToken] = useState(0)
   const [dataToken, setDataToken] = useState(0)
   const [refreshing, setRefreshing] = useState(false)
@@ -510,6 +593,11 @@ function PlanBoard({
                 {refreshing ? 'Refreshing board…' : 'Refreshing plan…'}
               </span>
             )}
+            {writeMode && !showCreate && (
+              <button type="button" className="btn-secondary" onClick={() => setShowCreate(true)}>
+                New task
+              </button>
+            )}
             <button
               type="button"
               onClick={refresh}
@@ -520,6 +608,17 @@ function PlanBoard({
             </button>
           </div>
         </div>
+
+        {writeMode && showCreate && (
+          <TaskCreateForm
+            planId={planId}
+            onCreated={() => {
+              setShowCreate(false)
+              refresh()
+            }}
+            onWriteRefused={() => undefined}
+          />
+        )}
 
         {planError && (
           <ErrorPanel
@@ -547,6 +646,17 @@ function PlanBoard({
               Retry project name
             </button>
           </p>
+        )}
+
+        {writeMode && (
+          <div className="mt-3 space-y-3">
+            <PlanEditor plan={planRecord} onSaved={refresh} onWriteRefused={() => undefined} />
+            <PlanDelete
+              plan={planRecord}
+              onDeleted={() => navigate(plansHref({}))}
+              onWriteRefused={() => undefined}
+            />
+          </div>
         )}
 
         <a
@@ -683,7 +793,12 @@ function PlanBoard({
               <TaskDetailContent
                 state={taskDetail.state}
                 planId={planId}
-                retry={taskDetail.retry}
+                retry={() => {
+                  refresh()
+                  tasks.retry()
+                  taskDetail.retry()
+                }}
+                writesAdvertised={writesAdvertised}
               />
             </aside>
           </>
@@ -698,12 +813,16 @@ function PlansList({
   canRead,
   unknownPlanning,
   retryCapabilities,
+  writesAdvertised = false,
 }: {
   route: PlansRoute
   canRead: boolean
   unknownPlanning: boolean
   retryCapabilities: () => void
+  writesAdvertised?: boolean
 }) {
+  const writeModeList = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const projectsQuery = useProjectOptions(canRead)
   const projects = projectsQuery.state.status === 'ready' ? projectsQuery.state.data.projects : []
   const projectNameFor = (projectId: number): string =>
@@ -747,7 +866,20 @@ function PlansList({
           {list.state.status === 'ready' && (
             <span className="text-[10px] text-muted">{list.state.data.total} total</span>
           )}
+          {writeModeList && !showCreate && (
+            <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
+              New plan
+            </button>
+          )}
         </div>
+        {writeModeList && showCreate && (
+          <div className="border-b border-line px-3 py-2.5">
+            <PlanCreateForm
+              onCreated={(result) => navigate(plansHref({ planId: result.id }))}
+              onWriteRefused={() => undefined}
+            />
+          </div>
+        )}
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
           <ProjectSelectView
             value={route.projectId}
@@ -856,10 +988,12 @@ export default function PlansScreen({
   route,
   capabilities,
   retryCapabilities,
+  writesAdvertised = false,
 }: {
   route: PlansRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
+  writesAdvertised?: boolean
 }) {
   const planning = featureState(capabilities, 'planning')
   const canRead = planning === 'enabled' || planning === 'unknown'
@@ -890,6 +1024,7 @@ export default function PlansScreen({
         canRead={canRead}
         unknownPlanning={unknownPlanning}
         retryCapabilities={retryCapabilities}
+        writesAdvertised={writesAdvertised}
       />
     )
   }
@@ -900,6 +1035,7 @@ export default function PlansScreen({
       canRead={canRead}
       unknownPlanning={unknownPlanning}
       retryCapabilities={retryCapabilities}
+      writesAdvertised={writesAdvertised}
     />
   )
 }
