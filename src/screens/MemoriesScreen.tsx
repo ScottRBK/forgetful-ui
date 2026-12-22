@@ -977,6 +977,7 @@ export function MemoriesScreen({
               </label>
               <input
                 id="memory-search"
+                data-shortcut-search=""
                 aria-label="Search memories"
                 value={searchInput}
                 onChange={(event) => setSearchInput(event.target.value)}

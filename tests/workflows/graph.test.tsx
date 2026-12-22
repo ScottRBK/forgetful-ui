@@ -11,7 +11,7 @@ import {
 } from '../helpers/fetchStub'
 import { memory, project, subgraph } from '../helpers/synthetic'
 
-// jsdom has no ResizeObserver; the canvas only observes its container.
+// jsdom has no ResizeObserver; workflow tests mock the canvas or never need dimensions.
 beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
