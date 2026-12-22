@@ -31,6 +31,9 @@ import {
 import type { PlansRoute } from '../router'
 import { memoriesHref, navigate, plansHref, projectsHref } from '../router'
 
+/** Cross-plan warning variant: 'b' (default) drops plan ids from the copy; 'a' keeps the numbers and states the limit plainly. Switch by changing this one line. */
+const CROSS_PLAN_WARNING_VARIANT: 'a' | 'b' = 'b'
+
 const TASK_STATES = [
   { value: 'todo', label: 'To do' },
   { value: 'doing', label: 'Doing' },
@@ -156,6 +159,9 @@ function TaskDetailContent({
   const [savedNotice, setSavedNotice] = useState<{ taskId: number; version?: number } | null>(null)
   const dependencyIds = state.status === 'ready' ? (state.data.dependency_ids ?? []) : []
   const dependencyTitles = useIdTitles('task', dependencyIds)
+  const crossPlanTaskId =
+    state.status === 'ready' && state.data.plan_id !== planId ? state.data.id : null
+  const crossPlanTitles = useIdTitles('task', crossPlanTaskId === null ? [] : [crossPlanTaskId])
   if (state.status === 'loading' || state.status === 'idle') {
     return <p className="p-4 text-[12px] text-muted">Loading task…</p>
   }
@@ -171,11 +177,35 @@ function TaskDetailContent({
   }
   const task = state.data
   if (task.plan_id !== planId) {
+    const resolvedTitle = crossPlanTitles.get(task.id)
+    const titleText = resolvedTitle !== undefined && resolvedTitle !== '' ? resolvedTitle : null
     return (
       <EmptyPanel title="Task not in this plan">
-        <p>
-          Task #{task.id} belongs to plan #{task.plan_id}, not the selected plan #{planId}.
-        </p>
+        {CROSS_PLAN_WARNING_VARIANT === 'a' ? (
+          <p>
+            Task #{task.id}
+            {titleText !== null ? <> &ldquo;{titleText}&rdquo;</> : null} belongs to plan #
+            {task.plan_id}, not the selected plan #{planId}. Plans have no title lookup, so they are
+            named by number.
+          </p>
+        ) : (
+          <p>
+            {titleText !== null ? (
+              <>
+                &ldquo;{titleText}&rdquo; (#{task.id}) belongs to another plan, not the one you
+                selected.{' '}
+              </>
+            ) : (
+              <>Task #{task.id} belongs to another plan, not the one you selected. </>
+            )}
+            <a
+              href={plansHref({ planId: task.plan_id, taskId: task.id })}
+              className="font-medium text-teal hover:underline"
+            >
+              Open this task in its plan
+            </a>
+          </p>
+        )}
         <p className="mt-1">The task was not displayed under this plan.</p>
       </EmptyPanel>
     )

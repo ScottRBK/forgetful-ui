@@ -2605,7 +2605,11 @@ test('task detail from another plan is not shown as a child of the selected plan
   })
 
   await page.goto('/#/plans/55?task=77')
-  await expect(page.getByText(/belongs to plan #999/)).toBeVisible()
+  await expect(page.getByText(/belongs to another plan/)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Open this task in its plan' })).toHaveAttribute(
+    'href',
+    '#/plans/999?task=77',
+  )
   await expect(page.getByRole('main').getByText('Plan #55', { exact: true })).toBeVisible()
   await expect(page.getByText('Synthetic task description.')).toHaveCount(0)
   await expect(page.getByText('Synthetic criterion one')).toHaveCount(0)
