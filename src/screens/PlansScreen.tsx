@@ -5,6 +5,7 @@ import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
+import PlanDependencyGraph from '../components/PlanDependencyGraph'
 import { PlanCreateForm, PlanDelete, PlanEditor } from '../components/PlanWrite'
 import { ProjectSelectView } from '../components/ProjectSelect'
 import {
@@ -22,6 +23,7 @@ import { useProjectOptions } from '../hooks/useProjectOptions'
 import { useResizablePane } from '../hooks/useResizablePane'
 import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
+import { downstreamDependentIds } from '../lib/planDependencyGraph'
 import {
   collectResourcePages,
   RESOURCE_PAGE_SIZE,
@@ -76,6 +78,7 @@ function TaskCard({
         page: route.page,
         projectId: route.projectId,
         status: route.status,
+        view: route.view,
       })}
       data-task-id={task.id}
       aria-current={selected ? 'true' : undefined}
@@ -144,21 +147,68 @@ function TaskColumn({
   )
 }
 
+function TaskDependencyChips({
+  taskIds,
+  planId,
+  route,
+  tasksById,
+}: {
+  taskIds: number[]
+  planId: number
+  route: PlansRoute
+  tasksById: Map<number, TaskSummaryRecord>
+}) {
+  return (
+    <ul className="flex flex-wrap gap-1.5">
+      {taskIds.map((depId) => {
+        const summary = tasksById.get(depId)
+        const chipLabel = summary ? `${summary.title} (${summary.state ?? 'unknown'})` : `#${depId}`
+        if (!summary) {
+          return (
+            <li key={depId}>
+              <span className="chip bg-canvas text-ink-soft">{chipLabel}</span>
+            </li>
+          )
+        }
+        return (
+          <li key={depId}>
+            <a
+              href={plansHref({
+                planId,
+                taskId: depId,
+                page: route.page,
+                projectId: route.projectId,
+                status: route.status,
+                view: route.view,
+              })}
+              className="chip bg-canvas text-ink-soft hover:border-line-strong"
+            >
+              {chipLabel}
+            </a>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 function TaskDetailContent({
   state,
   planId,
+  route,
+  taskSummaries,
   retry,
   writesAdvertised = false,
 }: {
   state: ApiDataState<TaskDetailRecord>
   planId: number
+  route: PlansRoute
+  taskSummaries: TaskSummaryRecord[]
   retry: () => void
   writesAdvertised?: boolean
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const [savedNotice, setSavedNotice] = useState<{ taskId: number; version?: number } | null>(null)
-  const dependencyIds = state.status === 'ready' ? (state.data.dependency_ids ?? []) : []
-  const dependencyTitles = useIdTitles('task', dependencyIds)
   const crossPlanTaskId =
     state.status === 'ready' && state.data.plan_id !== planId ? state.data.id : null
   const crossPlanTitles = useIdTitles('task', crossPlanTaskId === null ? [] : [crossPlanTaskId])
@@ -212,6 +262,9 @@ function TaskDetailContent({
   }
   const criteria = task.criteria ?? []
   const metCriteria = criteria.filter((criterion) => criterion.met).length
+  const tasksById = new Map(taskSummaries.map((summary) => [summary.id, summary]))
+  const dependencyIds = task.dependency_ids ?? []
+  const blocksIds = downstreamDependentIds(taskSummaries, task.id)
   return (
     <div className="p-4">
       <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted">
@@ -233,32 +286,27 @@ function TaskDetailContent({
           {metCriteria}/{criteria.length} met
         </DetailField>
         <DetailField label="Dependencies">
-          {dependencyIds.length > 0 ? (
-            <ul className="flex flex-wrap gap-1.5">
-              {dependencyIds.map((id) => {
-                const title = dependencyTitles.get(id)
-                return (
-                  <li key={id} className="min-w-0">
-                    <span className="chip inline-block break-words bg-canvas text-muted">
-                      {title !== undefined ? (
-                        <>
-                          {title}{' '}
-                          <span aria-hidden="true" className="opacity-70">
-                            #{id}
-                          </span>
-                        </>
-                      ) : (
-                        id
-                      )}
-                    </span>
-                  </li>
-                )
-              })}
-            </ul>
-          ) : (
+          {dependencyIds.length === 0 ? (
             'None'
+          ) : (
+            <TaskDependencyChips
+              taskIds={dependencyIds}
+              planId={planId}
+              route={route}
+              tasksById={tasksById}
+            />
           )}
         </DetailField>
+        {blocksIds.length > 0 && (
+          <DetailField label="Blocks">
+            <TaskDependencyChips
+              taskIds={blocksIds}
+              planId={planId}
+              route={route}
+              tasksById={tasksById}
+            />
+          </DetailField>
+        )}
         <DetailField label="Version">{task.version ?? '—'}</DetailField>
         <DetailField label="Updated">{formatDate(task.updated_at)}</DetailField>
       </dl>
@@ -350,6 +398,7 @@ function PlanBoard({
   const sawDataLoading = useRef(false)
   const boardRef = useRef<HTMLElement | null>(null)
   const detailRef = useRef<HTMLElement | null>(null)
+  const [isNarrowViewport, setIsNarrowViewport] = useState(false)
   const previousTaskId = useRef<number | null>(null)
   const previousPlanId = useRef(planId)
   const pendingTaskFocus = useRef<number | null>(null)
@@ -475,6 +524,15 @@ function PlanBoard({
   }, [hasTask, pane.setExpanded])
 
   useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia('(max-width: 1023px)')
+    const syncNarrow = () => setIsNarrowViewport(media.matches)
+    syncNarrow()
+    media.addEventListener('change', syncNarrow)
+    return () => media.removeEventListener('change', syncNarrow)
+  }, [])
+
+  useEffect(() => {
     const isNarrow =
       typeof window.matchMedia === 'function' && window.matchMedia('(max-width: 1023px)').matches
     const planChanged = previousPlanId.current !== planId
@@ -541,11 +599,30 @@ function PlanBoard({
     projectId: route.projectId,
     status: route.status,
   })
-  const backToBoard = plansHref({
+  const workspaceTaskId = isNarrowViewport ? null : route.taskId
+  const backToWorkspace = plansHref({
     planId,
     page: route.page,
     projectId: route.projectId,
     status: route.status,
+    view: route.view,
+  })
+  const backToWorkspaceLabel = route.view === 'deps' ? 'Back to dependencies' : 'Back to board'
+  const depsViewHref = plansHref({
+    planId,
+    taskId: workspaceTaskId,
+    page: route.page,
+    projectId: route.projectId,
+    status: route.status,
+    view: 'deps',
+  })
+  const boardViewHref = plansHref({
+    planId,
+    taskId: workspaceTaskId,
+    page: route.page,
+    projectId: route.projectId,
+    status: route.status,
+    view: 'board',
   })
 
   if (planForView === null) {
@@ -618,6 +695,31 @@ function PlanBoard({
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <fieldset className="mt-3 inline-flex overflow-hidden rounded border border-line p-0">
+              <legend className="sr-only">Plan view</legend>
+              <a
+                href={boardViewHref}
+                data-plan-view="board"
+                aria-current={route.view === 'board' ? 'true' : undefined}
+                className={`
+              px-3 py-1.5 text-[11px] font-medium
+              ${route.view === 'board' ? 'bg-teal-soft text-teal-ink' : 'bg-panel text-ink-soft'}
+            `}
+              >
+                Board
+              </a>
+              <a
+                href={depsViewHref}
+                data-plan-view="deps"
+                aria-current={route.view === 'deps' ? 'true' : undefined}
+                className={`
+              border-l border-line px-3 py-1.5 text-[11px] font-medium
+              ${route.view === 'deps' ? 'bg-teal-soft text-teal-ink' : 'bg-panel text-ink-soft'}
+            `}
+              >
+                Dependencies
+              </a>
+            </fieldset>
             {(refreshing || planRefreshing) && (
               <span role="status" className="text-[10px] text-muted">
                 {refreshing ? 'Refreshing board…' : 'Refreshing plan…'}
@@ -729,12 +831,12 @@ function PlanBoard({
           ref={boardRef}
           tabIndex={-1}
           data-plan-board
-          aria-label="Task board"
+          aria-label={route.view === 'deps' ? 'Task dependencies' : 'Task board'}
           className="plan-board-area panel-raised min-w-0 overflow-hidden"
         >
           <div className="flex items-center justify-between border-b border-line px-3 py-2">
             <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Task board
+              {route.view === 'deps' ? 'Dependency graph' : 'Task board'}
             </p>
             {taskData && <span className="text-[10px] text-muted">{taskData.total} total</span>}
           </div>
@@ -762,20 +864,29 @@ function PlanBoard({
                   onRetry={tasks.retry}
                 />
               )}
-              <div data-board-scroll className="plan-board-scroll">
-                <div className="plan-board-columns">
-                  {TASK_STATES.map((taskState) => (
-                    <TaskColumn
-                      key={taskState.value}
-                      state={taskState.value}
-                      label={taskState.label}
-                      tasks={taskSummaries.filter((task) => task.state === taskState.value)}
-                      planId={planId}
-                      route={route}
-                    />
-                  ))}
+              {route.view === 'deps' ? (
+                <PlanDependencyGraph
+                  tasks={taskSummaries}
+                  planId={planId}
+                  route={route}
+                  selectedTaskId={taskId}
+                />
+              ) : (
+                <div data-board-scroll className="plan-board-scroll">
+                  <div className="plan-board-columns">
+                    {TASK_STATES.map((taskState) => (
+                      <TaskColumn
+                        key={taskState.value}
+                        state={taskState.value}
+                        label={taskState.label}
+                        tasks={taskSummaries.filter((task) => task.state === taskState.value)}
+                        planId={planId}
+                        route={route}
+                      />
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
             </>
           )}
         </section>
@@ -807,8 +918,8 @@ function PlanBoard({
                   Task detail
                 </p>
                 <div className="flex items-center gap-1.5">
-                  <a href={backToBoard} className="btn-compact">
-                    Back to board
+                  <a href={backToWorkspace} className="btn-compact">
+                    {backToWorkspaceLabel}
                   </a>
                   <button
                     type="button"
@@ -829,6 +940,8 @@ function PlanBoard({
                   taskDetail.retry()
                 }}
                 writesAdvertised={writesAdvertised}
+                route={route}
+                taskSummaries={taskSummaries}
               />
             </aside>
           </>
