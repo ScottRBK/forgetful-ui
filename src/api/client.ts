@@ -410,6 +410,12 @@ export function getGraphOverview(
     projectId: number | null
     limit: number
     offset: number
+    /**
+     * Memory links whose endpoints sit on different overview pages. On by
+     * default, as the overview always requested it; the graph control
+     * cluster can turn it off, which the shared URL records.
+     */
+    crossPageEdges?: boolean
   },
   signal?: AbortSignal,
 ): Promise<GraphOverviewResponse> {
@@ -421,6 +427,7 @@ export function getGraphOverview(
       offset: params.offset,
       sort_by: 'created_at',
       sort_order: 'asc',
+      cross_page_edges: params.crossPageEdges === false ? 'false' : 'true',
     }),
     signal,
   )
