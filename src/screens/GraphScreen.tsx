@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ApiError, getGraphOverview, getNodeDetail, getSubgraph, isAbortError } from '../api/client'
 import type {
   GraphNodeRecord,
@@ -68,6 +68,7 @@ function graphRouteHref(
     hiddenNodeTypes?: GraphNodeType[]
     hiddenEdgeGroups?: readonly EdgeGroupId[]
     projectId?: number | null
+    crossPageEdges?: boolean
   } = {},
 ): string {
   return graphHref({
@@ -78,6 +79,7 @@ function graphRouteHref(
     nodeTypes: overrides.nodeTypes ?? route.nodeTypes,
     hiddenNodeTypes: overrides.hiddenNodeTypes ?? route.hiddenNodeTypes,
     hiddenEdgeGroups: overrides.hiddenEdgeGroups ?? route.hiddenEdgeGroups,
+    crossPageEdges: overrides.crossPageEdges ?? route.crossPageEdges,
     ...memoryQueryContext(route),
   })
 }
@@ -433,6 +435,7 @@ interface OverviewData {
   pages: number
   maxEntityCount: number
   truncatedCollections: string[] | null
+  crossPageEdges: boolean
 }
 
 interface OverviewProgress {
@@ -454,6 +457,7 @@ async function loadGraphOverview(
   projectId: number | null,
   signal: AbortSignal,
   onProgress: (progress: OverviewProgress) => void,
+  options: { crossPageEdges: boolean },
 ): Promise<OverviewData> {
   const nodeMap = new Map<string, GraphNodeRecord>()
   const edgeMap = new Map<string, SubgraphEdge>()
@@ -466,7 +470,13 @@ async function loadGraphOverview(
 
   for (;;) {
     const response = await getGraphOverview(
-      { nodeTypes, projectId, limit: OVERVIEW_PAGE_SIZE, offset },
+      {
+        nodeTypes,
+        projectId,
+        limit: OVERVIEW_PAGE_SIZE,
+        offset,
+        crossPageEdges: options.crossPageEdges,
+      },
       signal,
     )
     if (
@@ -548,6 +558,7 @@ async function loadGraphOverview(
     pages,
     maxEntityCount,
     truncatedCollections,
+    crossPageEdges: options.crossPageEdges,
   }
 }
 
@@ -723,6 +734,35 @@ function typeDisabledReason(
   return null
 }
 
+/** The cross-page links control, kept on the canvas panel in both graph modes. The choice lives in the URL, so a shared link reproduces the exact view. Cross-page links are on unless the shared link turned them off. */
+function GraphControlCluster({
+  crossPageEdges,
+  onCrossPageEdgesChange,
+}: {
+  crossPageEdges: boolean
+  onCrossPageEdgesChange: (enabled: boolean) => void
+}) {
+  const helpId = useId()
+  return (
+    <div className="flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-sidebar-line px-3 py-2">
+      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-200">
+        <input
+          type="checkbox"
+          className="accent-teal"
+          checked={crossPageEdges}
+          onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
+          aria-label="Cross-page links"
+          aria-describedby={helpId}
+        />
+        Cross-page links
+      </label>
+      <p id={helpId} className="basis-full text-[10px] leading-relaxed text-slate-400">
+        Cross-page links include memory links whose endpoints are on different overview pages.
+      </p>
+    </div>
+  )
+}
+
 function GraphViewBody({
   nodes,
   edges,
@@ -736,6 +776,8 @@ function GraphViewBody({
   hiddenEdgeGroups,
   onToggleEdgeGroup,
   writesAdvertised,
+  crossPageEdges,
+  onCrossPageEdgesChange,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -749,6 +791,8 @@ function GraphViewBody({
   hiddenEdgeGroups: readonly EdgeGroupId[]
   onToggleEdgeGroup: (group: EdgeGroupId, visible: boolean) => void
   writesAdvertised: boolean
+  crossPageEdges: boolean
+  onCrossPageEdgesChange: (enabled: boolean) => void
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const [lockedForId, setLockedForId] = useState<number | null>(null)
@@ -781,6 +825,10 @@ function GraphViewBody({
   return (
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
       <section className="graph-panel">
+        <GraphControlCluster
+          crossPageEdges={crossPageEdges}
+          onCrossPageEdgesChange={onCrossPageEdgesChange}
+        />
         <div className="h-[420px] sm:h-[500px] lg:h-[calc(100dvh-280px)] lg:min-h-[420px]">
           <Suspense
             fallback={
@@ -1011,12 +1059,18 @@ function OverviewGraphView({
       pages: 0,
     }
     setOverviewState({ status: 'loading', ...latestProgress })
-    loadGraphOverview(effectiveTypes, route.projectId, controller.signal, (progress) => {
-      latestProgress = progress
-      if (active && !controller.signal.aborted) {
-        setOverviewState({ status: 'loading', ...progress })
-      }
-    })
+    loadGraphOverview(
+      effectiveTypes,
+      route.projectId,
+      controller.signal,
+      (progress) => {
+        latestProgress = progress
+        if (active && !controller.signal.aborted) {
+          setOverviewState({ status: 'loading', ...progress })
+        }
+      },
+      { crossPageEdges: route.crossPageEdges },
+    )
       .then((data) => {
         if (!active || controller.signal.aborted) return
         setOverviewState({ status: 'ready', data })
@@ -1033,7 +1087,7 @@ function OverviewGraphView({
       active = false
       controller.abort()
     }
-  }, [route.projectId, typeKey, refreshToken, capabilityResolved])
+  }, [route.projectId, typeKey, refreshToken, capabilityResolved, route.crossPageEdges])
 
   const rawData = overviewState.status === 'ready' ? overviewState.data : null
   const scoped = useMemo(
@@ -1098,6 +1152,7 @@ function OverviewGraphView({
     projectId?: number | null
     hiddenNodeTypes?: GraphNodeType[]
     hiddenEdgeGroups?: readonly EdgeGroupId[]
+    crossPageEdges?: boolean
   }): void {
     navigate(
       graphRouteHref(route, {
@@ -1111,6 +1166,7 @@ function OverviewGraphView({
           params.hiddenEdgeGroups === undefined
             ? route.hiddenEdgeGroups
             : normalizeHiddenEdgeGroups(params.hiddenEdgeGroups),
+        crossPageEdges: params.crossPageEdges ?? route.crossPageEdges,
       }),
     )
   }
@@ -1268,6 +1324,11 @@ function OverviewGraphView({
             {capNoticeText(shownTruncatedCollections)}
           </p>
         )}
+        {!route.crossPageEdges && (
+          <p className="mt-1 text-[10px] text-muted">
+            Cross-page links are off, so links between pages are not shown.
+          </p>
+        )}
         {capabilities.status === 'unknown' && (
           <p className="mt-1 text-[10px] text-warn-ink">
             Optional feature status is unknown. Optional node types remain available.{' '}
@@ -1325,6 +1386,8 @@ function OverviewGraphView({
             hiddenEdgeGroups={route.hiddenEdgeGroups}
             onToggleEdgeGroup={toggleEdgeGroup}
             writesAdvertised={writesAdvertised}
+            crossPageEdges={route.crossPageEdges}
+            onCrossPageEdgesChange={(enabled) => updateRoute({ crossPageEdges: enabled })}
             focusHref={(node) => {
               const focus = parseGraphNodeId(node.id)
               if (focus === null) return null
@@ -1621,6 +1684,10 @@ function FocusedGraphView({
             hiddenEdgeGroups={route.hiddenEdgeGroups}
             onToggleEdgeGroup={toggleEdgeGroup}
             writesAdvertised={writesAdvertised}
+            crossPageEdges={route.crossPageEdges}
+            onCrossPageEdgesChange={(enabled) =>
+              navigate(graphRouteHref(route, { crossPageEdges: enabled }))
+            }
           />
         </>
       )}

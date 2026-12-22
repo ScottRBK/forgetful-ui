@@ -531,6 +531,271 @@ describe('Graph overview route', () => {
     expect(screen.queryByText(/Forgetful #221/)).not.toBeInTheDocument()
   })
 
+  it('requests cross-page edges on every overview page', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=memory')
+    const fetchStub = installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: (request) => {
+          const offset = Number(request.url.searchParams.get('offset') ?? '0')
+          const id = offset + 1
+          return jsonResponse({
+            nodes: [
+              {
+                id: `memory_${id}`,
+                type: 'memory',
+                label: `Memory ${id}`,
+                data: { id, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 2,
+              offset,
+              limit: 100,
+              has_more: offset === 0,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          })
+        },
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/2 memories/)).toBeInTheDocument()
+    const graphRequests = fetchStub.requests.filter(
+      (request) => request.url.pathname === '/api/v1/graph',
+    )
+    expect(graphRequests.map((request) => request.url.searchParams.get('offset'))).toEqual([
+      '0',
+      '1',
+    ])
+    for (const request of graphRequests) {
+      expect(request.url.searchParams.get('cross_page_edges')).toBe('true')
+    }
+  })
+
+  it('shows a memory link whose endpoints are on different pages when the server sends it', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=memory')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        // Server-faithful stub: like the real endpoint, the cross-page edge is
+        // emitted (incident to this page) only when cross_page_edges=true.
+        match: '/api/v1/graph',
+        handler: (request) => {
+          const offset = Number(request.url.searchParams.get('offset') ?? '0')
+          const id = offset + 1
+          const crossPage =
+            request.url.searchParams.get('cross_page_edges') === 'true' && offset === 1
+          return jsonResponse({
+            nodes: [
+              {
+                id: `memory_${id}`,
+                type: 'memory',
+                label: `Memory ${id}`,
+                data: { id, importance: 5 },
+              },
+            ],
+            edges: crossPage
+              ? [
+                  {
+                    id: 'memory_1_memory_2',
+                    source: 'memory_1',
+                    target: 'memory_2',
+                    type: 'memory_link',
+                  },
+                ]
+              : [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 2,
+              offset,
+              limit: 100,
+              has_more: offset === 0,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: crossPage ? 1 : 0,
+            },
+          })
+        },
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/2 memories/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 edge/)).toBeInTheDocument()
+  })
+
+  it('sends cross_page_edges=false and says links are page-scoped when the shared link turned them off', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=memory&cross=0')
+    const fetchStub = installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'memory_1',
+                type: 'memory',
+                label: 'Memory 1',
+                data: { id: 1, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/1 memory/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Cross-page links are off, so links between pages are not shown/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Cross-page links' })).not.toBeChecked()
+    const graphRequests = fetchStub.requests.filter(
+      (request) => request.url.pathname === '/api/v1/graph',
+    )
+    expect(graphRequests.length).toBeGreaterThan(0)
+    for (const request of graphRequests) {
+      expect(request.url.searchParams.get('cross_page_edges')).toBe('false')
+    }
+  })
+
+  it('turning Cross-page links off writes cross=0 to the URL and stops requesting them', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=memory')
+    const fetchStub = installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'memory_1',
+                type: 'memory',
+                label: 'Memory 1',
+                data: { id: 1, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/1 memory/)).toBeInTheDocument()
+    const toggle = screen.getByRole('checkbox', { name: 'Cross-page links' })
+    expect(toggle).toBeChecked()
+    const user = userEvent.setup()
+    await user.click(toggle)
+    await waitFor(() => {
+      expect(window.location.hash).toContain('cross=0')
+    })
+    await waitFor(() => {
+      expect(
+        fetchStub.requests.some(
+          (request) =>
+            request.url.pathname === '/api/v1/graph' &&
+            request.url.searchParams.get('cross_page_edges') === 'false',
+        ),
+      ).toBe(true)
+    })
+  })
+
   it('focuses an entity node from the overview', async () => {
     window.history.replaceState(null, '', '/#/graph?types=entity')
     const fetcher = installFetchStub([
