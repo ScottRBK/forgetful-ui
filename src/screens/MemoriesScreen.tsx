@@ -5,42 +5,24 @@ import {
   getMemory,
   isAbortError,
   listMemories,
-  type MemoryCreateResult,
-  type PluginWarning,
   SEMANTIC_SEARCH_K,
   searchMemoriesSemantic,
 } from '../api/client'
-import type {
-  LinkedMemoryRecord,
-  MemoryRecord,
-  MemorySearchScore,
-  ProjectRecord,
-} from '../api/types'
-import { EmptyPanel, ErrorPanel, LoadingRows } from '../components/Feedback'
-import { ArrowLeftIcon, ArrowRightIcon, ExternalIcon, RefreshIcon } from '../components/Icons'
-import IdTitleList from '../components/IdTitleList'
-import { MemoryArchive } from '../components/MemoryArchive'
-import { MemoryCreate } from '../components/MemoryCreate'
-import { MemoryEditor } from '../components/MemoryEditor'
-import { MemoryLinks } from '../components/MemoryLinks'
-import { PluginWarnings } from '../components/WriteFeedback'
 import { useProjectOptions } from '../hooks/useProjectOptions'
 import { useResizablePane } from '../hooks/useResizablePane'
 import { useWriteMode } from '../hooks/useWriteMode'
-import { formatDate, formatShortDate, pluralMemories, safeHttpUrl } from '../lib/format'
 import { clearIdTitleCache } from '../lib/idTitles'
-import {
-  datetimeLocalValueToIso,
-  hasActiveMemoryFilters,
-  isoToDatetimeLocalValue,
-} from '../lib/memoryFilters'
-import { pageItems } from '../lib/pagination'
+import { datetimeLocalValueToIso, isoToDatetimeLocalValue } from '../lib/memoryFilters'
 import { orderMemoriesBySemanticScores, semanticScoreById } from '../lib/semanticSearch'
 import type { MemoryRoute, MemorySearchMode, MemorySortBy } from '../router'
-import { graphHref, memoriesHref, navigate, replaceNavigate } from '../router'
+import { memoriesHref, navigate, replaceNavigate } from '../router'
 
-import { DetailPane, type DetailState, errorMessage } from './memories/detail'
-import { type ListState, PAGE_SIZE, SortHeader } from './memories/list'
+const PAGE_SIZE = 20
+
+import { pageItems } from '../lib/pagination'
+import type { RecordCreatedHandler } from './graph/state'
+import { DetailPane, type DetailState, errorMessage, type ListState } from './memories/detail'
+import { MemoriesListPanel } from './memories/list'
 
 type SelectionContext = Pick<
   MemoryRoute,
@@ -59,9 +41,14 @@ type SelectionContext = Pick<
 export function MemoriesScreen({
   route,
   writesAdvertised,
+  onRecordCreated,
+  listOnly = false,
 }: {
   route: MemoryRoute
   writesAdvertised: boolean
+  onRecordCreated?: RecordCreatedHandler
+  /** Hosted in the graph's single left surface: list pane only. */
+  listOnly?: boolean
 }) {
   const [listState, setListState] = useState<ListState>({ status: 'loading' })
   const [detailState, setDetailState] = useState<DetailState>({ status: 'idle' })
@@ -376,15 +363,6 @@ export function MemoriesScreen({
     listState.memories.length === SEMANTIC_SEARCH_K
   const listNotice = listState.status === 'ready' ? listState.notice : null
   const semanticScoresById = useMemo(() => semanticScoreById(semanticScores), [semanticScores])
-  const semanticActive = route.mode === 'semantic'
-  const emptyState =
-    listState.status === 'ready' && listState.memories.length === 0
-      ? listState.total > 0
-        ? 'page-empty'
-        : hasActiveMemoryFilters(route)
-          ? 'filter-empty'
-          : 'instance-empty'
-      : null
 
   function queryContext() {
     return {
@@ -498,581 +476,99 @@ export function MemoriesScreen({
   return (
     <div
       ref={pane.layoutRef}
-      className={`memories-layout${effectiveExpanded ? ' is-expanded' : ''}`}
+      className={listOnly ? 'min-h-0' : `memories-layout${effectiveExpanded ? ' is-expanded' : ''}`}
       data-memories-layout
-      style={pane.layoutStyle}
+      style={listOnly ? undefined : pane.layoutStyle}
     >
-      <section ref={listRef} className="memories-list panel-raised min-w-0 overflow-hidden">
-        <div className="flex flex-col gap-2 border-b border-line px-3 py-3 sm:px-4">
-          <div className="flex flex-wrap items-center gap-2">
-            <label htmlFor="project-filter" className="sr-only">
-              Project filter
-            </label>
-            <select
-              id="project-filter"
-              aria-label="Project filter"
-              value={route.projectId ?? ''}
-              onChange={(event) => handleProjectChange(event.target.value)}
-              className="field"
-            >
-              <option value="">All projects</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-              {route.projectId !== null && !projectNames.has(route.projectId) && (
-                <option value={route.projectId}>Project {route.projectId}</option>
-              )}
-            </select>
+      <MemoriesListPanel
+        flush={listOnly}
+        route={route}
+        onRecordCreated={onRecordCreated}
+        projectOptions={projectOptions}
+        listState={listState}
+        searchInput={searchInput}
+        setSearchInput={setSearchInput}
+        searchModeInput={searchModeInput}
+        setSearchModeInput={setSearchModeInput}
+        updatedFromInput={updatedFromInput}
+        setUpdatedFromInput={setUpdatedFromInput}
+        updatedToInput={updatedToInput}
+        setUpdatedToInput={setUpdatedToInput}
+        rangeError={rangeError}
+        showCreate={showCreate}
+        setShowCreate={setShowCreate}
+        createWriteMode={createWriteMode}
+        total={total}
+        totalPages={totalPages}
+        pages={pages}
+        linkedMemories={linkedMemories}
+        semanticScoresById={semanticScoresById}
+        semanticTruncated={semanticTruncated}
+        semanticLimitReached={semanticLimitReached}
+        listNotice={listNotice}
+        projects={projects}
+        projectNames={projectNames}
+        writeNotice={writeNotice}
+        retry={retry}
+        listRef={listRef}
+        handleProjectChange={handleProjectChange}
+        handleImportanceMinChange={handleImportanceMinChange}
+        handleImportanceMaxChange={handleImportanceMaxChange}
+        readyMode={readyMode}
+        createRefused={createRefused}
+        setCreateRefused={setCreateRefused}
+        onSort={handleSort}
+        clearFiltersHref={clearFiltersHref}
+        applySearch={applySearch}
+        applyUpdatedRange={applyUpdatedRange}
+        setWriteNotice={setWriteNotice}
+      />
 
-            <label htmlFor="importance-min-filter" className="sr-only">
-              Minimum importance
-            </label>
-            <select
-              id="importance-min-filter"
-              aria-label="Minimum importance"
-              value={route.importanceMin ?? ''}
-              onChange={(event) => handleImportanceMinChange(event.target.value)}
-              className="field max-w-[150px]"
-            >
-              <option value="">Any importance</option>
-              {Array.from({ length: 10 }, (_, index) => index + 1).map((value) => (
-                <option key={value} value={value}>
-                  Importance {value}+
-                </option>
-              ))}
-            </select>
+      {!listOnly && (
+        <>
+          <div data-resize-handle {...pane.handleProps} className="detail-resize-handle">
+            <span className="detail-resize-grip" aria-hidden="true" />
+          </div>
 
-            <label htmlFor="importance-max-filter" className="sr-only">
-              Maximum importance
-            </label>
-            <select
-              id="importance-max-filter"
-              aria-label="Maximum importance"
-              value={route.importanceMax ?? ''}
-              onChange={(event) => handleImportanceMaxChange(event.target.value)}
-              className="field max-w-[150px]"
-            >
-              <option value="">Any ceiling</option>
-              {Array.from({ length: 10 }, (_, index) => index + 1).map((value) => (
-                <option key={value} value={value}>
-                  Up to {value}
-                </option>
-              ))}
-            </select>
-
-            {hasActiveMemoryFilters(route) && (
-              <a
-                href={clearFiltersHref()}
-                className="text-[11px] font-medium text-teal hover:underline"
-              >
-                Clear filters
-              </a>
-            )}
-
-            {projectOptions.state.status === 'error' && (
-              <span className="inline-flex items-center gap-1.5 text-[10px] text-copper">
-                <span title={projectOptions.state.message}>Project filter unavailable</span>
+          <aside
+            ref={detailRef}
+            id="memory-detail"
+            data-memory-detail
+            className={`memories-detail panel-raised min-w-0 overflow-hidden ${
+              effectiveExpanded ? '' : 'lg:sticky lg:top-4'
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+              <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+                Memory detail
+              </p>
+              {(route.memoryId !== null || effectiveExpanded) && (
                 <button
                   type="button"
-                  onClick={projectOptions.retry}
-                  className="font-medium text-teal"
-                  aria-label="Retry project options"
+                  onClick={() => pane.setExpanded((value) => !value)}
+                  className="btn-compact hidden lg:inline-flex"
+                  aria-pressed={effectiveExpanded}
                 >
-                  Retry
-                </button>
-              </span>
-            )}
-
-            <div className="ml-auto flex items-center gap-2">
-              <span className="hidden text-[11px] text-muted sm:inline">
-                {listState.status === 'ready' ? pluralMemories(total) : 'Loading'}
-              </span>
-              {(createWriteMode || createRefused) && (
-                <button
-                  type="button"
-                  onClick={() => setShowCreate((value) => !value)}
-                  aria-expanded={showCreate}
-                  className="btn-secondary"
-                >
-                  New memory
+                  {effectiveExpanded ? 'Restore detail' : 'Expand detail'}
                 </button>
               )}
-              <button
-                type="button"
-                onClick={retry}
-                aria-label="Refresh memories and detail"
-                title="Refresh memories and detail"
-                className="btn-secondary"
-              >
-                <RefreshIcon className="h-3.5 w-3.5" />
-                <span>Refresh all</span>
-              </button>
             </div>
-          </div>
-
-          <div className="flex flex-wrap items-end gap-2">
-            <form
-              className="flex min-w-0 flex-1 items-center gap-1.5 sm:max-w-md"
-              onSubmit={(event) => {
-                event.preventDefault()
-                applySearch()
+            <DetailPane
+              state={detailState}
+              projects={projects}
+              memoryId={route.memoryId}
+              route={route}
+              onRetry={retry}
+              onMemoryChanged={retry}
+              onWriteRefused={() => {
+                if (route.memoryId !== null) setRefusedId(route.memoryId)
               }}
-            >
-              <label htmlFor="memory-search" className="sr-only">
-                Search memories
-              </label>
-              <input
-                id="memory-search"
-                data-shortcut-search=""
-                aria-label="Search memories"
-                value={searchInput}
-                onChange={(event) => setSearchInput(event.target.value)}
-                placeholder="Search title, content, context"
-                className="field min-w-0 flex-1"
-              />
-              <label htmlFor="memory-search-mode" className="sr-only">
-                Search mode
-              </label>
-              <select
-                id="memory-search-mode"
-                aria-label="Search mode"
-                value={searchModeInput}
-                onChange={(event) =>
-                  setSearchModeInput(event.target.value === 'semantic' ? 'semantic' : 'substring')
-                }
-                className="field"
-              >
-                <option value="substring">Substring</option>
-                <option value="semantic">Semantic</option>
-              </select>
-              <button type="submit" aria-label="Apply search" className="btn-compact">
-                Apply
-              </button>
-            </form>
-
-            <form
-              className="flex flex-wrap items-end gap-1.5"
-              onSubmit={(event) => {
-                event.preventDefault()
-                applyUpdatedRange()
-              }}
-            >
-              <div>
-                <label
-                  htmlFor="updated-from-filter"
-                  className="mb-0.5 block text-[10px] font-medium uppercase tracking-wide text-muted"
-                >
-                  Updated from
-                </label>
-                <input
-                  id="updated-from-filter"
-                  aria-label="Updated from"
-                  type="datetime-local"
-                  value={updatedFromInput}
-                  onChange={(event) => setUpdatedFromInput(event.target.value)}
-                  className="field"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="updated-to-filter"
-                  className="mb-0.5 block text-[10px] font-medium uppercase tracking-wide text-muted"
-                >
-                  Updated to
-                </label>
-                <input
-                  id="updated-to-filter"
-                  aria-label="Updated to"
-                  type="datetime-local"
-                  value={updatedToInput}
-                  onChange={(event) => setUpdatedToInput(event.target.value)}
-                  className="field"
-                />
-              </div>
-              <button type="submit" aria-label="Apply updated range" className="btn-compact">
-                Apply
-              </button>
-            </form>
-          </div>
-          {rangeError && (
-            <p className="text-[11px] text-copper" role="alert">
-              {rangeError}
-            </p>
-          )}
-          {listNotice && (
-            <p className="text-[11px] text-teal" role="status">
-              {listNotice}
-            </p>
-          )}
-          {readyMode === 'semantic' && (
-            <p className="text-[11px] text-muted" role="status">
-              Semantic results ordered by relevance score.
-              {semanticTruncated ? ' The server truncated the result set.' : ''}
-              {semanticLimitReached
-                ? ` Showing ${SEMANTIC_SEARCH_K} results, the maximum requested for one search; more may exist beyond this limit.`
-                : ''}
-            </p>
-          )}
-        </div>
-
-        {writeNotice !== null && (
-          <p className="border-b border-line px-4 py-2 text-[11px] text-teal-ink" role="status">
-            {writeNotice}
-          </p>
-        )}
-
-        {(createWriteMode || createRefused) && showCreate && (
-          <div className="border-b border-line px-3 py-3 sm:px-4">
-            <MemoryCreate
-              onCreated={(result: MemoryCreateResult) => {
-                const warningText = (result.plugin_warnings ?? [])
-                  .map((warning) => warning.message)
-                  .join(' ')
-                setWriteNotice(
-                  warningText === ''
-                    ? `Created memory #${result.id}.`
-                    : `Created memory #${result.id}. Saved with warnings: ${warningText}`,
-                )
-                setShowCreate(false)
-                setCreateRefused(false)
-                retry()
-                navigate(memoriesHref({ memoryId: result.id, page: route.page, ...queryContext() }))
-              }}
-              onWriteRefused={() => setCreateRefused(true)}
+              writesAdvertised={writesAdvertised}
+              writeLocked={refusedId !== null && refusedId === route.memoryId}
             />
-          </div>
-        )}
-
-        {listState.status === 'loading' && <LoadingRows />}
-
-        {listState.status === 'error' && (
-          <ErrorPanel title="Could not load memories" message={listState.message} onRetry={retry} />
-        )}
-
-        {emptyState === 'page-empty' && (
-          <EmptyPanel title="No memories on this page">
-            <p>
-              {route.page > totalPages
-                ? `Page ${route.page} is outside the available range (1–${totalPages}).`
-                : `Page ${route.page} returned no memories.`}
-            </p>
-            <p className="mt-3 flex flex-wrap items-center justify-center gap-3">
-              <a
-                href={memoriesHref({ page: 1, ...queryContext() })}
-                className="font-medium text-teal hover:underline"
-              >
-                First page
-              </a>
-              <a
-                href={memoriesHref({ page: totalPages, ...queryContext() })}
-                className="font-medium text-teal hover:underline"
-              >
-                Last page ({totalPages})
-              </a>
-              {route.projectId !== null && (
-                <a
-                  href={memoriesHref({ ...queryContext(), projectId: null })}
-                  className="font-medium text-teal hover:underline"
-                >
-                  Clear project filter
-                </a>
-              )}
-            </p>
-          </EmptyPanel>
-        )}
-
-        {emptyState === 'filter-empty' && (
-          <EmptyPanel title="No memories found">
-            {route.importanceMin !== null ||
-            route.importanceMax !== null ||
-            route.q !== null ||
-            route.updatedFrom !== null ||
-            route.updatedTo !== null ? (
-              <p>
-                No memories match the current filters.{' '}
-                <a href={clearFiltersHref()} className="font-medium text-teal hover:underline">
-                  Clear all filters
-                </a>
-                .
-              </p>
-            ) : (
-              <p>
-                This project has no memories in the current view.{' '}
-                <a
-                  href={memoriesHref({ ...queryContext(), projectId: null })}
-                  className="font-medium text-teal hover:underline"
-                >
-                  Clear the project filter
-                </a>
-                .
-              </p>
-            )}
-          </EmptyPanel>
-        )}
-
-        {emptyState === 'instance-empty' && (
-          <EmptyPanel title="No memories found">
-            <p>This instance has no memories available.</p>
-          </EmptyPanel>
-        )}
-
-        {listState.status === 'ready' && listState.memories.length > 0 && (
-          <>
-            <div className="min-w-0">
-              <table className="w-full table-fixed border-collapse" aria-label="Memories">
-                <thead>
-                  <tr className="border-b border-line bg-canvas/70 text-left">
-                    <SortHeader
-                      label="Memory"
-                      shortLabel="Mem."
-                      column="title"
-                      route={route}
-                      onSort={handleSort}
-                      sortable={!semanticActive}
-                      className="th-label memory-col px-3 sm:px-4"
-                    />
-                    <SortHeader
-                      label="Project"
-                      shortLabel="Proj."
-                      column="project_name"
-                      route={route}
-                      onSort={handleSort}
-                      sortable={!semanticActive}
-                      className="th-label project-col hidden md:table-cell"
-                    />
-                    <SortHeader
-                      label="Importance"
-                      shortLabel="Imp."
-                      column="importance"
-                      route={route}
-                      onSort={handleSort}
-                      sortable={!semanticActive}
-                      className="th-label importance-col"
-                    />
-                    <SortHeader
-                      label="Updated"
-                      shortLabel="Upd."
-                      column="updated_at"
-                      route={route}
-                      onSort={handleSort}
-                      sortable={!semanticActive}
-                      className="th-label updated-col hidden sm:table-cell sm:px-4"
-                    />
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {listState.memories.map((memory) => {
-                    const selected = route.memoryId === memory.id
-                    const projectLabel = (memory.project_ids ?? [])
-                      .map((id) => projectNames.get(id))
-                      .filter((name): name is string => Boolean(name))
-                      .join(', ')
-                    const semanticScore = semanticScoresById.get(memory.id)
-                    return (
-                      <tr
-                        key={memory.id}
-                        className={selected ? 'bg-teal-soft/50' : 'hover:bg-canvas/70'}
-                      >
-                        <td className="memory-cell px-3 py-2.5 align-middle sm:px-4">
-                          <a
-                            href={memoriesHref({
-                              memoryId: memory.id,
-                              page: route.page,
-                              ...queryContext(),
-                            })}
-                            className="row-link"
-                            data-memory-id={memory.id}
-                            aria-current={selected ? 'true' : undefined}
-                          >
-                            {memory.title}
-                          </a>
-                          <span className="mt-0.5 flex items-center gap-1.5">
-                            {(memory.tags ?? []).slice(0, 2).map((tag) => (
-                              <span key={tag} className="text-[10px] text-muted">
-                                {tag}
-                              </span>
-                            ))}
-                            {memory.is_obsolete && (
-                              <span className="text-[10px] font-medium text-copper">Obsolete</span>
-                            )}
-                            {readyMode === 'semantic' &&
-                              semanticScore !== undefined &&
-                              typeof semanticScore.rerank_score === 'number' && (
-                                <span className="text-[10px] text-muted">
-                                  Relevance {semanticScore.rerank_score.toFixed(3)}
-                                </span>
-                              )}
-                          </span>
-                        </td>
-                        <td
-                          className="project-cell hidden truncate py-2.5 text-[11px]
-                          text-muted md:table-cell"
-                        >
-                          {projectLabel || '—'}
-                        </td>
-                        <td className="importance-cell py-2.5">
-                          <span
-                            className="chip min-w-7 justify-center bg-canvas text-ink-soft"
-                            title={`Importance ${memory.importance} of 10`}
-                          >
-                            {memory.importance}
-                          </span>
-                        </td>
-                        <td
-                          className="updated-cell hidden truncate py-2.5 text-[10px]
-                          text-muted sm:table-cell"
-                        >
-                          <span title={formatDate(memory.updated_at)}>
-                            {formatShortDate(memory.updated_at)}
-                          </span>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {readyMode === 'semantic' && linkedMemories.length > 0 && (
-              <div className="border-t border-line px-3 py-3 sm:px-4">
-                <h3 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-                  Linked memories
-                </h3>
-                <ul className="mt-2 space-y-1">
-                  {linkedMemories.map((linked) => (
-                    <li key={`${linked.link_source_id}:${linked.memory.id}`}>
-                      <a
-                        href={memoriesHref({
-                          memoryId: linked.memory.id,
-                          page: route.page,
-                          ...queryContext(),
-                        })}
-                        className="row-link"
-                        data-linked-memory-id={linked.memory.id}
-                        aria-current={route.memoryId === linked.memory.id ? 'true' : undefined}
-                      >
-                        {linked.memory.title}
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {readyMode !== 'semantic' && (
-              <div className="pagination-bar">
-                <p className="text-[11px] text-muted">
-                  Page {route.page} of {totalPages}
-                </p>
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <nav aria-label="Memory pages" className="page-nav">
-                    {pages.map((item, index) => {
-                      const previous = pages[index - 1]
-                      return item === 'gap' ? (
-                        <span
-                          key={`gap-after-${String(previous)}`}
-                          className="page-gap"
-                          aria-hidden="true"
-                        >
-                          …
-                        </span>
-                      ) : item === route.page ? (
-                        <span key={item} className="page-current" aria-current="page">
-                          {item}
-                        </span>
-                      ) : (
-                        <a
-                          key={item}
-                          href={memoriesHref({ page: item, ...queryContext() })}
-                          aria-label={`Page ${item}`}
-                          className="page-link"
-                        >
-                          {item}
-                        </a>
-                      )
-                    })}
-                  </nav>
-                  <div className="flex items-center gap-1.5">
-                    {route.page > 1 ? (
-                      <a
-                        href={memoriesHref({ page: route.page - 1, ...queryContext() })}
-                        className="btn-compact"
-                      >
-                        <ArrowLeftIcon className="h-3 w-3" />
-                        Previous
-                      </a>
-                    ) : (
-                      <span className="btn-disabled">
-                        <ArrowLeftIcon className="h-3 w-3" />
-                        Previous
-                      </span>
-                    )}
-                    {route.page < totalPages ? (
-                      <a
-                        href={memoriesHref({ page: route.page + 1, ...queryContext() })}
-                        aria-label="Next page"
-                        className="btn-compact"
-                      >
-                        Next
-                        <ArrowRightIcon className="h-3 w-3" />
-                      </a>
-                    ) : (
-                      <span className="btn-disabled">
-                        Next
-                        <ArrowRightIcon className="h-3 w-3" />
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </section>
-
-      <div data-resize-handle {...pane.handleProps} className="detail-resize-handle">
-        <span className="detail-resize-grip" aria-hidden="true" />
-      </div>
-
-      <aside
-        ref={detailRef}
-        id="memory-detail"
-        data-memory-detail
-        className={`memories-detail panel-raised min-w-0 overflow-hidden ${
-          effectiveExpanded ? '' : 'lg:sticky lg:top-4'
-        }`}
-      >
-        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Memory detail
-          </p>
-          {(route.memoryId !== null || effectiveExpanded) && (
-            <button
-              type="button"
-              onClick={() => pane.setExpanded((value) => !value)}
-              className="btn-compact hidden lg:inline-flex"
-              aria-pressed={effectiveExpanded}
-            >
-              {effectiveExpanded ? 'Restore detail' : 'Expand detail'}
-            </button>
-          )}
-        </div>
-        <DetailPane
-          state={detailState}
-          projects={projects}
-          memoryId={route.memoryId}
-          route={route}
-          onRetry={retry}
-          onMemoryChanged={retry}
-          onWriteRefused={() => {
-            if (route.memoryId !== null) setRefusedId(route.memoryId)
-          }}
-          writesAdvertised={writesAdvertised}
-          writeLocked={refusedId !== null && refusedId === route.memoryId}
-        />
-      </aside>
+          </aside>
+        </>
+      )}
     </div>
   )
 }

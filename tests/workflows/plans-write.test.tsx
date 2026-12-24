@@ -46,6 +46,56 @@ function routes(extra: RouteStub[] = [], restWrites: boolean | null = true): Rou
     },
     capabilitiesRoute(restWrites),
     {
+      match: '/api/v1/graph',
+      handler: () =>
+        jsonResponse({
+          nodes: [],
+          edges: [],
+          meta: {
+            memory_count: 0,
+            total_memory_count: 0,
+            offset: 0,
+            limit: 100,
+            has_more: false,
+            entity_count: 0,
+            project_count: 0,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 1,
+            task_count: 0,
+            edge_count: 0,
+          },
+        }),
+    },
+    {
+      match: '/api/v1/graph/subgraph',
+      handler: (request) => {
+        const nodeId = request.url.searchParams.get('node_id') ?? 'plan_3'
+        return jsonResponse({
+          nodes: [
+            {
+              id: nodeId,
+              type: nodeId.split('_')[0],
+              label: 'Synthetic plan',
+              depth: 0,
+              data: { id: Number(nodeId.split('_')[1] ?? 3) },
+            },
+          ],
+          edges: [],
+          meta: {
+            center_node_id: nodeId,
+            depth: 1,
+            node_types: ['plan', 'task'],
+            max_nodes: 100,
+            edge_count: 0,
+            truncated: false,
+          },
+        })
+      },
+    },
+    {
       match: '/api/v1/projects',
       handler: (request) => pagedResponse([project(7, 'Synthetic project')], request, 'projects'),
     },
@@ -87,13 +137,21 @@ function bodies(method: string): unknown[] {
 }
 
 async function openPlan() {
-  window.history.replaceState(null, '', '/#/plans/3')
+  window.history.replaceState(null, '', '/#/graph?node=plan_3&browser=plans&browserId=3')
   render(<App />)
-  expect(await screen.findByText('Selected plan')).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'Selected plan' })).toBeInTheDocument()
 }
 
 describe('Plan write mode', () => {
   beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = (): void => {}
+        unobserve = (): void => {}
+        disconnect = (): void => {}
+      },
+    )
     window.localStorage.clear()
     resetSessionWriteMode()
   })
@@ -121,8 +179,13 @@ describe('Plan write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/plans/3?task=41')
+    window.history.replaceState(null, '', '/#/graph?node=task_41&browser=plans&browserId=3')
     render(<App />)
+    // The gated task detail surface opens first; closing it restores
+    // the plans browser, whose unavailable notice explains the gate.
+    // Neither surface resolves task titles while planning is off.
+    expect(await screen.findByText('Task detail')).toBeInTheDocument()
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Close Task detail panel' }))
     expect(await screen.findByText('Planning is unavailable')).toBeInTheDocument()
     expect(fetcher.requests.filter((r) => r.url.pathname === '/api/v1/tasks/resolve')).toHaveLength(
       0,

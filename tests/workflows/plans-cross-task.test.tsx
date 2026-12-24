@@ -93,10 +93,7 @@ describe('Cross-plan task warning', () => {
 
     expect(await screen.findByText(/Cross plan task.*belongs to another plan/)).toBeInTheDocument()
     expect(screen.getByText(/\(#41\)/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open this task in its plan' })).toHaveAttribute(
-      'href',
-      '#/plans/7?task=41',
-    )
+    expect(screen.getByRole('button', { name: 'Open this task in its plan' })).toBeInTheDocument()
   })
 
   it('degrades to the numeric id when the title lookup fails', async () => {
@@ -107,10 +104,7 @@ describe('Cross-plan task warning', () => {
 
     expect(await screen.findByText(/Task #41 belongs to another plan/)).toBeInTheDocument()
     expect(screen.queryByText(/Cross plan task/)).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Open this task in its plan' })).toHaveAttribute(
-      'href',
-      '#/plans/7?task=41',
-    )
+    expect(screen.getByRole('button', { name: 'Open this task in its plan' })).toBeInTheDocument()
   })
 
   it('makes no resolve request for a same-plan task', async () => {

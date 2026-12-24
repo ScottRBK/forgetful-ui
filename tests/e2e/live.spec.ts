@@ -30,7 +30,22 @@ test.describe('Live GET-only smoke test', () => {
     await page.getByRole('link', { name: 'Open graph' }).click()
     await expect(page.locator('canvas')).toBeVisible({ timeout: 20_000 })
 
-    await page.getByRole('link', { name: 'Back to memory' }).click()
+    await page.evaluate(() => {
+      const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+      for (const key of [
+        'node',
+        'depth',
+        'types',
+        'hideEdges',
+        'budget',
+        'crossPageEdges',
+        'browser',
+        'browserId',
+      ])
+        params.delete(key)
+      const current = new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('memory')
+      window.location.hash = `#/memories/${current ?? ''}${params.toString() ? `?${params}` : ''}`
+    })
     await expect(page.getByRole('link', { name: 'Open graph' })).toBeVisible()
     expect(mutations).toEqual([])
   })
@@ -127,7 +142,7 @@ test('reads the available remaining pages without mutations', async ({ page }) =
 
   const graphRequestStart = requests.length
   await page.goto('/#/graph')
-  await expect(page.getByRole('heading', { name: 'Graph overview' })).toBeVisible({
+  await expect(page.getByRole('region', { name: 'Graph canvas' })).toBeVisible({
     timeout: 15_000,
   })
   await expect(

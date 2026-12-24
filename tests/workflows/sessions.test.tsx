@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import App from '../../src/App'
@@ -188,7 +188,7 @@ describe('Sessions viewer', () => {
 
   it('shows nothing and issues no session requests when the capability key is missing', async () => {
     const fetcher = installFetchStub(routes([], null))
-    window.history.replaceState(null, '', '/#/sessions/5')
+    window.history.replaceState(null, '', '/#/graph?browser=sessions&browserId=5')
     render(<App />)
     await waitFor(() =>
       expect(fetcher.requests.some((r) => r.url.pathname === '/.well-known')).toBe(true),
@@ -208,12 +208,12 @@ describe('Sessions viewer', () => {
     expect(await screen.findByText('Deep work session')).toBeInTheDocument()
     expect(screen.getByText('25 total')).toBeInTheDocument()
     expect(screen.getByText(/Page 1 of 2/)).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Sessions' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Sessions' })).not.toBeInTheDocument()
   })
 
   it('shows detail records in sequence order with kinds, payload text and a project link', async () => {
     const fetcher = installFetchStub(routes())
-    window.history.replaceState(null, '', '/#/sessions/5')
+    window.history.replaceState(null, '', '/#/graph?browser=sessions&browserId=5')
     render(<App />)
     expect(await screen.findByText('Do the thing')).toBeInTheDocument()
     expect(screen.getByText('Working on it')).toBeInTheDocument()
@@ -223,7 +223,7 @@ describe('Sessions viewer', () => {
     expect(screen.getByText('#0')).toBeInTheDocument()
     expect(screen.getByText('#2')).toBeInTheDocument()
     const projectLink = screen.getByRole('link', { name: /Synthetic project|Project #7/ })
-    expect(projectLink).toHaveAttribute('href', expect.stringContaining('/projects/7'))
+    expect(projectLink).toHaveAttribute('href', expect.stringContaining('node=project_7'))
     expect(
       fetcher.requests.filter((r) => r.url.pathname === '/api/v1/sessions/5/records'),
     ).toHaveLength(1)
@@ -255,7 +255,7 @@ describe('Sessions viewer', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/sessions/5')
+    window.history.replaceState(null, '', '/#/graph?browser=sessions&browserId=5')
     render(<App />)
     expect(await screen.findByText('Do the thing')).toBeInTheDocument()
     const user = userEvent.setup()
@@ -293,7 +293,7 @@ describe('Sessions viewer', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/sessions/5')
+    window.history.replaceState(null, '', '/#/graph?browser=sessions&browserId=5')
     render(<App />)
     expect(await screen.findByText('Do the thing')).toBeInTheDocument()
     const user = userEvent.setup()
@@ -303,7 +303,9 @@ describe('Sessions viewer', () => {
     await user.type(titleInput, 'Renamed session')
     moved = true
     await user.click(screen.getByRole('button', { name: 'Save title' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Someone else changed this session since you opened it.')
     expect(titleInput).toHaveValue('Renamed session')
     expect(screen.queryByText('Saved.')).not.toBeInTheDocument()
@@ -343,7 +345,7 @@ describe('Sessions viewer', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/sessions/22?page=2')
+    window.history.replaceState(null, '', '/#/graph?browser=sessions&browserId=22&page=2')
     render(<App />)
     expect(await screen.findByRole('heading', { name: 'Session #22' })).toBeInTheDocument()
     const user = userEvent.setup()
@@ -361,7 +363,7 @@ describe('Sessions viewer', () => {
     // Landing back on the list (page 1) honestly: the deleted row was the
     // only item on page 2, so the list shows page 1 again, not an empty page 2.
     expect(await screen.findByText('Deep work session')).toBeInTheDocument()
-    expect(window.location.hash).toContain('#/sessions')
+    expect(window.location.hash).toContain('browser=sessions')
     expect(window.location.hash).not.toContain('page=2')
   })
 
@@ -379,13 +381,15 @@ describe('Sessions viewer', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/sessions/5')
+    window.history.replaceState(null, '', '/#/graph?browser=sessions&browserId=5')
     render(<App />)
     expect(await screen.findByText('Do the thing')).toBeInTheDocument()
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Delete session' }))
     await user.click(screen.getByRole('button', { name: 'Delete permanently' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('boom')
     expect(alert).toHaveTextContent('could not confirm whether this was deleted')
     expect(screen.queryByText('Saved.')).not.toBeInTheDocument()
@@ -399,7 +403,7 @@ describe('Sessions viewer', () => {
 
   it('hides every write control when the write capability is off', async () => {
     const fetcher = installFetchStub(routes([capabilitiesRouteWithWrites(false)]))
-    window.history.replaceState(null, '', '/#/sessions/5')
+    window.history.replaceState(null, '', '/#/graph?browser=sessions&browserId=5')
     render(<App />)
     expect(await screen.findByText('Do the thing')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Edit session title' })).not.toBeInTheDocument()
@@ -411,10 +415,14 @@ describe('Sessions viewer', () => {
 
   it('reads an empty record list as empty, not as an error', async () => {
     installFetchStub(routes())
-    window.history.replaceState(null, '', '/#/sessions/6')
+    window.history.replaceState(null, '', '/#/graph?browser=sessions&browserId=6')
     render(<App />)
     expect(await screen.findByText('Empty session')).toBeInTheDocument()
     expect(screen.getByText(/No records captured/)).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).queryByRole(
+        'alert',
+      ),
+    ).not.toBeInTheDocument()
   })
 })

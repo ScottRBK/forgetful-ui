@@ -110,21 +110,18 @@ test('timeline live stream is GET-only and updates the UI', async ({ page }) => 
   const { nonGet } = await installTimelineLiveApi(page)
 
   await page.goto('/#/timeline')
-  await expect(page.getByRole('heading', { name: 'Timeline', level: 1 })).toBeVisible()
-  const streamBadge = page.locator('section.panel-raised span[role="status"]')
-  await expect(streamBadge).toHaveText(
-    /Live activity stream|Connecting to live stream|Reconnecting live stream/,
-    { timeout: 10_000 },
-  )
+  await expect(page.getByRole('heading', { name: 'Activity history' })).toBeVisible()
+  const streamBadge = page.getByRole('button', { name: /Connection state:/ })
+  await expect(streamBadge).toHaveText(/Connected|Connecting|Reconnecting/, { timeout: 10_000 })
   await expect(page.getByText('created memory #902')).toBeVisible({ timeout: 10_000 })
   await expect(page.getByText('updated memory #901')).toBeVisible()
 
   const pause = page.getByRole('button', { name: 'Pause live stream' })
   await expect(pause).toBeVisible()
   await pause.click()
-  await expect(page.getByText('Live stream paused')).toBeVisible()
+  await expect(streamBadge).toHaveText(/Paused/)
   await page.getByRole('link', { name: 'Page 2' }).click()
-  await expect(page).toHaveURL(/#\/timeline\?page=2$/)
+  await expect(page).toHaveURL(/#\/graph\?stream=1&streamPage=2$/)
   await expect(page.getByText('read memory #903')).toBeVisible()
   await page.getByRole('button', { name: 'Resume live stream' }).click()
   await expect(page.getByText(/1 new live event/)).toBeVisible({ timeout: 10_000 })

@@ -64,6 +64,7 @@ interface PlanDependencyGraphProps {
   planId: number
   route: PlansRoute
   selectedTaskId: number | null
+  onSelectTask?: (taskId: number) => void
 }
 
 export default function PlanDependencyGraph({
@@ -71,6 +72,7 @@ export default function PlanDependencyGraph({
   planId,
   route,
   selectedTaskId,
+  onSelectTask,
 }: PlanDependencyGraphProps) {
   const layout = useMemo(() => buildPlanDependencyGraph(tasks), [tasks])
   const dimensions = useMemo(() => planDependencyGraphDimensions(layout), [layout])
@@ -206,6 +208,14 @@ export default function PlanDependencyGraph({
                 <a
                   key={task.id}
                   href={href}
+                  onClick={
+                    onSelectTask
+                      ? (event) => {
+                          event.preventDefault()
+                          onSelectTask(task.id)
+                        }
+                      : undefined
+                  }
                   data-task-id={task.id}
                   data-task-graph-id={task.id}
                   data-task-cyclic={cyclic ? 'true' : undefined}

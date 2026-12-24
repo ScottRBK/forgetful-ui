@@ -1,4 +1,202 @@
-import type { GraphNodeType } from '../../api/types'
+import { useEffect, useId, useRef, useState } from 'react'
+import type { GraphNodeRecord, GraphNodeType, SubgraphEdge } from '../../api/types'
+import { ConnectionBadge } from '../../components/ConnectionBadge'
+import {
+  FrameIcon,
+  ListIcon,
+  MoonIcon,
+  RefreshIcon,
+  ResetIcon,
+  SearchIcon,
+  SunIcon,
+} from '../../components/Icons'
+import type { ActivityStreamStatus } from '../../hooks/useActivityStream'
+import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
+import type { ConnectionState } from '../../hooks/useConnection'
+import {
+  EDGE_GROUP_ORDER,
+  EDGE_GROUP_STYLES,
+  type EdgeGroupId,
+  type EdgeGroupStyle,
+  edgeGroupFor,
+  edgeGroupsInUse,
+  entityRelationshipSubtypes,
+} from '../../lib/graphEdges'
+import {
+  CORE_GRAPH_NODE_TYPES,
+  nodeColorFor,
+  nodeFocusLabel,
+  nodeTypeLabel,
+} from '../../lib/graphStyle'
+import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
+import { GRAPH_BUDGET_MAX, GRAPH_BUDGET_MIN, navigate } from '../../router'
+import type { useFocusedGraph, useOverviewGraph } from './data'
+import type { GraphLayoutState } from './state'
+import { formatGraphCount, graphRouteHref, OPTIONAL_GRAPH_TYPES } from './state'
+
+export function GraphControlCluster({
+  mode,
+  budget,
+  invalidBudgetParam,
+  crossPageEdges,
+  onBudgetChange,
+  onCrossPageEdgesChange,
+  rootClassName = 'flex flex-wrap items-center gap-x-3 gap-y-2',
+}: {
+  mode: 'overview' | 'focused'
+  budget: GraphNodeBudget | null
+  invalidBudgetParam: string | null
+  crossPageEdges: boolean
+  onBudgetChange: (budget: GraphNodeBudget | string | null) => void
+  onCrossPageEdgesChange: (enabled: boolean) => void
+  rootClassName?: string
+}) {
+  const helpId = useId()
+  const warningId = useId()
+  const errorId = useId()
+  const crossOffId = useId()
+  const inputId = useId()
+  const routeKey =
+    budget === 'all' ? 'all' : budget !== null ? String(budget) : (invalidBudgetParam ?? '')
+  const [draft, setDraft] = useState(routeKey)
+  const lastRouteKeyRef = useRef(routeKey)
+  useEffect(() => {
+    if (lastRouteKeyRef.current !== routeKey) {
+      lastRouteKeyRef.current = routeKey
+      setDraft(routeKey)
+    }
+  }, [routeKey])
+  const unlimited = budget === 'all'
+  const showUnlimitedWarning = unlimited
+  const describedBy = [
+    showUnlimitedWarning ? warningId : null,
+    invalidBudgetParam !== null ? errorId : null,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const [helpOpen, setHelpOpen] = useState(false)
+  const helpButtonRef = useRef<HTMLButtonElement | null>(null)
+  return (
+    <div data-budget-help-root className={`relative ${rootClassName}`}>
+      <form
+        className="flex flex-wrap items-center gap-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const raw = draft.trim()
+          onBudgetChange(raw === '' ? null : raw)
+        }}
+      >
+        <label
+          htmlFor={inputId}
+          className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-muted-dark"
+        >
+          Budget
+          <input
+            id={inputId}
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            spellCheck={false}
+            className="h-8 w-16 rounded border border-line-dark bg-transparent px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            placeholder={mode === 'focused' ? '100' : 'All'}
+            aria-label="Node budget"
+            aria-invalid={invalidBudgetParam !== null}
+            aria-describedby={describedBy || undefined}
+          />
+        </label>
+        <button type="submit" className={BOARD_TEXT_BTN}>
+          Apply
+        </button>
+        <button
+          type="button"
+          className={BOARD_TEXT_BTN}
+          aria-pressed={unlimited}
+          onClick={() => onBudgetChange(unlimited ? null : 'all')}
+        >
+          Unlimited
+        </button>
+        {(budget !== null || invalidBudgetParam !== null) && (
+          <button type="button" className={BOARD_TEXT_BTN} onClick={() => onBudgetChange(null)}>
+            Restore default
+          </button>
+        )}
+      </form>
+      <label className="inline-flex items-center gap-1.5 text-[11px] text-ink-soft">
+        <input
+          type="checkbox"
+          className="accent-teal"
+          checked={crossPageEdges}
+          onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
+          aria-label="Cross-page links"
+          aria-describedby={!crossPageEdges ? crossOffId : undefined}
+        />
+        Cross-page
+      </label>
+      <button
+        ref={helpButtonRef}
+        type="button"
+        className="text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
+        aria-expanded={helpOpen}
+        aria-controls={helpId}
+        aria-label="Budget help"
+        onClick={() => setHelpOpen((value) => !value)}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && helpOpen) setHelpOpen(false)
+        }}
+      >
+        ?
+      </button>
+      {helpOpen && (
+        <p
+          id={helpId}
+          className="absolute left-0 top-full z-40 mt-1 w-[min(480px,90vw)] rounded-md border border-line-dark bg-surface-raised p-3 text-[11px] leading-relaxed text-ink-soft shadow-lg"
+          onKeyDown={(event) => {
+            if (event.key === 'Escape') {
+              setHelpOpen(false)
+              helpButtonRef.current?.focus()
+            }
+          }}
+        >
+          {mode === 'focused'
+            ? `Whole numbers from ${GRAPH_BUDGET_MIN} to ${formatGraphCount(GRAPH_BUDGET_MAX)} set the focused node limit sent to the server. Empty means unlimited (the server may still cap the neighbourhood). `
+            : `Whole numbers from ${GRAPH_BUDGET_MIN} to ${formatGraphCount(GRAPH_BUDGET_MAX)} bound how many paged memories the overview loads. Empty loads every memory page, as before. `}
+          Cross-page links include memory links whose endpoints are on different overview pages.
+        </p>
+      )}
+      {invalidBudgetParam !== null && (
+        <p
+          id={errorId}
+          role="alert"
+          className="basis-full text-[10px] leading-relaxed text-amber-200"
+        >
+          “{invalidBudgetParam}” is out of range — enter a whole number from {GRAPH_BUDGET_MIN} to{' '}
+          {formatGraphCount(GRAPH_BUDGET_MAX)}, or choose Unlimited. The default budget is in
+          effect.
+        </p>
+      )}
+      {!crossPageEdges && (
+        <p id={crossOffId} className="basis-full text-[10px] leading-relaxed text-amber-200">
+          Cross-page links off: connections between pages are not shown.
+        </p>
+      )}
+      {showUnlimitedWarning && (
+        <p id={warningId} className="basis-full text-[10px] leading-relaxed text-amber-200">
+          Unlimited requested. This can return a very large graph and render slowly, and the server
+          may still cap its collections. The completeness line reports what was actually returned.
+        </p>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Stable empty defaults. A fresh `[]` default would change identity on
+ * every render, defeating the merged-array memoisation below and making
+ * the canvas reheat and refit on unrelated state changes.
+ */
+export const EMPTY_GRAPH_NODE_TYPES: readonly GraphNodeType[] = []
 
 export function NodeTypeDot({ type }: { type: GraphNodeType }) {
   return (
@@ -49,3 +247,389 @@ export function FilterCheckbox({
     </label>
   )
 }
+
+/**
+ * Node-type visibility handlers for a focused neighbourhood, where
+ * hiding a type is address-bar state like everywhere else (the
+ * neighbourhood still loads every type; display filters them).
+ */
+export function focusedNodeTypeHandlers(route: GraphRoute): {
+  onCoreVisible: (type: GraphNodeType, visible: boolean) => void
+  onToggleType: (type: GraphNodeType, checked: boolean) => void
+} {
+  const setHidden = (type: GraphNodeType, hidden: boolean): void => {
+    const next = new Set(route.hiddenNodeTypes)
+    if (hidden) next.add(type)
+    else next.delete(type)
+    navigate(graphRouteHref(route, { hiddenNodeTypes: [...next] }))
+  }
+  return {
+    onCoreVisible: (type, visible) => setHidden(type, !visible),
+    onToggleType: (type, checked) => setHidden(type, !checked),
+  }
+}
+
+export function GraphNodeTypeFilter({
+  route,
+  capabilities,
+  effectiveTypes,
+  onCoreVisible,
+  onToggleType,
+}: {
+  route: GraphRoute
+  capabilities: CapabilityState
+  effectiveTypes: GraphNodeType[]
+  onCoreVisible: (type: GraphNodeType, visible: boolean) => void
+  onToggleType: (type: GraphNodeType, checked: boolean) => void
+}) {
+  return (
+    <fieldset className="mt-2 min-w-0">
+      <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
+        Node types
+      </legend>
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        {CORE_GRAPH_NODE_TYPES.map((type) => (
+          <FilterCheckbox
+            key={type}
+            checked={!route.hiddenNodeTypes.includes(type)}
+            onChange={(checked) => onCoreVisible(type, checked)}
+            ariaLabel={nodeTypeLabel(type)}
+          >
+            <NodeTypeDot type={type} />
+            {nodeTypeLabel(type)}
+          </FilterCheckbox>
+        ))}
+        {OPTIONAL_GRAPH_TYPES.map((type) => {
+          const reason = typeDisabledReason(type, capabilities, route.projectId, effectiveTypes)
+          const checked = effectiveTypes.includes(type)
+          return (
+            <FilterCheckbox
+              key={type}
+              checked={checked}
+              disabled={reason !== null}
+              title={reason ?? undefined}
+              onChange={(nextChecked) => onToggleType(type, nextChecked)}
+              ariaLabel={`Include ${nodeTypeLabel(type)}`}
+            >
+              <NodeTypeDot type={type} />
+              {nodeTypeLabel(type)}
+            </FilterCheckbox>
+          )
+        })}
+      </div>
+    </fieldset>
+  )
+}
+
+const BOARD_ICON_BTN =
+  'inline-flex items-center justify-center rounded px-2 py-1 text-ink-soft hover:text-ink hover:bg-surface-raised/60 focus-visible:outline-2 focus-visible:outline-teal-300'
+
+// Text variant of the board buttons: transparent at rest (the graph
+// shows through the strip), affordance only on hover/focus.
+const BOARD_TEXT_BTN =
+  'rounded px-2 py-1 text-[11px] font-medium text-ink-soft hover:text-ink hover:bg-surface-raised/60 focus-visible:outline-2 focus-visible:outline-teal-300'
+
+/**
+ * The board's own controls, painted flat on the graph surface along
+ * its top edge: no container, no bordered raised bar. Every control
+ * keeps its accessible name and stays keyboard reachable; the strip
+ * itself ignores pointer events so the canvas underneath stays live.
+ */
+export function BoardTopControls({
+  isFocused,
+  focus,
+  fg,
+  route,
+  gate,
+  overviewHref,
+  onBudgetChange,
+  onCrossPageEdgesChange,
+  resetLayout,
+  refreshGraphData,
+  theme = 'light',
+  onToggleTheme,
+}: {
+  isFocused: boolean
+  focus: GraphFocus | null
+  fg: ReturnType<typeof useFocusedGraph>
+  route: GraphRoute
+  gate: ReturnType<typeof focusGate>
+  overviewHref: string
+  onBudgetChange: (next: GraphNodeBudget | string | null) => void
+  onCrossPageEdgesChange: (enabled: boolean) => void
+  resetLayout: () => void
+  refreshGraphData: () => void
+  theme?: 'light' | 'dark'
+  onToggleTheme?: () => void
+}) {
+  return (
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-x-4 gap-y-1 px-3 pt-2">
+      <div className="flex min-w-0 items-center gap-x-4">
+        {isFocused && focus !== null && (
+          <>
+            <h2 className="max-w-56 flex-none truncate text-[13px] font-semibold whitespace-nowrap text-ink">
+              Graph around {nodeFocusLabel(focus.type, focus.id)}
+            </h2>
+            <p className="shrink-0 text-[10px] whitespace-nowrap text-ink-soft">
+              {fg.graphState.status === 'ready' ? `depth ${route.depth}` : 'Bounded neighbourhood'}
+            </p>
+            <span className="flex-none text-[10px] font-medium whitespace-nowrap uppercase tracking-[0.1em] text-ink-soft">
+              Depth
+            </span>
+            <nav
+              aria-label="Graph depth"
+              className="pointer-events-auto flex shrink-0 items-center gap-0.5"
+            >
+              {[1, 2, 3].map((depth) => {
+                const active = route.depth === depth
+                return (
+                  <a
+                    key={depth}
+                    href={graphRouteHref(route, { focus, depth })}
+                    aria-current={active ? 'page' : undefined}
+                    aria-label={`Depth ${depth}`}
+                    className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
+                      active
+                        ? 'bg-teal/25 text-teal-ink'
+                        : 'text-ink-soft hover:bg-surface-raised/60 hover:text-ink'
+                    }`}
+                  >
+                    {depth}
+                  </a>
+                )
+              })}
+            </nav>
+            <a
+              href={overviewHref}
+              className="pointer-events-auto shrink-0 text-[11px] font-medium whitespace-nowrap text-teal-ink underline underline-offset-2 hover:text-ink"
+            >
+              Return to graph
+            </a>
+          </>
+        )}
+        <GraphControlCluster
+          mode={isFocused ? 'focused' : 'overview'}
+          budget={route.budget}
+          invalidBudgetParam={route.invalidBudgetParam}
+          crossPageEdges={route.crossPageEdges}
+          onBudgetChange={onBudgetChange}
+          onCrossPageEdgesChange={onCrossPageEdgesChange}
+          rootClassName="pointer-events-auto flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2"
+        />
+      </div>
+      <div className="pointer-events-auto ml-auto flex flex-none items-center gap-0.5">
+        <button
+          type="button"
+          className={BOARD_ICON_BTN}
+          aria-label="Reset layout"
+          title="Reset columns, panels and widths to defaults"
+          onClick={resetLayout}
+        >
+          <ResetIcon className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          className={BOARD_ICON_BTN}
+          onClick={refreshGraphData}
+          aria-label={isFocused ? 'Refresh graph' : 'Refresh overview'}
+          title={isFocused ? 'Refresh graph' : 'Refresh overview'}
+        >
+          <RefreshIcon className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          className={BOARD_ICON_BTN}
+          aria-label="Re-frame graph"
+          title="Re-frame graph"
+          onClick={() => window.dispatchEvent(new CustomEvent('forgetful-ui:reframe-graph'))}
+        >
+          <FrameIcon className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          className={BOARD_ICON_BTN}
+          aria-label="Open search"
+          aria-pressed={route.browser === 'search'}
+          title="Search memories and entities"
+          onClick={() =>
+            navigate(
+              graphRouteHref(route, { browser: route.browser === 'search' ? null : 'search' }),
+            )
+          }
+        >
+          <SearchIcon className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          className={BOARD_ICON_BTN}
+          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          aria-pressed={theme === 'dark'}
+          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          onClick={onToggleTheme}
+        >
+          {theme === 'dark' ? (
+            <SunIcon className="h-3.5 w-3.5" />
+          ) : (
+            <MoonIcon className="h-3.5 w-3.5" />
+          )}
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Connection state and the In-this-view toggle, stacked at the
+ * board's bottom-right corner ON the canvas: Connected first
+ * (above), In this view second (below it).
+ */
+export function BoardBottomControls({
+  layout,
+  setLayout,
+  sheetLayout,
+  mirrored = false,
+  connection,
+  streamOpen,
+  streamStatus,
+  streamPaused,
+  onToggleStream,
+}: {
+  layout: GraphLayoutState
+  setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
+  sheetLayout: boolean
+  mirrored?: boolean
+  connection: ConnectionState
+  streamOpen: boolean
+  streamStatus: ActivityStreamStatus | null
+  streamPaused: boolean
+  onToggleStream: () => void
+}) {
+  return (
+    <div
+      className={`absolute bottom-3 z-10 flex flex-col gap-1.5 ${mirrored ? 'left-3 items-start' : 'right-3 items-end'}`}
+    >
+      <ConnectionBadge
+        state={connection}
+        expanded={streamOpen}
+        onClick={onToggleStream}
+        streamStatus={streamStatus}
+        streamPaused={streamPaused}
+      />
+      <button
+        id="toggle-inview-panel"
+        type="button"
+        aria-pressed={layout.inViewOpen}
+        aria-label="Toggle in this view panel"
+        className="inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-[11px] font-medium text-ink-soft shadow-sm hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+        onClick={() =>
+          setLayout((current) => ({
+            ...current,
+            inViewOpen: !current.inViewOpen,
+            ...(sheetLayout && !current.inViewOpen ? { leftOpen: false } : {}),
+          }))
+        }
+      >
+        <ListIcon className="h-3.5 w-3.5" />
+        In this view
+      </button>
+    </div>
+  )
+}
+
+/**
+ * Capability discovery status with its retry, painted on the board
+ * at the bottom-left with the other workspace-status text. It is a
+ * continuing condition of the board, not a control competing for
+ * the top edge and not a line buried in a panel the user may never
+ * open — so it sits where the board's status already lives.
+ */
+export function CapabilityStatusChip({
+  capabilities,
+  disabledFeatures,
+  onRetry,
+}: {
+  capabilities: CapabilityState
+  disabledFeatures: string[]
+  onRetry: () => void
+}) {
+  if (capabilities.status !== 'unknown' && disabledFeatures.length === 0) return null
+  return (
+    <div
+      role="status"
+      className="flex items-center gap-2 rounded-full bg-surface-raised px-2.5 py-1 text-[11px] text-ink-soft shadow-sm"
+    >
+      {capabilities.status === 'unknown' ? (
+        <>
+          <span>Optional features status unknown.</span>
+          <button type="button" onClick={onRetry} className="font-medium underline hover:text-ink">
+            Retry status
+          </button>
+        </>
+      ) : (
+        <span>Unavailable here: {disabledFeatures.join(', ')}</span>
+      )}
+    </div>
+  )
+}
+
+export function summarizeGraphEdges(edges: SubgraphEdge[]) {
+  const counts = new Map<EdgeGroupId, number>()
+  for (const edge of edges) {
+    const group = edgeGroupFor(edge.type)
+    counts.set(group, (counts.get(group) ?? 0) + 1)
+  }
+  return {
+    groups: edgeGroupsInUse(edges),
+    counts,
+    subtypes: entityRelationshipSubtypes(edges),
+  }
+}
+
+export function focusGate(
+  type: GraphNodeType,
+  capabilities: CapabilityState,
+): 'open' | 'waiting' | 'closed' {
+  if (featureForType(type) === null) return 'open'
+  if (capabilities.status === 'loading') return 'waiting'
+  if (typeDisabledByCapability(type, capabilities)) return 'closed'
+  return 'open'
+}
+
+export function featureForType(type: GraphNodeType): 'planning' | 'skills' | 'files' | null {
+  if (type === 'plan' || type === 'task') return 'planning'
+  if (type === 'skill') return 'skills'
+  if (type === 'file') return 'files'
+  return null
+}
+
+export function typeDisabledByCapability(
+  type: GraphNodeType,
+  capabilities: CapabilityState,
+): boolean {
+  const feature = featureForType(type)
+  if (feature === null) return false
+  return featureState(capabilities, feature) === 'disabled'
+}
+
+export function typeDisabledReason(
+  type: GraphNodeType,
+  capabilities: CapabilityState,
+  projectId: number | null,
+  effectiveTypes: GraphNodeType[],
+): string | null {
+  if (capabilities.status === 'loading') return 'Checking availability…'
+  if (typeDisabledByCapability(type, capabilities)) return 'Unavailable on this instance'
+  if (type === 'task' && projectId !== null && !effectiveTypes.includes('plan')) {
+    return 'Select Plans to scope tasks by project'
+  }
+  return null
+}
+
+/**
+ * The budget and cross-page controls, kept on the canvas panel in both
+ * graph modes. Both choices live in the URL, so a shared link reproduces
+ * the exact view. An absent budget parameter keeps the behaviour each view
+ * had before this control existed (100 focused nodes; every overview
+ * memory page), and Unlimited is an explicit step that carries its warning
+ * inline rather than hiding behind a dialog.
+ */

@@ -108,7 +108,7 @@ function bodies(method: string): unknown[] {
 }
 
 async function openEntity() {
-  window.history.replaceState(null, '', '/#/entities/9')
+  window.history.replaceState(null, '', '/#/graph?node=entity_9&browser=entities')
   render(<App />)
   expect(await screen.findByRole('heading', { name: entity.name })).toBeInTheDocument()
 }
@@ -153,7 +153,9 @@ describe('Entity write mode', () => {
     await user.type(screen.getByLabelText('Name'), 'Custom Thing')
     await user.selectOptions(screen.getByLabelText('Entity type'), 'Other')
     await user.click(screen.getByRole('button', { name: 'Create entity' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Custom type is required')
     expect(bodies('POST')).toEqual([])
   })
@@ -192,7 +194,9 @@ describe('Entity write mode', () => {
     await user.type(screen.getByLabelText('Name'), 'Renamed Entity')
     serverMoved = true
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const conflictAlert = await screen.findByRole('alert')
+    const conflictAlert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(conflictAlert).toHaveTextContent('Someone else changed this entity since you opened it.')
     expect(screen.getByLabelText('Name')).toHaveValue('Renamed Entity')
     expect(screen.queryByText('Saved.')).not.toBeInTheDocument()

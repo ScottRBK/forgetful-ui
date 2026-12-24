@@ -1,50 +1,37 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { getPlan, getProject, getTask, listPlans, listTasks } from '../../api/client'
-import type { PlanRecord, TaskDetailRecord, TaskSummaryRecord } from '../../api/types'
+import { useState } from 'react'
+import type { TaskDetailRecord, TaskSummaryRecord } from '../../api/types'
 import { DetailField } from '../../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
-import { OutOfRangePanel } from '../../components/OutOfRangePanel'
-import { PaginationBar } from '../../components/PaginationBar'
-import PlanDependencyGraph from '../../components/PlanDependencyGraph'
-import { PlanCreateForm, PlanDelete, PlanEditor } from '../../components/PlanWrite'
-import { ProjectSelectView } from '../../components/ProjectSelect'
 import {
   TaskClaim,
-  TaskCreateForm,
   TaskDelete,
   TaskDependencies,
   TaskEditor,
   TaskTransition,
 } from '../../components/TaskWrite'
-import { type ApiDataState, useApiData } from '../../hooks/useApiData'
-import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
+import type { ApiDataState } from '../../hooks/useApiData'
 import { useIdTitles } from '../../hooks/useIdTitles'
-import { useProjectOptions } from '../../hooks/useProjectOptions'
-import { useResizablePane } from '../../hooks/useResizablePane'
 import { useWriteMode } from '../../hooks/useWriteMode'
 import { formatDate } from '../../lib/format'
 import { downstreamDependentIds } from '../../lib/planDependencyGraph'
-import {
-  collectResourcePages,
-  RESOURCE_PAGE_SIZE,
-  resourceOffset,
-  resourceTotalPages,
-} from '../../lib/resourcePages'
 import type { PlansRoute } from '../../router'
-import { memoriesHref, navigate, plansHref, projectsHref } from '../../router'
+import { navigate, plansHref } from '../../router'
 
-const CROSS_PLAN_WARNING_VARIANT: 'a' | 'b' = 'b'
+/** Cross-plan warning variant: 'b' (default) drops plan ids from the copy; 'a' keeps the numbers and states the limit plainly. Switch by changing this one line. */
+export const CROSS_PLAN_WARNING_VARIANT: 'a' | 'b' = 'b'
 
 export function TaskDependencyChips({
   taskIds,
   planId,
   route,
   tasksById,
+  onSelectTask,
 }: {
   taskIds: number[]
   planId: number
   route: PlansRoute
   tasksById: Map<number, TaskSummaryRecord>
+  onSelectTask?: (taskId: number) => void
 }) {
   return (
     <ul className="flex flex-wrap gap-1.5">
@@ -60,19 +47,29 @@ export function TaskDependencyChips({
         }
         return (
           <li key={depId}>
-            <a
-              href={plansHref({
-                planId,
-                taskId: depId,
-                page: route.page,
-                projectId: route.projectId,
-                status: route.status,
-                view: route.view,
-              })}
-              className="chip bg-canvas text-ink-soft hover:border-line-strong"
-            >
-              {chipLabel}
-            </a>
+            {onSelectTask ? (
+              <button
+                type="button"
+                onClick={() => onSelectTask(depId)}
+                className="chip bg-canvas text-ink-soft hover:border-line-strong"
+              >
+                {chipLabel}
+              </button>
+            ) : (
+              <a
+                href={plansHref({
+                  planId,
+                  taskId: depId,
+                  page: route.page,
+                  projectId: route.projectId,
+                  status: route.status,
+                  view: route.view,
+                })}
+                className="chip bg-canvas text-ink-soft hover:border-line-strong"
+              >
+                {chipLabel}
+              </a>
+            )}
           </li>
         )
       })}
@@ -87,6 +84,7 @@ export function TaskDetailContent({
   taskSummaries,
   retry,
   writesAdvertised = false,
+  onSelectTask,
 }: {
   state: ApiDataState<TaskDetailRecord>
   planId: number
@@ -94,6 +92,7 @@ export function TaskDetailContent({
   taskSummaries: TaskSummaryRecord[]
   retry: () => void
   writesAdvertised?: boolean
+  onSelectTask?: (taskId: number) => void
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const [savedNotice, setSavedNotice] = useState<{ taskId: number; version?: number } | null>(null)
@@ -136,12 +135,22 @@ export function TaskDetailContent({
             ) : (
               <>Task #{task.id} belongs to another plan, not the one you selected. </>
             )}
-            <a
-              href={plansHref({ planId: task.plan_id, taskId: task.id })}
-              className="font-medium text-teal hover:underline"
-            >
-              Open this task in its plan
-            </a>
+            {onSelectTask ? (
+              <button
+                type="button"
+                onClick={() => onSelectTask(task.id)}
+                className="font-medium text-teal hover:underline"
+              >
+                Open this task in its plan
+              </button>
+            ) : (
+              <a
+                href={plansHref({ planId: task.plan_id, taskId: task.id })}
+                className="font-medium text-teal hover:underline"
+              >
+                Open this task in its plan
+              </a>
+            )}
           </p>
         )}
         <p className="mt-1">The task was not displayed under this plan.</p>
@@ -182,6 +191,7 @@ export function TaskDetailContent({
               planId={planId}
               route={route}
               tasksById={tasksById}
+              onSelectTask={onSelectTask}
             />
           )}
         </DetailField>
@@ -192,6 +202,7 @@ export function TaskDetailContent({
               planId={planId}
               route={route}
               tasksById={tasksById}
+              onSelectTask={onSelectTask}
             />
           </DetailField>
         )}

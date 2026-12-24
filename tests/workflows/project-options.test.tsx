@@ -1,5 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { StrictMode } from 'react'
 import { describe, expect, it } from 'vitest'
 import App from '../../src/App'
 import {
@@ -72,9 +73,16 @@ describe('Complete project filter options', () => {
 
     render(<App />)
 
-    const select = (await screen.findByLabelText('Project filter')) as HTMLSelectElement
+    const select = (await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByLabelText('Project filter')) as HTMLSelectElement
     await waitFor(() =>
-      expect(screen.getByRole('combobox', { name: 'Project filter' })).toHaveValue('1001'),
+      expect(
+        within(screen.getByRole('complementary', { name: 'Collections dock' })).getByRole(
+          'combobox',
+          { name: 'Project filter' },
+        ),
+      ).toHaveValue('1001'),
     )
     await waitFor(() => expect(select.querySelectorAll('option')).toHaveLength(206))
     expect(select.selectedOptions[0]?.textContent).toBe('Synthetic project 1001')
@@ -90,6 +98,33 @@ describe('Complete project filter options', () => {
       '100',
       '200',
     ])
+  })
+
+  it('issues each options page exactly once under StrictMode double effects', async () => {
+    window.history.replaceState(null, '', '/#/memories?project=1001')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/projects',
+        handler: (request) => pagedResponse(projects, request, 'projects'),
+      },
+      memoriesRoute(),
+    ])
+    render(
+      <StrictMode>
+        <App />
+      </StrictMode>,
+    )
+    await waitFor(() => expect(screen.getByLabelText('Project filter')).toBeInTheDocument(), {
+      timeout: 8000,
+    })
+    const select = screen.getByLabelText('Project filter') as HTMLSelectElement
+    await waitFor(() => expect(select.querySelectorAll('option')).toHaveLength(206), {
+      timeout: 8000,
+    })
+    expect(
+      projectRequests(fetcher).map((request) => request.url.searchParams.get('offset')),
+    ).toEqual(['0', '100', '200'])
   })
 
   it('shows no partial choices and retries from zero after a later page fails', async () => {
@@ -113,7 +148,9 @@ describe('Complete project filter options', () => {
     render(<App />)
 
     expect(await screen.findByText('Project filter unavailable')).toBeInTheDocument()
-    const select = screen.getByLabelText('Project filter') as HTMLSelectElement
+    const select = within(
+      screen.getByRole('complementary', { name: 'Collections dock' }),
+    ).getByLabelText('Project filter') as HTMLSelectElement
     expect(select.querySelectorAll('option')).toHaveLength(2)
     expect(
       projectRequests(fetcher).map((request) => request.url.searchParams.get('offset')),
@@ -147,7 +184,11 @@ describe('Complete project filter options', () => {
     render(<App />)
 
     expect(await screen.findByText('Project filter unavailable')).toBeInTheDocument()
-    expect(screen.getByLabelText('Project filter').querySelectorAll('option')).toHaveLength(2)
+    expect(
+      within(screen.getByRole('complementary', { name: 'Collections dock' }))
+        .getByLabelText('Project filter')
+        .querySelectorAll('option'),
+    ).toHaveLength(2)
   })
 
   it('rejects a changed total instead of offering a partial choice', async () => {
@@ -171,7 +212,9 @@ describe('Complete project filter options', () => {
 
     expect(await screen.findByText('Project filter unavailable')).toBeInTheDocument()
     expect(
-      screen.getByRole('combobox', { name: 'Project filter' }).querySelectorAll('option'),
+      within(screen.getByRole('complementary', { name: 'Collections dock' }))
+        .getByRole('combobox', { name: 'Project filter' })
+        .querySelectorAll('option'),
     ).toHaveLength(2)
   })
 
@@ -202,7 +245,11 @@ describe('Complete project filter options', () => {
 
     await screen.findByText('Synthetic page 0')
     await waitFor(() =>
-      expect(screen.getByLabelText('Project filter').querySelectorAll('option')).toHaveLength(206),
+      expect(
+        within(screen.getByRole('complementary', { name: 'Collections dock' }))
+          .getByLabelText('Project filter')
+          .querySelectorAll('option'),
+      ).toHaveLength(206),
     )
     const optionsRequestsBefore = projectRequests(fetcher).length
 
@@ -227,7 +274,7 @@ describe('Complete project filter options', () => {
     await screen.findByText('Synthetic options memory')
     const request = fetcher.requests.find((item) => item.url.pathname === '/api/v1/projects')
     expect(request).toBeDefined()
-    await userEvent.setup().click(screen.getByRole('link', { name: 'Dashboard' }))
+    await userEvent.setup().click(screen.getByRole('link', { name: 'Forgetful home' }))
     await waitFor(() => expect(request?.signal?.aborted).toBe(true))
     gate.resolve(jsonResponse({ projects: [], total: 0, limit: 100, offset: 0 }))
   })

@@ -1,9 +1,8 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import type { GraphNodeRecord } from '../../src/api/types'
-import { graphNodeHref } from '../../src/lib/graphNodeLinks'
 import { installFetchStub, jsonResponse, pagedResponse } from '../helpers/fetchStub'
 import { memory, subgraph } from '../helpers/synthetic'
 
@@ -13,53 +12,14 @@ vi.mock('../../src/components/GraphCanvas', () => ({
   },
 }))
 
-function node(
-  type: GraphNodeRecord['type'],
-  id: string,
-  data: Record<string, unknown> = {},
-): GraphNodeRecord {
-  return { id, type, label: `Node ${id}`, data }
-}
-
 beforeAll(async () => {
   await Promise.all([import('../../src/App'), import('../../src/screens/GraphScreen')])
 })
 
-describe('graphNodeHref', () => {
-  it.each<[GraphNodeRecord['type'], string, Record<string, unknown>, string, string]>([
-    ['memory', 'memory_12', {}, '#/memories/12', 'Open in Memories'],
-    ['entity', 'entity_3', {}, '#/entities/3', 'Open in Entities'],
-    ['project', 'project_7', {}, '#/projects/7', 'Open in Projects'],
-    ['plan', 'plan_8', {}, '#/plans/8', 'Open in Plans'],
-    ['document', 'document_4', {}, '#/documents/4', 'Open in Documents'],
-    ['code_artifact', 'code_artifact_5', {}, '#/code/5', 'Open in Code'],
-    ['file', 'file_6', {}, '#/files/6', 'Open in Files'],
-    ['skill', 'skill_9', {}, '#/skills/9', 'Open in Skills'],
-  ])('maps %s nodes to the matching screen', (type, id, data, href, label) => {
-    const link = graphNodeHref(node(type, id, data))
-    expect(link).toEqual({ href, label })
-  })
-
-  it('links tasks when plan_id is present on node data', () => {
-    expect(graphNodeHref(node('task', 'task_21', { plan_id: 4 }))).toEqual({
-      href: '#/plans/4?task=21',
-      label: 'Open in Plans',
-    })
-  })
-
-  it('returns null for tasks without plan_id', () => {
-    expect(graphNodeHref(node('task', 'task_21', {}))).toBeNull()
-  })
-
-  it('returns null when the node id has no numeric suffix', () => {
-    expect(graphNodeHref(node('memory', 'memory_bad', {}))).toBeNull()
-  })
-
-  it('returns null for unknown node types', () => {
-    const unknown = node('memory', 'memory_1', {})
-    ;(unknown as { type: string }).type = 'widget'
-    expect(graphNodeHref(unknown)).toBeNull()
-  })
+beforeEach(() => {
+  // Desktop pushing geometry (>=1280px): see graph-shell suites.
+  Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+  window.localStorage.clear()
 })
 
 function focusedGraphStubs(extra: { match: string; handler: () => Response }[] = []) {
@@ -113,8 +73,8 @@ function focusedGraphStubs(extra: { match: string; handler: () => Response }[] =
   ])
 }
 
-describe('Graph node cross-links and Escape', () => {
-  it('shows an entity cross-link with the correct hash URL', async () => {
+describe('graph node cross-links and Escape', () => {
+  it('shows entity detail in the inspector with a graph cross-link', async () => {
     window.history.replaceState(null, '', '/#/graph?node=memory_101')
     focusedGraphStubs()
 
@@ -123,11 +83,14 @@ describe('Graph node cross-links and Escape', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Synthetic entity/ }))
 
+    expect(await screen.findByRole('heading', { name: 'Synthetic entity' })).toBeInTheDocument()
     const link = screen.getByRole('link', { name: 'Open in Entities' })
-    expect(link).toHaveAttribute('href', '#/entities/9')
+    expect(link).toHaveAttribute('href', '#/graph?node=entity_9&browser=entities')
+    await user.click(link)
+    expect(window.location.hash).toContain('browser=entities')
   })
 
-  it('shows a plan cross-link with the correct hash URL', async () => {
+  it('shows plan detail in the right column (the cross-link equivalent)', async () => {
     window.history.replaceState(null, '', '/#/graph?node=memory_101')
     const planSubgraph = {
       ...subgraph(),
@@ -183,6 +146,7 @@ describe('Graph node cross-links and Escape', () => {
         handler: () =>
           jsonResponse({
             id: 8,
+            title: 'Synthetic plan',
             goal: 'Synthetic plan goal',
             status: 'active',
             project_id: null,
@@ -195,8 +159,8 @@ describe('Graph node cross-links and Escape', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Synthetic plan/ }))
 
-    const link = screen.getByRole('link', { name: 'Open in Plans' })
-    expect(link).toHaveAttribute('href', '#/plans/8')
+    expect(await screen.findByRole('heading', { name: 'Synthetic plan' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open in Plans' })).not.toBeInTheDocument()
   })
 
   it('steps down Plans escape from task detail to plan then list', async () => {
@@ -275,12 +239,23 @@ describe('Graph node cross-links and Escape', () => {
 
     const user = userEvent.setup()
     await user.keyboard('{Escape}')
-    expect(window.location.hash).toBe('#/plans/4')
+    expect(window.location.hash).toBe('#/graph?node=plan_4&browser=plans&browserId=4')
     const board = await screen.findByLabelText('Task board')
-    expect(within(board).getByRole('link', { name: /Synthetic task/ })).toBeInTheDocument()
+    expect(await within(board).findByRole('button', { name: /Synthetic task/ })).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
-    expect(window.location.hash).toBe('#/plans')
+    // Second Escape closes the detail surface and restores the
+    // remembered plans browser (the board leaves with the detail).
+    expect(screen.queryByLabelText('Task board')).not.toBeInTheDocument()
+    expect(screen.queryByText('Plan detail')).not.toBeInTheDocument()
+    expect(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    expect(
+      screen.queryByRole('complementary', { name: 'Collections dock' }),
+    ).not.toBeInTheDocument()
   })
 
   it('clears graph node selection when Escape is pressed', async () => {
@@ -291,7 +266,7 @@ describe('Graph node cross-links and Escape', () => {
 
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Synthetic entity/ }))
-    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Synthetic entity' })).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
     expect(screen.getByText('Select a node to inspect its record.')).toBeInTheDocument()
@@ -336,7 +311,11 @@ describe('Search keyboard shortcut', () => {
   })
 
   it('keeps memory list filters when / is pressed on a memory detail', async () => {
-    window.history.replaceState(null, '', '/#/memories/101?page=2&q=alpha&project=7')
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?node=memory_101&browser=memories&page=2&q=alpha&project=7',
+    )
     installFetchStub([
       { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
       {
@@ -364,7 +343,7 @@ describe('Search keyboard shortcut', () => {
     ])
 
     render(<App />)
-    await screen.findByRole('heading', { name: 'Filtered memory', level: 2 })
+    await screen.findByRole('heading', { name: 'Filtered memory', level: 3 })
 
     const user = userEvent.setup()
     await user.click(document.body)

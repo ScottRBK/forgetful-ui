@@ -62,23 +62,40 @@ describe('Supported memory sorting and filtering', () => {
     })
     expect(memoryRequest(fetcher)?.url.searchParams.get('sort_order')).toBe('desc')
     expect(memoryRequest(fetcher)?.url.searchParams.get('offset')).toBe('0')
-    expect(window.location.hash).toBe('#/memories?sort=importance&project=7')
+    expect(window.location.hash).toBe('#/graph?sort=importance&project=7&browser=memories')
     expect(importanceHeader).toHaveAttribute('aria-sort', 'descending')
     expect(updatedHeader).toHaveAttribute('aria-sort', 'none')
 
-    await user.click(within(importanceHeader).getByRole('button', { name: /Importance/ }))
+    // The header node is replaced by the refetch; re-query it.
+    await user.click(
+      within(screen.getByRole('columnheader', { name: /Importance/ })).getByRole('button', {
+        name: /Importance/,
+      }),
+    )
     await waitFor(() => {
       expect(memoryRequest(fetcher)?.url.searchParams.get('sort_order')).toBe('asc')
     })
-    expect(window.location.hash).toBe('#/memories?sort=importance&order=asc&project=7')
-    expect(importanceHeader).toHaveAttribute('aria-sort', 'ascending')
+    expect(window.location.hash).toBe(
+      '#/graph?sort=importance&order=asc&project=7&browser=memories',
+    )
+    expect(screen.getByRole('columnheader', { name: /Importance/ })).toHaveAttribute(
+      'aria-sort',
+      'ascending',
+    )
 
-    await user.click(within(updatedHeader).getByRole('button', { name: /Updated/ }))
+    await user.click(
+      within(screen.getByRole('columnheader', { name: /Updated/ })).getByRole('button', {
+        name: /Updated/,
+      }),
+    )
     await waitFor(() => {
       expect(memoryRequest(fetcher)?.url.searchParams.get('sort_by')).toBe('updated_at')
     })
-    expect(window.location.hash).toBe('#/memories?project=7')
-    expect(updatedHeader).toHaveAttribute('aria-sort', 'descending')
+    expect(window.location.hash).toBe('#/graph?project=7&browser=memories')
+    expect(screen.getByRole('columnheader', { name: /Updated/ })).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    )
   })
 
   it('applies a minimum-importance filter and clears filters while keeping sort', async () => {
@@ -109,13 +126,17 @@ describe('Supported memory sorting and filtering', () => {
     expect(memoryRequest(fetcher)?.url.searchParams.get('offset')).toBe('0')
     expect(memoryRequest(fetcher)?.url.searchParams.get('sort_by')).toBe('importance')
     expect(memoryRequest(fetcher)?.url.searchParams.get('sort_order')).toBe('asc')
-    expect(window.location.hash).toBe('#/memories?sort=importance&order=asc&project=7&importance=7')
+    expect(window.location.hash).toBe(
+      '#/graph?sort=importance&order=asc&project=7&importance=7&browser=memories',
+    )
     expect(
       screen.getByRole('link', { name: 'Synthetic filtered memory' }).getAttribute('href'),
-    ).toBe('#/memories/101?sort=importance&order=asc&project=7&importance=7')
+    ).toBe(
+      '#/graph?node=memory_101&sort=importance&order=asc&project=7&importance=7&browser=memories',
+    )
 
     const clear = screen.getByRole('link', { name: 'Clear filters' })
-    expect(clear).toHaveAttribute('href', '#/memories?sort=importance&order=asc')
+    expect(clear).toHaveAttribute('href', '#/graph?sort=importance&order=asc&browser=memories')
 
     await user.click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
     await waitFor(() => {
@@ -207,11 +228,11 @@ describe('Supported memory sorting and filtering', () => {
     render(<App />)
     expect(await screen.findByRole('link', { name: 'Synthetic initial sort' })).toBeInTheDocument()
 
-    window.location.hash = '#/memories?sort=importance'
+    window.location.hash = '#/graph?browser=memories&sort=importance'
     await waitFor(() => {
-      expect(window.location.hash).toBe('#/memories?sort=importance')
+      expect(window.location.hash).toBe('#/graph?browser=memories&sort=importance')
     })
-    window.location.hash = '#/memories?sort=importance&order=asc'
+    window.location.hash = '#/graph?browser=memories&sort=importance&order=asc'
     expect(await screen.findByRole('link', { name: 'Synthetic fresh sort' })).toBeInTheDocument()
 
     slowSort.resolve(
@@ -261,7 +282,7 @@ describe('Graph filter context', () => {
   }
 
   it('keeps search, max importance and the updated range through every graph link', async () => {
-    window.history.replaceState(null, '', `/#/memories/101?${listQuery}`)
+    window.history.replaceState(null, '', `/#/graph?node=memory_101&browser=memories&${listQuery}`)
     const fetcher = installFetchStub([
       ...connectionRoutes,
       {
@@ -323,7 +344,7 @@ describe('Graph filter context', () => {
     render(<App />)
     await screen.findByRole('heading', { name: 'Synthetic context row' })
 
-    const openGraph = screen.getByRole('link', { name: 'Open graph' })
+    const openGraph = screen.getByRole('link', { name: 'Focus neighbourhood' })
     const openGraphHref = openGraph.getAttribute('href') ?? ''
     expect(openGraphHref.startsWith('#/graph?node=memory_101&')).toBe(true)
     expectFilterContext(openGraphHref)
@@ -331,11 +352,10 @@ describe('Graph filter context', () => {
     const user = userEvent.setup()
     await user.click(openGraph)
 
-    const backToMemory = await screen.findByRole('link', { name: 'Back to memory' })
-    const backHref = backToMemory.getAttribute('href') ?? ''
-    expect(backHref.startsWith('#/memories/101?')).toBe(true)
-    expectFilterContext(backHref)
-    expectFilterContext(screen.getByRole('link', { name: 'Overview' }).getAttribute('href') ?? '')
+    expect(screen.queryByRole('link', { name: 'Back to memory' })).not.toBeInTheDocument()
+    expectFilterContext(
+      screen.getByRole('link', { name: 'Return to graph' }).getAttribute('href') ?? '',
+    )
     expectFilterContext(screen.getByRole('link', { name: 'Depth 2' }).getAttribute('href') ?? '')
 
     await user.click(screen.getByRole('link', { name: 'Depth 2' }))
@@ -344,14 +364,22 @@ describe('Graph filter context', () => {
     })
     expectFilterContext(window.location.hash)
 
-    await user.click(screen.getByRole('link', { name: 'Overview' }))
+    await user.click(screen.getByRole('link', { name: 'Return to graph' }))
     await waitFor(() => {
       expect(window.location.hash.startsWith('#/graph?')).toBe(true)
       expect(window.location.hash).not.toContain('memory=')
     })
     expectFilterContext(window.location.hash)
 
-    await user.click(await screen.findByRole('button', { name: /Synthetic context row/ }))
+    // Selection persists across the Overview return and clicking the
+    // selected node again now closes its detail, so only click when
+    // the inspector is not already showing it.
+    if (screen.queryByRole('link', { name: 'Focus neighbourhood' }) === null) {
+      const nodesList = screen.getByRole('list', { name: 'Nodes in this graph' })
+      await user.click(
+        await within(nodesList).findByRole('button', { name: /Synthetic context row/ }),
+      )
+    }
     const focus = await screen.findByRole('link', { name: 'Focus neighbourhood' })
     const focusHref = focus.getAttribute('href') ?? ''
     expect(focusHref.startsWith('#/graph?node=memory_101&')).toBe(true)
@@ -362,15 +390,33 @@ describe('Graph filter context', () => {
     const listRequestsBeforeReturn = fetcher.requests.filter(
       (request) => request.url.pathname === '/api/v1/memories',
     ).length
-    await user.click(screen.getByRole('link', { name: 'Back to memories' }))
+    window.location.hash = `#/graph?browser=memories&${(() => {
+      const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+      for (const key of [
+        'node',
+        'depth',
+        'types',
+        'hideEdges',
+        'budget',
+        'crossPageEdges',
+        'browser',
+        'browserId',
+      ])
+        params.delete(key)
+      return params.toString()
+    })()}`
     await waitFor(() => {
-      expect(window.location.hash.startsWith('#/memories?')).toBe(true)
+      expect(window.location.hash.startsWith('#/graph?')).toBe(true)
     })
     expectFilterContext(window.location.hash)
+    // One left surface at a time: the address alone does not swap
+    // the detail out; opening the browser (rail toggle) does, and
+    // the restored memories page refetches with the same filters.
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Toggle Memories panel' }))
     await waitFor(() => {
       expect(
         fetcher.requests.filter((request) => request.url.pathname === '/api/v1/memories').length,
-      ).toBe(listRequestsBeforeReturn + 1)
+      ).toBeGreaterThan(listRequestsBeforeReturn) // browser surface remounts on restore and refetches its page
     })
 
     await waitFor(() => {

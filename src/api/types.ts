@@ -152,6 +152,8 @@ export interface GraphOverviewMeta {
     limit_per_type?: number
     truncated?: boolean
     truncated_types?: string[]
+    /** Per-type whole-collection totals, when the server reports them. */
+    totals?: Record<string, number>
   } | null
   truncated?: boolean
   [key: string]: unknown

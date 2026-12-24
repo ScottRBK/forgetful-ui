@@ -1,37 +1,17 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { getPlan, getProject, getTask, listPlans, listTasks } from '../../api/client'
-import type { PlanRecord, TaskDetailRecord, TaskSummaryRecord } from '../../api/types'
-import { DetailField } from '../../components/DetailField'
-import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
-import { OutOfRangePanel } from '../../components/OutOfRangePanel'
-import { PaginationBar } from '../../components/PaginationBar'
-import PlanDependencyGraph from '../../components/PlanDependencyGraph'
-import { PlanCreateForm, PlanDelete, PlanEditor } from '../../components/PlanWrite'
-import { ProjectSelectView } from '../../components/ProjectSelect'
-import {
-  TaskClaim,
-  TaskCreateForm,
-  TaskDelete,
-  TaskDependencies,
-  TaskEditor,
-  TaskTransition,
-} from '../../components/TaskWrite'
-import { type ApiDataState, useApiData } from '../../hooks/useApiData'
-import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
-import { useIdTitles } from '../../hooks/useIdTitles'
-import { useProjectOptions } from '../../hooks/useProjectOptions'
-import { useResizablePane } from '../../hooks/useResizablePane'
-import { useWriteMode } from '../../hooks/useWriteMode'
-import { formatDate } from '../../lib/format'
-import { downstreamDependentIds } from '../../lib/planDependencyGraph'
-import {
-  collectResourcePages,
-  RESOURCE_PAGE_SIZE,
-  resourceOffset,
-  resourceTotalPages,
-} from '../../lib/resourcePages'
+import { useId } from 'react'
+import type { TaskSummaryRecord } from '../../api/types'
 import type { PlansRoute } from '../../router'
-import { memoriesHref, navigate, plansHref, projectsHref } from '../../router'
+import { plansHref } from '../../router'
+
+/** Cross-plan warning variant: 'b' (default) drops plan ids from the copy; 'a' keeps the numbers and states the limit plainly. Switch by changing this one line. */
+
+export const TASK_STATES = [
+  { value: 'todo', label: 'To do' },
+  { value: 'doing', label: 'Doing' },
+  { value: 'waiting', label: 'Waiting' },
+  { value: 'done', label: 'Done' },
+  { value: 'cancelled', label: 'Cancelled' },
+] as const
 
 export function PlanningUnknownNotice({ onRetry }: { onRetry: () => void }) {
   return (
@@ -53,12 +33,48 @@ export function TaskCard({
   task,
   planId,
   route,
+  onSelectTask,
 }: {
   task: TaskSummaryRecord
   planId: number
   route: PlansRoute
+  onSelectTask?: (taskId: number) => void
 }) {
   const selected = route.taskId === task.id
+  const className = `
+        block w-full rounded border border-line bg-panel px-2.5 py-2 text-left
+        hover:border-line-strong hover:bg-canvas/60
+        focus-visible:outline-2 focus-visible:outline-offset-2
+        focus-visible:outline-teal ${selected ? 'border-teal bg-teal-soft/50' : ''}
+      `
+  const body = (
+    <>
+      <span className="task-card-title block text-[12px] font-medium text-ink">{task.title}</span>
+      <span className="mt-1 block text-[10px] text-muted">Priority {task.priority ?? '—'}</span>
+      <span className="block text-[10px] text-muted">
+        Agent {task.assigned_agent ?? 'Unassigned'}
+      </span>
+      <span className="block text-[10px] text-muted">
+        {task.criteria_met ?? 0}/{task.criteria_total ?? 0} criteria
+      </span>
+      {task.blocked && (
+        <span className="chip mt-1.5 inline-block bg-copper-soft text-copper">Blocked</span>
+      )}
+    </>
+  )
+  if (onSelectTask) {
+    return (
+      <button
+        type="button"
+        onClick={() => onSelectTask(task.id)}
+        data-task-id={task.id}
+        aria-current={selected ? 'true' : undefined}
+        className={className}
+      >
+        {body}
+      </button>
+    )
+  }
   return (
     <a
       href={plansHref({
@@ -71,24 +87,9 @@ export function TaskCard({
       })}
       data-task-id={task.id}
       aria-current={selected ? 'true' : undefined}
-      className={`
-        block rounded border border-line bg-panel px-2.5 py-2
-        hover:border-line-strong hover:bg-canvas/60
-        focus-visible:outline-2 focus-visible:outline-offset-2
-        focus-visible:outline-teal ${selected ? 'border-teal bg-teal-soft/50' : ''}
-      `}
+      className={className}
     >
-      <span className="task-card-title block text-[12px] font-medium text-ink">{task.title}</span>
-      <span className="mt-1 block text-[10px] text-muted">Priority {task.priority ?? '—'}</span>
-      <span className="block text-[10px] text-muted">
-        Agent {task.assigned_agent ?? 'Unassigned'}
-      </span>
-      <span className="block text-[10px] text-muted">
-        {task.criteria_met ?? 0}/{task.criteria_total ?? 0} criteria
-      </span>
-      {task.blocked && (
-        <span className="chip mt-1.5 inline-block bg-copper-soft text-copper">Blocked</span>
-      )}
+      {body}
     </a>
   )
 }
@@ -99,12 +100,14 @@ export function TaskColumn({
   tasks,
   planId,
   route,
+  onSelectTask,
 }: {
   state: string
   label: string
   tasks: TaskSummaryRecord[]
   planId: number
   route: PlansRoute
+  onSelectTask?: (taskId: number) => void
 }) {
   const headingId = useId()
   return (
@@ -127,7 +130,7 @@ export function TaskColumn({
         <ul className="space-y-2 p-2">
           {tasks.map((task) => (
             <li key={task.id}>
-              <TaskCard task={task} planId={planId} route={route} />
+              <TaskCard task={task} planId={planId} route={route} onSelectTask={onSelectTask} />
             </li>
           ))}
         </ul>

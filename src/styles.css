@@ -275,6 +275,11 @@ body {
     line-height: 1.5;
   }
 
+  #collections-column .th-label {
+    color: var(--color-ink-soft);
+  }
+
+  #collections-column .sort-indicator,
   #activity-stream-panel .sort-indicator {
     color: var(--color-ink-soft);
   }
@@ -762,6 +767,17 @@ body {
     .resource-layout:not(.has-selection) .resource-detail {
       display: none;
     }
+  }
+
+  /* The hosted memories list is the panel's only pane now: its
+     table keeps a readable minimum and scrolls inside the panel
+     instead of squeezing its sortable headers at column width. */
+  #collections-column .memories-list {
+    overflow-x: auto;
+  }
+
+  #collections-column .memories-list table {
+    min-width: 360px;
   }
 }
 

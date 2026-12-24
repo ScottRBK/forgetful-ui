@@ -123,8 +123,14 @@ function requestLines(fetcher: FetchStub): string[] {
 }
 
 async function openDetail(fetcher: FetchStub): Promise<void> {
-  window.history.replaceState(null, '', '/#/memories/101')
+  window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
   render(<App />)
+  // Order explicitly on the detail request: the heading can only
+  // render once that fetch lands, and under load the mount-to-fetch
+  // chain alone can exceed findByRole's default budget.
+  await waitFor(() =>
+    expect(fetcher.requests.some((r) => r.url.pathname === '/api/v1/memories/101')).toBe(true),
+  )
   expect(await screen.findByRole('heading', { name: detail.title })).toBeInTheDocument()
   expect(fetcher.requests.length).toBeGreaterThan(0)
 }
@@ -148,12 +154,14 @@ describe('Write mode', () => {
     await waitFor(() => expect(discoveryDelivered).toBe(true))
 
     // Only reads went out, including the discovery document that carries the ceiling.
+    // The detail surface is showing, so the hosted memories list
+    // (and its project options) never mount: reads are the focused
+    // graph, the one detail fetch, and connection discovery.
     expect(requestLines(fetcher)).toEqual([
       'GET /.well-known',
       'GET /api/v1/auth/info',
+      'GET /api/v1/graph/subgraph?node_id=memory_101&depth=1&max_nodes=100000',
       'GET /api/v1/memories/101',
-      'GET /api/v1/memories?limit=20&offset=0&sort_by=updated_at&sort_order=desc',
-      'GET /api/v1/projects?limit=100&offset=0',
       'GET /health',
     ])
     expect(screen.queryByRole('button', { name: 'Edit memory' })).not.toBeInTheDocument()
@@ -161,45 +169,45 @@ describe('Write mode', () => {
     expect(screen.queryByLabelText('Link memory ids')).not.toBeInTheDocument()
     expect(screen.queryByText(/Write mode is on/)).not.toBeInTheDocument()
     // No toggle is offered, only a label: the browser cannot raise this ceiling.
-    const header = screen.getByRole('banner')
-    expect(within(header).queryByRole('button', { name: 'Read-only' })).not.toBeInTheDocument()
-    expect(within(header).getByText('Read-only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Read-only preview/)).toBeInTheDocument()
     expect(screen.getByText(/Nothing is written/)).toBeInTheDocument()
   })
 
   it('fails closed when discovery has no rest_writes key', async () => {
     window.localStorage.setItem('forgetful-ui.write-mode', 'on')
     let discoveryDelivered = false
-    installFetchStub(
+    const fetcher = installFetchStub(
       routes([], null, () => {
         discoveryDelivered = true
       }),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
 
     render(<App />)
     await waitFor(() => expect(discoveryDelivered).toBe(true))
+    await waitFor(() =>
+      expect(fetcher.requests.some((r) => r.url.pathname === '/api/v1/memories/101')).toBe(true),
+    )
     await screen.findByRole('heading', { name: detail.title })
 
     expect(screen.queryByRole('button', { name: 'Edit memory' })).not.toBeInTheDocument()
-    const header = screen.getByRole('banner')
-    expect(within(header).queryByRole('button', { name: 'Read-only' })).not.toBeInTheDocument()
-    expect(within(header).getByText('Read-only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Read-only preview/)).toBeInTheDocument()
   })
 
   it('shows no controls when the browser has opted out, and offers the way back', async () => {
     window.localStorage.setItem('forgetful-ui.write-mode', 'off')
     installFetchStub(routes([], true))
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
 
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
     expect(screen.queryByRole('button', { name: 'Edit memory' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Write mode is on/)).not.toBeInTheDocument()
-    const toggle = within(screen.getByRole('banner')).getByRole('button', { name: 'Read-only' })
-    expect(toggle).toHaveAttribute('aria-pressed', 'false')
-    expect(toggle.getAttribute('title')).toMatch(/allows writes but they are off/)
+    const toggle = screen.getByRole('button', { name: 'Turn on' })
+    expect(toggle).toBeInTheDocument()
 
     const user = userEvent.setup()
     await user.click(toggle)
@@ -209,7 +217,7 @@ describe('Write mode', () => {
 
   it('offers writes when the instance advertises them and the browser has not opted out', async () => {
     installFetchStub(routes([], true))
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
 
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
@@ -217,9 +225,7 @@ describe('Write mode', () => {
     expect(screen.getByRole('button', { name: 'Edit memory' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Mark obsolete' })).toBeInTheDocument()
     expect(screen.getByText(/Write mode is on/)).toBeInTheDocument()
-    expect(
-      within(screen.getByRole('banner')).getByRole('button', { name: 'Write mode on' }),
-    ).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Turn off' })).toBeInTheDocument()
     // Nothing on screen may still claim the UI is read-only.
     expect(screen.queryByText(/Nothing is written/)).not.toBeInTheDocument()
     expect(screen.getByText(/Edits, archives and links are sent/)).toBeInTheDocument()
@@ -249,10 +255,16 @@ describe('Write mode', () => {
     await user.type(content, 'Edited prose that must survive a rejection.')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    expect(await screen.findByRole('alert')).toHaveTextContent(rejection)
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Nothing was changed. Your edits are still in the form.',
-    )
+    expect(
+      await within(
+        await screen.findByRole('complementary', { name: 'Collections dock' }),
+      ).findByRole('alert'),
+    ).toHaveTextContent(rejection)
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).getByRole(
+        'alert',
+      ),
+    ).toHaveTextContent('Nothing was changed. Your edits are still in the form.')
     expect(screen.getByLabelText('Content')).toHaveValue(
       'Edited prose that must survive a rejection.',
     )
@@ -294,7 +306,9 @@ describe('Write mode', () => {
     serverMoved = true
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Someone else changed this memory since you opened it.')
     expect(alert).toHaveTextContent('Your text is still here')
     expect(screen.getByLabelText('Content')).toHaveValue('My unsaved wording.')
@@ -334,7 +348,11 @@ describe('Write mode', () => {
     await user.clear(screen.getByLabelText('Content'))
     await user.type(screen.getByLabelText('Content'), 'My unsaved wording.')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Someone else changed this memory')
+    expect(
+      await within(
+        await screen.findByRole('complementary', { name: 'Collections dock' }),
+      ).findByRole('alert'),
+    ).toHaveTextContent('Someone else changed this memory')
     expect(putBodies()).toEqual([])
 
     await user.click(screen.getByRole('button', { name: /Discard my edits and reload/ }))
@@ -373,7 +391,11 @@ describe('Write mode', () => {
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
     expect(await screen.findByText('Saved.')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).queryByRole(
+        'alert',
+      ),
+    ).not.toBeInTheDocument()
     expect(putBodies()).toEqual([{ title: 'Saved cleanly' }])
   })
 
@@ -406,7 +428,7 @@ describe('Write mode', () => {
     await user.click(screen.getByRole('button', { name: 'Edit memory' }))
     expect(screen.getByLabelText('Content')).toHaveValue(detail.content)
 
-    await user.click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
+    await user.click(screen.getByRole('button', { name: 'Refresh graph' }))
     await waitFor(() => expect(screen.getByLabelText('Content')).toHaveValue('Refreshed content.'))
 
     await user.clear(screen.getByLabelText('Title'))
@@ -446,14 +468,18 @@ describe('Write mode', () => {
     await user.clear(screen.getByLabelText('Content'))
     await user.type(screen.getByLabelText('Content'), 'My in-progress draft.')
 
-    await user.click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
+    await user.click(screen.getByRole('button', { name: 'Refresh graph' }))
     await waitFor(() => expect(gets).toBeGreaterThan(1))
     // The draft survives the refresh untouched…
     expect(screen.getByLabelText('Content')).toHaveValue('My in-progress draft.')
 
     // …and saving it surfaces the conflict instead of silently winning.
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Someone else changed this memory')
+    expect(
+      await within(
+        await screen.findByRole('complementary', { name: 'Collections dock' }),
+      ).findByRole('alert'),
+    ).toHaveTextContent('Someone else changed this memory')
     expect(screen.getByLabelText('Content')).toHaveValue('My in-progress draft.')
     expect(putBodies()).toEqual([])
   })
@@ -521,7 +547,9 @@ describe('Write mode', () => {
     await user.click(screen.getByRole('button', { name: 'Edit memory' }))
     await user.type(screen.getByLabelText('Project ids'), '7, abc, 12x')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent(/abc/)
     expect(alert).toHaveTextContent(/12x/)
     expect(putBodies()).toEqual([])
@@ -604,7 +632,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
     const user = userEvent.setup()
@@ -641,7 +669,9 @@ describe('Write mode', () => {
     await user.clear(keywords)
     await user.type(keywords, 'Paris, FR, London, UK')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent(/London, UK/)
     expect(putBodies()).toEqual([])
     expect(screen.queryByText('Saved.')).not.toBeInTheDocument()
@@ -670,7 +700,9 @@ describe('Write mode', () => {
     await user.clear(screen.getByLabelText('Title'))
     await user.type(screen.getByLabelText('Title'), 'Retitled')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent(/Confidence/)
     expect(putBodies()).toEqual([])
     expect(screen.queryByText('Saved.')).not.toBeInTheDocument()
@@ -706,7 +738,7 @@ describe('Write mode', () => {
     await user.click(screen.getByRole('button', { name: 'Edit memory' }))
     const title = screen.getByLabelText('Title')
     await user.type(title, ' ')
-    await user.click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
+    await user.click(screen.getByRole('button', { name: 'Refresh graph' }))
     await waitFor(() => expect(screen.getByLabelText('Content')).toHaveValue('Refreshed content.'))
     await user.clear(screen.getByLabelText('Title'))
     await user.type(screen.getByLabelText('Title'), 'Retitled')
@@ -749,12 +781,20 @@ describe('Write mode', () => {
     await user.clear(content)
     await user.type(content, 'Draft that will conflict.')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Someone else changed this memory')
+    expect(
+      await within(
+        await screen.findByRole('complementary', { name: 'Collections dock' }),
+      ).findByRole('alert'),
+    ).toHaveTextContent('Someone else changed this memory')
     await user.clear(content)
     await user.type(content, detail.content)
-    await user.click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
+    await user.click(screen.getByRole('button', { name: 'Refresh graph' }))
     await waitFor(() => expect(screen.getByLabelText('Content')).toHaveValue('Refreshed content.'))
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).queryByRole(
+        'alert',
+      ),
+    ).not.toBeInTheDocument()
     expect(puts).toBe(0)
   })
 
@@ -788,10 +828,12 @@ describe('Write mode', () => {
     const content = screen.getByLabelText('Content')
     await user.clear(content)
     await user.type(content, 'Draft on a moved record.')
-    await user.click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
+    await user.click(screen.getByRole('button', { name: 'Refresh graph' }))
     await waitFor(() => expect(gets).toBeGreaterThanOrEqual(2))
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Someone else changed this memory')
     expect(putBodies()).toEqual([])
   })
@@ -823,7 +865,11 @@ describe('Write mode', () => {
     await user.type(screen.getByLabelText('Title'), 'Retitled with microseconds intact')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
     expect(await screen.findByText('Saved.')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).queryByRole(
+        'alert',
+      ),
+    ).not.toBeInTheDocument()
     expect(putBodies()).toEqual([{ title: 'Retitled with microseconds intact' }])
   })
 
@@ -833,7 +879,9 @@ describe('Write mode', () => {
     const user = userEvent.setup()
     await user.type(screen.getByLabelText('Link memory ids'), '1e3, abc, 2147483648')
     await user.click(screen.getByRole('button', { name: 'Review' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent(/1e3/)
     expect(alert).toHaveTextContent(/abc/)
     expect(alert).toHaveTextContent(/2147483648/)
@@ -962,42 +1010,32 @@ describe('Write mode', () => {
     expect(resolvesBefore).toBeGreaterThanOrEqual(1)
 
     serverTitle = 'New title 12'
-    await userEvent
-      .setup()
-      .click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh graph' }))
 
     expect((await screen.findAllByText('New title 12')).length).toBeGreaterThanOrEqual(1)
     expect(screen.queryByText('Old title 12')).not.toBeInTheDocument()
     expect(resolveCount()).toBeGreaterThan(resolvesBefore)
   })
 
-  it('refreshes both the memory list and the selected detail from the Refresh control', async () => {
+  it('refreshes the selected detail from the Refresh graph control', async () => {
     const fetcher = installFetchStub(routes())
     await openDetail(fetcher)
-    const listCount = () =>
-      fetcher.requests.filter((r) => r.url.pathname === '/api/v1/memories' && r.method === 'GET')
-        .length
     const detailCount = () =>
       fetcher.requests.filter(
         (r) => r.url.pathname === '/api/v1/memories/101' && r.method === 'GET',
       ).length
-    const listsBefore = listCount()
     const detailsBefore = detailCount()
-    expect(listsBefore).toBeGreaterThanOrEqual(1)
     expect(detailsBefore).toBeGreaterThanOrEqual(1)
-    await userEvent
-      .setup()
-      .click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
-    await waitFor(() => expect(listCount()).toBeGreaterThan(listsBefore))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh graph' }))
     await waitFor(() => expect(detailCount()).toBeGreaterThan(detailsBefore))
   })
 
   it('shows a visible scope label on the refresh control at any width', async () => {
     const fetcher = installFetchStub(routes())
     await openDetail(fetcher)
-    const button = screen.getByRole('button', { name: 'Refresh memories and detail' })
-    expect(button).toHaveTextContent('Refresh all')
-    expect(button.querySelector('span')?.className ?? '').not.toContain('hidden')
+    const button = screen.getByRole('button', { name: 'Refresh graph' })
+    expect(button).toHaveAttribute('aria-label', 'Refresh graph')
+    expect(button).toHaveAttribute('title', 'Refresh graph')
   })
 
   it('keeps the numeric id in linked rows when the title lookup fails', async () => {
@@ -1094,7 +1132,7 @@ describe('Write mode', () => {
       },
     ])
 
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1146,7 +1184,7 @@ describe('Write mode', () => {
         },
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
     const user = userEvent.setup()
@@ -1196,7 +1234,7 @@ describe('Write mode', () => {
       },
     ])
 
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1277,7 +1315,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1328,7 +1366,7 @@ describe('Write mode', () => {
         },
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: tricky.title })
 
@@ -1368,7 +1406,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1378,7 +1416,9 @@ describe('Write mode', () => {
     await user.type(screen.getByLabelText('Title'), 'x')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('content: String too short')
     expect(alert).toHaveTextContent('title: String too long (got 500)')
     expect(alert).not.toHaveTextContent('Request failed with status 400')
@@ -1399,7 +1439,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
     expect(screen.getByText(/Write mode is on/)).toBeInTheDocument()
@@ -1410,7 +1450,9 @@ describe('Write mode', () => {
     await user.type(screen.getByLabelText('Content'), 'Draft that must survive a lock.')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent(WRITES_DISABLED_MESSAGE)
     expect(alert).toHaveTextContent('Nothing was changed. Your edits are still in the form.')
     // The gate lowered instead of replacing the app: the banner and toggle
@@ -1420,9 +1462,8 @@ describe('Write mode', () => {
     })
     expect(screen.queryByText(/Access denied/)).not.toBeInTheDocument()
     expect(screen.getByLabelText('Content')).toHaveValue('Draft that must survive a lock.')
-    const header = screen.getByRole('banner')
-    expect(within(header).queryByRole('button', { name: 'Write mode on' })).not.toBeInTheDocument()
-    expect(within(header).getByText('Read-only')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument()
+    expect(screen.getByText(/Read-only preview/)).toBeInTheDocument()
   })
 
   it('keeps global handling for a genuine access denial', async () => {
@@ -1438,7 +1479,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1482,7 +1523,7 @@ describe('Write mode', () => {
         },
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1512,7 +1553,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1529,7 +1570,7 @@ describe('Write mode', () => {
 
   it('blocks archive confirmation on an invalid replacement id', async () => {
     const fetcher = installFetchStub(routes([]))
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1567,7 +1608,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1616,7 +1657,7 @@ describe('Write mode', () => {
         handler: () => gate,
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1672,7 +1713,7 @@ describe('Write mode', () => {
           }),
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
     const user = userEvent.setup()
@@ -1683,7 +1724,7 @@ describe('Write mode', () => {
 
   it('clears a stale link preview when the input changes', async () => {
     installFetchStub(routes([]))
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1707,7 +1748,7 @@ describe('Write mode', () => {
       throw new Error('storage denied')
     })
     installFetchStub(routes([], true))
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
     expect(screen.getByText(/Write mode is on/)).toBeInTheDocument()
@@ -1718,11 +1759,7 @@ describe('Write mode', () => {
     await waitFor(() => {
       expect(screen.queryByText(/Write mode is on/)).not.toBeInTheDocument()
     })
-    const header = screen.getByRole('banner')
-    expect(within(header).getByRole('button', { name: 'Read-only' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
+    expect(screen.getByRole('button', { name: 'Turn on' })).toBeInTheDocument()
   })
 
   it('keeps the write indicator on screens without their own write controls', async () => {
@@ -1741,9 +1778,7 @@ describe('Write mode', () => {
     window.history.replaceState(null, '', '/#/projects')
     render(<App />)
     expect(await screen.findByText(/Write mode is on/)).toBeInTheDocument()
-    expect(
-      within(screen.getByRole('banner')).getByRole('button', { name: 'Write mode on' }),
-    ).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Turn off' })).toBeInTheDocument()
   })
 
   it('says the link is still there when an unlink fails', async () => {
@@ -1775,7 +1810,7 @@ describe('Write mode', () => {
         handler: () => jsonResponse({ error: 'Link not found' }, 404),
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1783,7 +1818,9 @@ describe('Write mode', () => {
     await user.click(screen.getByRole('button', { name: 'Remove' }))
     await user.click(screen.getByRole('button', { name: 'Confirm remove' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Link not found')
     expect(alert).toHaveTextContent('The link is still there.')
     expect(alert).not.toHaveTextContent('edits are still in the form')
@@ -1818,14 +1855,16 @@ describe('Write mode', () => {
         handler: () => jsonResponse({ error: 'Restore refused by policy' }, 400),
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Restore memory' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Restore refused by policy')
     expect(alert).toHaveTextContent('The memory is still archived.')
     expect(alert).not.toHaveTextContent('Nothing was changed')
@@ -1852,7 +1891,9 @@ describe('Write mode', () => {
     await user.type(screen.getByLabelText('Content'), 'Edited prose lost in transit.')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Failed to fetch')
     expect(alert).toHaveTextContent('could not confirm whether this was saved')
     expect(alert).toHaveTextContent('may have been saved before the response was lost')
@@ -1887,7 +1928,9 @@ describe('Write mode', () => {
     await user.type(screen.getByLabelText('Content'), 'Edited prose with an unreadable reply.')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('could not confirm whether this was saved')
     expect(alert).toHaveTextContent('may have been saved before the response was lost')
     expect(alert).not.toHaveTextContent('Nothing was changed')
@@ -1910,7 +1953,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1941,7 +1984,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -1990,14 +2033,16 @@ describe('Write mode', () => {
         },
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
     const user = userEvent.setup()
     await user.click(screen.getByRole('button', { name: 'Restore memory' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('could not confirm whether the memory was restored')
     expect(alert).toHaveTextContent('may have been restored before the response was lost')
     expect(alert).not.toHaveTextContent('The memory is still archived.')
@@ -2012,7 +2057,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -2021,7 +2066,9 @@ describe('Write mode', () => {
     await user.click(screen.getByRole('button', { name: 'Review' }))
     await user.click(screen.getByRole('button', { name: 'Add link' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Link refused by policy')
     expect(alert).toHaveTextContent('Nothing was linked. Your ids are still in the input.')
     expect(screen.getByLabelText('Link memory ids')).toHaveValue('12')
@@ -2038,7 +2085,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -2047,7 +2094,9 @@ describe('Write mode', () => {
     await user.click(screen.getByRole('button', { name: 'Review' }))
     await user.click(screen.getByRole('button', { name: 'Add link' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('could not confirm whether any links were created')
     expect(alert).toHaveTextContent('may have been created before the response was lost')
     expect(alert).toHaveTextContent('still in the input')
@@ -2086,7 +2135,7 @@ describe('Write mode', () => {
         },
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -2094,7 +2143,9 @@ describe('Write mode', () => {
     await user.click(screen.getByRole('button', { name: 'Remove' }))
     await user.click(screen.getByRole('button', { name: 'Confirm remove' }))
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('could not confirm whether the link was removed')
     expect(alert).toHaveTextContent('may have been removed before the response was lost')
     expect(alert).not.toHaveTextContent('The link is still there.')
@@ -2156,8 +2207,7 @@ describe('Write mode', () => {
     await user.type(within(form).getByLabelText('Agent model'), 'test-model')
     await user.click(within(form).getByRole('button', { name: 'Create memory' }))
 
-    expect(await screen.findByText('Created memory #202.')).toBeInTheDocument()
-    expect(window.location.hash).toContain('/memories/202')
+    expect(await screen.findByRole('heading', { name: 'Created memory' })).toBeInTheDocument()
     const posts = fetcher.requests.filter((request) => request.method === 'POST')
     expect(posts).toHaveLength(1)
     expect(posts[0]?.url.pathname).toBe('/api/v1/memories')
@@ -2226,7 +2276,7 @@ describe('Write mode', () => {
     await user.type(within(form).getByLabelText('Content'), 'Bare content.')
     await user.click(within(form).getByRole('button', { name: 'Create memory' }))
 
-    expect(await screen.findByText('Created memory #203.')).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Bare memory' })).toBeInTheDocument()
     // Context, keywords and tags are required by the server validator, so
     // they are sent (empty validates, missing does not). Every optional
     // field is absent instead of an empty string or an empty list.
@@ -2278,7 +2328,7 @@ describe('Write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: detail.title })
 
@@ -2348,7 +2398,9 @@ describe('Write mode', () => {
     await user.clear(screen.getByLabelText('Title'))
     await user.type(screen.getByLabelText('Title'), 'Retitled')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('skill_ids')
     expect(alert).toHaveTextContent('Unknown skill id')
     expect(alert).toHaveTextContent('Nothing was changed')
@@ -2414,7 +2466,7 @@ describe('Write mode', () => {
         },
       },
     ])
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     render(<App />)
     await screen.findByRole('heading', { name: sourced.title })
 

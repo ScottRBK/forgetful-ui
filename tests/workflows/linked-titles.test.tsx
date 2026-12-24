@@ -58,7 +58,7 @@ describe('Linked memory title cards', () => {
   })
 
   it('shows the resolved title with the numeric id kept secondary, in one batched request', async () => {
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     const fetcher = installFetchStub(
       routes((request) =>
         jsonResponse({
@@ -70,7 +70,7 @@ describe('Linked memory title cards', () => {
     await screen.findByRole('heading', { name: 'Synthetic source memory' })
 
     const chip = await screen.findByRole('link', { name: 'Linked memory title 12' })
-    expect(chip).toHaveAttribute('href', '#/memories/12')
+    expect(chip).toHaveAttribute('href', '#/graph?node=memory_12&browser=memories')
     expect(chip).toHaveTextContent('Linked memory title 12')
     expect(chip).toHaveTextContent('#12')
     expect(screen.getByText('#34')).toBeInTheDocument()
@@ -80,7 +80,7 @@ describe('Linked memory title cards', () => {
   })
 
   it('falls back to the plain id when the lookup fails, never a blank', async () => {
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     installFetchStub(routes(() => jsonResponse({ error: 'boom' }, 500)))
     render(<App />)
     await screen.findByRole('heading', { name: 'Synthetic source memory' })

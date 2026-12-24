@@ -122,10 +122,14 @@ describe('Timeline live activity stream', () => {
     expect(screen.getByText('3 events')).toBeInTheDocument()
   })
 
-  it('reopens the stream when filters change', async () => {
+  it('filters the shared stream in place when filters change', async () => {
     window.history.replaceState(null, '', '/#/timeline')
     const eventSource = installEventSourceMock()
-    installFetchStub([...connectionRoutes, capabilitiesRoute(true), activityRoute()])
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      capabilitiesRoute(true),
+      activityRoute(),
+    ])
 
     render(<App />)
     await screen.findByText('updated memory #901')
@@ -133,10 +137,32 @@ describe('Timeline live activity stream', () => {
     expect(first?.url).not.toContain('entity_type=')
 
     await userEvent.selectOptions(screen.getByLabelText('Entity type filter'), 'memory')
-    await waitFor(() => expect(eventSource.instances.length).toBeGreaterThan(1))
-    const second = eventSource.last()
-    expect(first?.closed).toBe(true)
-    expect(second?.url).toContain('entity_type=memory')
+    // The panel filters in place over the one graph-owned socket: no
+    // reopen, and the history request carries the filter.
+    await waitFor(() =>
+      expect(
+        fetcher.requests.some(
+          (request) =>
+            request.url.pathname === '/api/v1/activity' &&
+            request.url.searchParams.get('entity_type') === 'memory',
+        ),
+      ).toBe(true),
+    )
+    expect(eventSource.instances).toHaveLength(1)
+    expect(first?.closed).toBe(false)
+    // Live rows are filtered client-side: a project event never shows,
+    // a memory event does.
+    const source = eventSource.last()
+    await act(async () => {
+      source?.dispatch('open')
+      source?.dispatch(
+        'activity',
+        JSON.stringify({ ...liveEvent, seq: 12, entity_type: 'project', entity_id: 55 }),
+      )
+      source?.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 13 }))
+    })
+    await screen.findByText('created memory #902')
+    expect(screen.queryByText('created project #55')).not.toBeInTheDocument()
   })
 
   it('closes the stream while paused and reconnects on resume', async () => {
@@ -148,11 +174,11 @@ describe('Timeline live activity stream', () => {
     await screen.findByText('updated memory #901')
     const connected = await waitForStream(eventSource)
 
-    await userEvent.click(screen.getByRole('button', { name: 'Pause live stream' }))
+    await userEvent.click(screen.getByRole('button', { name: /Pause live stream/ }))
     await waitFor(() => expect(connected?.closed).toBe(true))
-    expect(screen.getByText('Live stream paused')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Paused\. Resume live stream/ })).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: 'Resume live stream' }))
+    await userEvent.click(screen.getByRole('button', { name: /Resume live stream/ }))
     await waitFor(() => expect(eventSource.instances.length).toBe(2))
     expect(eventSource.last()?.closed).toBe(false)
   })
@@ -276,7 +302,7 @@ describe('Timeline live activity stream', () => {
     expect(screen.getAllByText('created memory #902')).toHaveLength(1)
   })
 
-  it('does not trigger catch-up GET on skipped seq numbers when a filter is active', async () => {
+  it('shows filtered live rows from the shared stream after a seq jump', async () => {
     window.history.replaceState(null, '', '/#/timeline?entity=memory')
     const eventSource = installEventSourceMock()
     const requests: URL[] = []
@@ -300,7 +326,7 @@ describe('Timeline live activity stream', () => {
     render(<App />)
     await screen.findByText('updated memory #901')
     const source = await waitForStream(eventSource)
-    expect(source.url).toContain('entity_type=memory')
+    expect(source.url).not.toContain('entity_type=')
     await act(async () => {
       source.dispatch('open')
       source.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 10 }))
@@ -308,7 +334,12 @@ describe('Timeline live activity stream', () => {
     })
 
     await screen.findByText('created memory #903')
-    expect(requests.filter((url) => url.pathname === '/api/v1/activity').length).toBe(2)
+    // The shared stream is unfiltered, so the seq jump is a real gap
+    // and may trigger one catch-up fetch; the filtered live row still
+    // shows from the stream itself.
+    expect(
+      requests.filter((url) => url.pathname === '/api/v1/activity').length,
+    ).toBeGreaterThanOrEqual(2)
   })
 
   it('closes EventSource on unmount', async () => {

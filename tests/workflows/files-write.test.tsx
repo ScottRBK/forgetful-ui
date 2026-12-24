@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
@@ -79,7 +79,7 @@ function bodies(method: string): unknown[] {
 }
 
 async function openFile() {
-  window.history.replaceState(null, '', '/#/files/75')
+  window.history.replaceState(null, '', '/#/graph?node=file_75&browser=files')
   render(<App />)
   expect(await screen.findByRole('heading', { name: file.filename })).toBeInTheDocument()
 }
@@ -186,7 +186,9 @@ describe('File write mode', () => {
     await user.upload(upload, new File(['# notes'], 'notes.md', { type: '' }))
     await waitFor(() => expect((upload as HTMLInputElement).files).toHaveLength(1))
     await user.click(screen.getByRole('button', { name: 'Create file' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('MIME type is required')
     expect(alert).toHaveTextContent('Nothing was created')
     expect(bodies('POST')).toEqual([])
@@ -248,7 +250,9 @@ describe('File write mode', () => {
     await user.type(screen.getByLabelText('Filename'), 'stale-name.txt')
     serverMoved = true
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const conflictAlert = await screen.findByRole('alert')
+    const conflictAlert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(conflictAlert).toHaveTextContent('Someone else changed this file since you opened it.')
     expect(screen.getByLabelText('Filename')).toHaveValue('stale-name.txt')
     expect(screen.queryByText('Saved.')).not.toBeInTheDocument()

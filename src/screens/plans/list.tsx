@@ -1,37 +1,19 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { getPlan, getProject, getTask, listPlans, listTasks } from '../../api/client'
-import type { PlanRecord, TaskDetailRecord, TaskSummaryRecord } from '../../api/types'
-import { DetailField } from '../../components/DetailField'
+import { useState } from 'react'
+import { listPlans } from '../../api/client'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
 import { OutOfRangePanel } from '../../components/OutOfRangePanel'
 import { PaginationBar } from '../../components/PaginationBar'
-import PlanDependencyGraph from '../../components/PlanDependencyGraph'
-import { PlanCreateForm, PlanDelete, PlanEditor } from '../../components/PlanWrite'
+import { PlanCreateForm } from '../../components/PlanWrite'
 import { ProjectSelectView } from '../../components/ProjectSelect'
-import {
-  TaskClaim,
-  TaskCreateForm,
-  TaskDelete,
-  TaskDependencies,
-  TaskEditor,
-  TaskTransition,
-} from '../../components/TaskWrite'
-import { type ApiDataState, useApiData } from '../../hooks/useApiData'
-import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
-import { useIdTitles } from '../../hooks/useIdTitles'
+import { useApiData } from '../../hooks/useApiData'
 import { useProjectOptions } from '../../hooks/useProjectOptions'
-import { useResizablePane } from '../../hooks/useResizablePane'
 import { useWriteMode } from '../../hooks/useWriteMode'
-import { formatDate } from '../../lib/format'
-import { downstreamDependentIds } from '../../lib/planDependencyGraph'
-import {
-  collectResourcePages,
-  RESOURCE_PAGE_SIZE,
-  resourceOffset,
-  resourceTotalPages,
-} from '../../lib/resourcePages'
+import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../../lib/resourcePages'
 import type { PlansRoute } from '../../router'
-import { memoriesHref, navigate, plansHref, projectsHref } from '../../router'
+import { navigate, plansHref } from '../../router'
+import type { RecordCreatedHandler } from '../graph/state'
+
+/** Cross-plan warning variant: 'b' (default) drops plan ids from the copy; 'a' keeps the numbers and states the limit plainly. Switch by changing this one line. */
 import { PlanningUnknownNotice } from './columns'
 
 export function PlansList({
@@ -40,12 +22,14 @@ export function PlansList({
   unknownPlanning,
   retryCapabilities,
   writesAdvertised = false,
+  onRecordCreated,
 }: {
   route: PlansRoute
   canRead: boolean
   unknownPlanning: boolean
   retryCapabilities: () => void
   writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
 }) {
   const writeModeList = useWriteMode(writesAdvertised)
   const [showCreate, setShowCreate] = useState(false)
@@ -101,7 +85,13 @@ export function PlansList({
         {writeModeList && showCreate && (
           <div className="border-b border-line px-3 py-2.5">
             <PlanCreateForm
-              onCreated={(result) => navigate(plansHref({ planId: result.id }))}
+              onCreated={(result) => {
+                if (onRecordCreated) {
+                  onRecordCreated('plan', result.id)
+                } else {
+                  navigate(plansHref({ planId: result.id }))
+                }
+              }}
               onWriteRefused={() => undefined}
             />
           </div>

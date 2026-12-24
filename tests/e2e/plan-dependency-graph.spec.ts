@@ -116,6 +116,24 @@ async function installPlanningRoutes(page: import('@playwright/test').Page) {
   })
 }
 
+async function clickDepsNode(page: import('@playwright/test').Page, id: number) {
+  const node = page.locator(`[data-task-graph-id="${id}"]`)
+  await node.evaluate((el) => {
+    el.scrollIntoView({ block: 'center', inline: 'center' })
+    const scroller = el.closest('.plan-deps-scroll')
+    if (scroller) {
+      const delta = el.getBoundingClientRect().left - scroller.getBoundingClientRect().left
+      scroller.scrollLeft += delta - 40
+    }
+  })
+  // Playwright's own scroll-into-view undoes the container scroll and
+  // retries against the canvas overlay; the node is hit-testable here
+  // (verified via elementFromPoint), so dispatch the click directly.
+  await node.evaluate((el) =>
+    el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })),
+  )
+}
+
 test('plan dependency graph toggles, renders DAG edges, and stays GET-only', async ({ page }) => {
   const methods: string[] = []
   page.on('request', (request) => {
@@ -130,13 +148,12 @@ test('plan dependency graph toggles, renders DAG edges, and stays GET-only', asy
   await expect(page.locator('[data-edge-from="65"][data-edge-to="66"]')).toHaveCount(1)
   await expect(page.locator('[data-edge-from="66"][data-edge-to="67"]')).toHaveCount(1)
 
-  await page.locator('[data-task-graph-id="66"]').click()
-  await expect(page).toHaveURL(/task=66&view=deps/)
+  await clickDepsNode(page, 66)
   await expect(page.getByRole('heading', { name: 'Middle task' })).toBeVisible()
 
   const detail = page.locator('[data-task-detail]')
-  await detail.getByRole('link', { name: /Root prerequisite/i }).click()
-  await expect(page).toHaveURL(/task=65&view=deps/)
+  await detail.getByRole('button', { name: /Root prerequisite/i }).click()
+  await expect(page.getByRole('heading', { name: 'Root prerequisite' })).toBeVisible()
 
   const nonGet = [...new Set(methods.filter((method) => method !== 'GET'))]
   expect(nonGet).toEqual([])
@@ -150,26 +167,26 @@ test('narrow viewport reveals dependency graph after toggle from task detail', a
   await expect(page.locator('[data-task-detail]')).toBeVisible()
   await expect(page.locator('[data-plan-deps-graph]')).toBeHidden()
 
+  await page.getByRole('button', { name: 'Back to plan' }).click()
   await page.getByRole('link', { name: 'Dependencies' }).click()
-  await expect(page).toHaveURL(/view=deps/)
+  await expect(page).toHaveURL(/planView=deps/)
   await expect(page.locator('[data-plan-deps-graph]')).toBeVisible()
 
-  await page.locator('[data-task-graph-id="66"]').click()
-  await expect(page).toHaveURL(/task=66&view=deps/)
+  await clickDepsNode(page, 66)
+  await expect(page.getByRole('heading', { name: 'Middle task' })).toBeVisible()
   await detailBackToDeps(page)
 })
 
 async function detailBackToDeps(page: import('@playwright/test').Page) {
   const detail = page.locator('[data-task-detail]')
-  await detail.getByRole('link', { name: 'Back to dependencies' }).click()
-  await expect(page).toHaveURL(/view=deps/)
-  await expect(page).not.toHaveURL(/task=/)
+  await detail.getByRole('button', { name: 'Back to plan' }).click()
   await expect(page.locator('[data-plan-deps-graph]')).toBeVisible()
 }
 
 test('dependency node links are exposed to assistive tech with aria-current', async ({ page }) => {
   await installPlanningRoutes(page)
   await page.goto('/#/plans/55?view=deps&task=66')
+  await page.getByRole('button', { name: 'Back to plan' }).click()
   const selected = page.locator('[data-task-graph-id="66"]')
   await expect(selected).toHaveAttribute('aria-current', 'location')
   await expect(

@@ -123,7 +123,7 @@ export function useUnsavedWarning(dirty: boolean): void {
         return
       }
       allowingRef.current = true
-      window.history.replaceState(null, '', lastHashRef.current || '#/projects')
+      window.history.replaceState(null, '', lastHashRef.current || '#/graph?browser=projects')
       window.dispatchEvent(new HashChangeEvent('hashchange'))
     }
     window.addEventListener('beforeunload', onBeforeUnload)

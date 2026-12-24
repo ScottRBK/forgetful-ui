@@ -38,6 +38,37 @@ export interface GraphFocus {
   id: number
 }
 
+/**
+ * The graph node budget offered in the URL. A finite value caps the focused
+ * neighbourhood request (`max_nodes`) and bounds how many paged overview
+ * memories are loaded. `'all'` is the explicit unlimited choice. `null` on
+ * the route means the parameter was absent, so each view keeps the
+ * behaviour it had before the budget control existed: 100 nodes for a
+ * focused neighbourhood, every memory page for the overview.
+ *
+ * Any whole number in [MIN, MAX] is accepted — the budget is a value the
+ * operator types for their corpus, not one of four presets. A parameter
+ * outside that range is carried on the route as `invalidBudgetParam` so
+ * the control can say what is allowed instead of silently snapping the
+ * typed value to a preset or to the default.
+ */
+export type GraphNodeBudget = number | 'all'
+
+export const GRAPH_BUDGET_MIN = 1
+export const GRAPH_BUDGET_MAX = 10_000
+
+function graphNodeBudgetFromParam(value: string | null): GraphNodeBudget | null {
+  if (value === 'all') return 'all'
+  if (value === null || !/^\d+$/.test(value)) return null
+  const parsed = Number(value)
+  return parsed >= GRAPH_BUDGET_MIN && parsed <= GRAPH_BUDGET_MAX ? parsed : null
+}
+
+function invalidGraphBudgetParam(value: string | null): string | null {
+  if (value === null || value === 'all') return null
+  return graphNodeBudgetFromParam(value) === null ? value : null
+}
+
 export interface GraphRoute extends MemoryQuery {
   kind: 'graph'
   focus: GraphFocus | null
@@ -47,16 +78,50 @@ export interface GraphRoute extends MemoryQuery {
   nodeTypes: GraphNodeType[]
   hiddenNodeTypes: GraphNodeType[]
   hiddenEdgeGroups: EdgeGroupId[]
+  budget: GraphNodeBudget | null
+  /** Raw budget parameter when it was present but out of range; null otherwise. */
+  invalidBudgetParam: string | null
   crossPageEdges: boolean
+  /**
+   * Which per-type panel the browser overlay opens on (deep links), or
+   * null for the default collection. `browserId` carries a detail id for
+   * collections whose records are not graph nodes (sessions).
+   */
+  browser: string | null
+  browserId: number | null
+  /** Hosted-panel filter state for the non-memory collections. */
+  projectStatus: string | null
+  projectRepo: string | null
+  documentType: string | null
+  language: string | null
+  mimeType: string | null
+  entityType: EntityTypeName | null
+  planStatus: string | null
+  planView: PlansView
+  /** Activity stream panel: opened by the timeline address translation. */
+  streamOpen: boolean
+  streamEntity: string | null
+  streamAction: string | null
+  streamPage: number
 }
 
-export interface DashboardRoute {
-  kind: 'dashboard'
-}
+const GRAPH_BROWSER_COLLECTIONS = [
+  'search',
+  'memories',
+  'projects',
+  'documents',
+  'code',
+  'files',
+  'skills',
+  'entities',
+  'plans',
+  'sessions',
+] as const
 
-export interface SearchRoute {
-  kind: 'search'
-  q: string | null
+function graphBrowserFromParam(value: string | null): string | null {
+  return value !== null && (GRAPH_BROWSER_COLLECTIONS as readonly string[]).includes(value)
+    ? value
+    : null
 }
 
 export interface ProjectsRoute {
@@ -65,6 +130,7 @@ export interface ProjectsRoute {
   projectId: number | null
   status: string | null
   repoName: string | null
+  q: string | null
 }
 
 export type PlansView = 'board' | 'deps'
@@ -85,6 +151,7 @@ export interface DocumentsRoute {
   documentId: number | null
   projectId: number | null
   documentType: string | null
+  q: string | null
 }
 
 export interface CodeRoute {
@@ -93,6 +160,7 @@ export interface CodeRoute {
   artifactId: number | null
   projectId: number | null
   language: string | null
+  q: string | null
 }
 
 export interface FilesRoute {
@@ -101,6 +169,7 @@ export interface FilesRoute {
   fileId: number | null
   projectId: number | null
   mimeType: string | null
+  q: string | null
 }
 
 export interface SkillsRoute {
@@ -109,6 +178,7 @@ export interface SkillsRoute {
   skillId: number | null
   projectId: number | null
   importanceMin: number | null
+  q: string | null
 }
 
 export interface EntitiesRoute {
@@ -125,32 +195,16 @@ export interface SessionsRoute {
   page: number
 }
 
-export interface TimelineRoute {
-  kind: 'timeline'
-  page: number
-  entityType: string | null
-  action: string | null
-}
-
 export interface UnknownRoute {
   kind: 'unknown'
 }
 
-export type AppRoute =
-  | MemoryRoute
-  | GraphRoute
-  | DashboardRoute
-  | SearchRoute
-  | ProjectsRoute
-  | PlansRoute
-  | DocumentsRoute
-  | CodeRoute
-  | FilesRoute
-  | SkillsRoute
-  | EntitiesRoute
-  | SessionsRoute
-  | TimelineRoute
-  | UnknownRoute
+/**
+ * The graph is the only destination. The per-type interfaces above are
+ * hosted-panel view models (the screens the left column mounts), never
+ * addresses: parseRoute resolves every legacy path to graph state.
+ */
+export type AppRoute = GraphRoute | UnknownRoute
 
 function positiveInt(value: string | null, fallback: number): number {
   if (value === null) return fallback
@@ -281,187 +335,205 @@ function parseQuery(query: string, route: MemoryRoute | GraphRoute): void {
   }
 }
 
+function graphRouteFromParams(params: URLSearchParams, query: string): GraphRoute {
+  const route: GraphRoute = {
+    kind: 'graph',
+    focus: graphFocusFromParams(params),
+    depth: 1,
+    page: 1,
+    projectId: null,
+    nodeTypes: normalizeGraphNodeTypes((params.get('types') ?? '').split(',').filter(Boolean)),
+    hiddenNodeTypes: normalizeHiddenGraphNodeTypes(
+      (params.get('hide') ?? '').split(',').filter(Boolean),
+    ),
+    hiddenEdgeGroups: normalizeHiddenEdgeGroups(
+      (params.get('hideEdges') ?? '').split(',').filter(Boolean),
+    ),
+    budget: graphNodeBudgetFromParam(params.get('budget')),
+    invalidBudgetParam: invalidGraphBudgetParam(params.get('budget')),
+    browser: graphBrowserFromParam(params.get('browser')),
+    browserId: optionalPositiveInt(params.get('browserId')),
+    projectStatus: textParam(params, 'projectStatus'),
+    projectRepo: textParam(params, 'projectRepo'),
+    documentType: textParam(params, 'documentType'),
+    language: textParam(params, 'language'),
+    mimeType: textParam(params, 'mime'),
+    entityType: parseEntityTypeName(textParam(params, 'entityType')),
+    planStatus: textParam(params, 'planStatus'),
+    planView: params.get('planView') === 'deps' ? 'deps' : 'board',
+    streamOpen: params.get('stream') === '1',
+    streamEntity: textParam(params, 'streamEntity'),
+    streamAction: textParam(params, 'streamAction'),
+    streamPage: positiveInt(params.get('streamPage'), 1),
+    // Cross-page memory links are on unless the shared link turned them
+    // off: the overview requested them before the toggle existed.
+    crossPageEdges: params.get('cross') !== '0',
+    sortBy: DEFAULT_MEMORY_SORT_BY,
+    sortOrder: DEFAULT_MEMORY_SORT_ORDER,
+    importanceMin: null,
+    importanceMax: null,
+    q: null,
+    mode: 'substring',
+    updatedFrom: null,
+    updatedTo: null,
+  }
+  parseQuery(query, route)
+  return route
+}
+
 export function parseRoute(hash: string): AppRoute {
   const raw = hash.startsWith('#') ? hash.slice(1) : hash
-  if (raw === '' || raw === '/') {
-    return {
-      kind: 'memories',
-      memoryId: null,
-      page: 1,
-      projectId: null,
-      sortBy: DEFAULT_MEMORY_SORT_BY,
-      sortOrder: DEFAULT_MEMORY_SORT_ORDER,
-      importanceMin: null,
-      importanceMax: null,
-      q: null,
-      mode: 'substring',
-      updatedFrom: null,
-      updatedTo: null,
-    }
-  }
-
   const [rawPath = '', query = ''] = raw.split('?', 2)
   const segments = rawPath.split('/').filter(Boolean)
   const first = segments[0]
+  const params = paramsOf(query)
 
-  if (first === 'memories' && segments.length <= 2) {
-    const route: MemoryRoute = {
-      kind: 'memories',
-      memoryId: segments[1] ? optionalPositiveInt(segments[1]) : null,
-      page: 1,
-      projectId: null,
-      sortBy: DEFAULT_MEMORY_SORT_BY,
-      sortOrder: DEFAULT_MEMORY_SORT_ORDER,
-      importanceMin: null,
-      importanceMax: null,
-      q: null,
-      mode: 'substring',
-      updatedFrom: null,
-      updatedTo: null,
-    }
-    parseQuery(query, route)
-    return route
+  // The graph is the only surface. Every legacy per-type, timeline,
+  // search and dashboard address resolves here, in this one place, to
+  // graph state: a record segment becomes the focused node (its detail
+  // opens in the right column), a bare collection segment becomes the
+  // left-column browser panel (with its filters carried over), plans
+  // keep their panel beside the detail, and the timeline address opens
+  // the activity stream panel with its filters. Canonical graph
+  // parameters are parsed by graphRouteFromParams; the branches below
+  // only translate the legacy spellings (segment ids, `type`/`repo`/
+  // `mime`/`entity`/`action` names) onto them.
+  if (segments.length === 0) {
+    return graphRouteFromParams(params, query)
   }
 
   if (first === 'graph' && segments.length === 1) {
-    const params = new URLSearchParams(query)
-    const route: GraphRoute = {
-      kind: 'graph',
-      focus: graphFocusFromParams(params),
-      depth: 1,
-      page: 1,
-      projectId: null,
-      nodeTypes: normalizeGraphNodeTypes((params.get('types') ?? '').split(',').filter(Boolean)),
-      hiddenNodeTypes: normalizeHiddenGraphNodeTypes(
-        (params.get('hide') ?? '').split(',').filter(Boolean),
-      ),
-      // Cross-page memory links are on unless the shared link turned them
-      // off: the overview requested them before the toggle existed.
-      crossPageEdges: params.get('cross') !== '0',
-      hiddenEdgeGroups: normalizeHiddenEdgeGroups(
-        (params.get('hideEdges') ?? '').split(',').filter(Boolean),
-      ),
-      sortBy: DEFAULT_MEMORY_SORT_BY,
-      sortOrder: DEFAULT_MEMORY_SORT_ORDER,
-      importanceMin: null,
-      importanceMax: null,
-      q: null,
-      mode: 'substring',
-      updatedFrom: null,
-      updatedTo: null,
-    }
-    parseQuery(query, route)
-    return route
+    return graphRouteFromParams(params, query)
   }
 
   if (first === 'dashboard' && segments.length === 1) {
-    return { kind: 'dashboard' }
+    return graphRouteFromParams(params, query)
   }
 
-  if (first === 'search' && segments.length === 1) {
-    const params = paramsOf(query)
-    const q = params.get('q')
-    return { kind: 'search', q: q === null || q === '' ? null : q }
+  if (first === 'memories' && segments.length <= 2) {
+    const route = graphRouteFromParams(params, query)
+    const memoryId = segments[1] ? optionalPositiveInt(segments[1]) : null
+    if (memoryId !== null) {
+      route.focus = { type: 'memory', id: memoryId }
+    } else {
+      route.browser = 'memories'
+    }
+    return route
   }
 
   if (first === 'projects' && segments.length <= 2) {
-    const params = paramsOf(query)
-    return {
-      kind: 'projects',
-      page: positiveInt(params.get('page'), 1),
-      projectId: segments[1] ? optionalPositiveInt(segments[1]) : null,
-      status: textParam(params, 'status'),
-      repoName: textParam(params, 'repo'),
+    const route = graphRouteFromParams(params, query)
+    const projectId = segments[1] ? optionalPositiveInt(segments[1]) : null
+    if (projectId !== null) {
+      route.focus = { type: 'project', id: projectId }
+    } else {
+      route.browser = 'projects'
     }
+    route.projectStatus = textParam(params, 'status')
+    route.projectRepo = textParam(params, 'repo')
+    return route
   }
 
   if (first === 'plans' && segments.length <= 2) {
-    const params = paramsOf(query)
-    const viewParam = params.get('view')
-    return {
-      kind: 'plans',
-      page: positiveInt(params.get('page'), 1),
-      planId: segments[1] ? optionalPositiveInt(segments[1]) : null,
-      taskId: optionalPositiveInt(params.get('task')),
-      projectId: optionalPositiveInt(params.get('project')),
-      status: textParam(params, 'status'),
-      view: viewParam === 'deps' ? 'deps' : 'board',
-    }
+    const route = graphRouteFromParams(params, query)
+    const planId = segments[1] ? optionalPositiveInt(segments[1]) : null
+    const taskId = optionalPositiveInt(params.get('task'))
+    route.browser = 'plans'
+    route.browserId = planId
+    route.focus =
+      taskId !== null
+        ? { type: 'task', id: taskId }
+        : planId !== null
+          ? { type: 'plan', id: planId }
+          : null
+    route.planStatus = textParam(params, 'status')
+    route.planView = params.get('view') === 'deps' ? 'deps' : 'board'
+    return route
   }
 
   if (first === 'documents' && segments.length <= 2) {
-    const params = paramsOf(query)
-    return {
-      kind: 'documents',
-      page: positiveInt(params.get('page'), 1),
-      documentId: segments[1] ? optionalPositiveInt(segments[1]) : null,
-      projectId: optionalPositiveInt(params.get('project')),
-      documentType: textParam(params, 'type'),
+    const route = graphRouteFromParams(params, query)
+    const documentId = segments[1] ? optionalPositiveInt(segments[1]) : null
+    if (documentId !== null) {
+      route.focus = { type: 'document', id: documentId }
+    } else {
+      route.browser = 'documents'
     }
+    route.documentType = textParam(params, 'type')
+    return route
   }
 
   if (first === 'code' && segments.length <= 2) {
-    const params = paramsOf(query)
-    return {
-      kind: 'code',
-      page: positiveInt(params.get('page'), 1),
-      artifactId: segments[1] ? optionalPositiveInt(segments[1]) : null,
-      projectId: optionalPositiveInt(params.get('project')),
-      language: textParam(params, 'language'),
+    const route = graphRouteFromParams(params, query)
+    const artifactId = segments[1] ? optionalPositiveInt(segments[1]) : null
+    if (artifactId !== null) {
+      route.focus = { type: 'code_artifact', id: artifactId }
+    } else {
+      route.browser = 'code'
     }
+    route.language = textParam(params, 'language')
+    return route
   }
 
   if (first === 'files' && segments.length <= 2) {
-    const params = paramsOf(query)
-    return {
-      kind: 'files',
-      page: positiveInt(params.get('page'), 1),
-      fileId: segments[1] ? optionalPositiveInt(segments[1]) : null,
-      projectId: optionalPositiveInt(params.get('project')),
-      mimeType: textParam(params, 'mime'),
+    const route = graphRouteFromParams(params, query)
+    const fileId = segments[1] ? optionalPositiveInt(segments[1]) : null
+    if (fileId !== null) {
+      route.focus = { type: 'file', id: fileId }
+    } else {
+      route.browser = 'files'
     }
+    route.mimeType = textParam(params, 'mime')
+    return route
   }
 
   if (first === 'skills' && segments.length <= 2) {
-    const params = paramsOf(query)
-    return {
-      kind: 'skills',
-      page: positiveInt(params.get('page'), 1),
-      skillId: segments[1] ? optionalPositiveInt(segments[1]) : null,
-      projectId: optionalPositiveInt(params.get('project')),
-      importanceMin: optionalPositiveInt(params.get('importance')),
+    const route = graphRouteFromParams(params, query)
+    const skillId = segments[1] ? optionalPositiveInt(segments[1]) : null
+    if (skillId !== null) {
+      route.focus = { type: 'skill', id: skillId }
+    } else {
+      route.browser = 'skills'
     }
+    return route
   }
 
   if (first === 'entities' && segments.length <= 2) {
-    const params = paramsOf(query)
-    const q = params.get('q')
-    return {
-      kind: 'entities',
-      entityId: segments[1] ? optionalPositiveInt(segments[1]) : null,
-      page: positiveInt(params.get('page'), 1),
-      entityType: parseEntityTypeName(textParam(params, 'type')),
-      q: q === null || q === '' ? null : q,
+    const route = graphRouteFromParams(params, query)
+    const entityId = segments[1] ? optionalPositiveInt(segments[1]) : null
+    if (entityId !== null) {
+      route.focus = { type: 'entity', id: entityId }
+    } else {
+      route.browser = 'entities'
     }
+    route.entityType = parseEntityTypeName(textParam(params, 'type'))
+    return route
   }
 
   if (first === 'sessions' && segments.length <= 2) {
-    const params = paramsOf(query)
-    return {
-      kind: 'sessions',
-      sessionId: segments[1] ? optionalPositiveInt(segments[1]) : null,
-      page: positiveInt(params.get('page'), 1),
+    const route = graphRouteFromParams(params, query)
+    const sessionId = segments[1] ? optionalPositiveInt(segments[1]) : null
+    if (sessionId !== null) {
+      route.browserId = sessionId
+    } else {
+      route.browser = 'sessions'
     }
+    return route
   }
 
   if (first === 'timeline' && segments.length === 1) {
-    const params = paramsOf(query)
-    return {
-      kind: 'timeline',
-      page: positiveInt(params.get('page'), 1),
-      entityType: textParam(params, 'entity'),
-      action: textParam(params, 'action'),
-    }
+    const route = graphRouteFromParams(params, query)
+    route.streamOpen = true
+    route.streamEntity = textParam(params, 'entity')
+    route.streamAction = textParam(params, 'action')
+    route.streamPage = positiveInt(params.get('page'), 1)
+    return route
+  }
+
+  if (first === 'search' && segments.length === 1) {
+    const route = graphRouteFromParams(params, query)
+    route.browser = 'search'
+    return route
   }
 
   return { kind: 'unknown' }
@@ -476,24 +548,6 @@ function queryString(values: Record<string, string | number | null>): string {
   return result ? `?${result}` : ''
 }
 
-export function memoriesHref(params: {
-  memoryId?: number | null
-  page?: number
-  projectId?: number | null
-  sortBy?: MemorySortBy
-  sortOrder?: MemorySortOrder
-  importanceMin?: number | null
-  importanceMax?: number | null
-  q?: string | null
-  mode?: MemorySearchMode
-  updatedFrom?: string | null
-  updatedTo?: string | null
-}): string {
-  const memoryId = params.memoryId ?? null
-  const query = queryString(memoryListQueryValues(params))
-  return memoryId === null ? `#/memories${query}` : `#/memories/${memoryId}${query}`
-}
-
 export function graphHref(params: {
   focus?: GraphFocus | null
   depth?: number
@@ -502,7 +556,22 @@ export function graphHref(params: {
   nodeTypes?: readonly GraphNodeType[]
   hiddenNodeTypes?: readonly GraphNodeType[]
   hiddenEdgeGroups?: readonly EdgeGroupId[]
+  budget?: GraphNodeBudget | string | null
   crossPageEdges?: boolean
+  browser?: string | null
+  browserId?: number | null
+  projectStatus?: string | null
+  projectRepo?: string | null
+  documentType?: string | null
+  language?: string | null
+  mimeType?: string | null
+  entityType?: EntityTypeName | null
+  planStatus?: string | null
+  planView?: PlansView
+  streamOpen?: boolean
+  streamEntity?: string | null
+  streamAction?: string | null
+  streamPage?: number
   sortBy?: MemorySortBy
   sortOrder?: MemorySortOrder
   importanceMin?: number | null
@@ -524,17 +593,170 @@ export function graphHref(params: {
     types: defaultTypes ? null : nodeTypes.join(','),
     hide: normalizeHiddenGraphNodeTypes(params.hiddenNodeTypes ?? []).join(','),
     hideEdges: normalizeHiddenEdgeGroups(params.hiddenEdgeGroups ?? []).join(','),
+    budget:
+      params.budget === 'all'
+        ? 'all'
+        : typeof params.budget === 'number'
+          ? String(params.budget)
+          : typeof params.budget === 'string' && params.budget !== ''
+            ? params.budget
+            : null,
     cross: params.crossPageEdges === false ? '0' : null,
+    browser: params.browser ?? null,
+    browserId: params.browserId ?? null,
+    projectStatus: params.projectStatus ?? null,
+    projectRepo: params.projectRepo ?? null,
+    documentType: params.documentType ?? null,
+    language: params.language ?? null,
+    mime: params.mimeType ?? null,
+    entityType: params.entityType ?? null,
+    planStatus: params.planStatus ?? null,
+    planView: params.planView === 'deps' ? 'deps' : null,
+    stream: params.streamOpen ? '1' : null,
+    streamEntity: params.streamEntity ?? null,
+    streamAction: params.streamAction ?? null,
+    streamPage: params.streamPage !== undefined && params.streamPage > 1 ? params.streamPage : null,
   })
+  // Panel-local href builders (memoriesHref & friends) specify only
+  // their own slice; graph-global view state they did not mention
+  // (types/hide/hideEdges/budget/cross) carries over from the
+  // current address so applying a browser search or filter never
+  // silently resets the chosen node types. Explicitly-specified
+  // fields (including empty arrays meaning "cleared") win.
+  if (typeof window !== 'undefined') {
+    const current = window.location.hash
+    const currentQ = current.indexOf('?')
+    if (currentQ >= 0) {
+      const currentParams = new URLSearchParams(current.slice(currentQ + 1))
+      const out = new URLSearchParams(query.startsWith('?') ? query.slice(1) : '')
+      const checks: readonly (readonly [string, boolean])[] = [
+        ['types', params.nodeTypes !== undefined],
+        ['hide', params.hiddenNodeTypes !== undefined],
+        ['hideEdges', params.hiddenEdgeGroups !== undefined],
+        ['budget', params.budget !== undefined],
+        ['cross', params.crossPageEdges !== undefined],
+      ]
+      let changed = false
+      for (const [key, specified] of checks) {
+        if (!specified && !out.has(key) && currentParams.has(key)) {
+          out.set(key, currentParams.get(key) ?? '')
+          changed = true
+        }
+      }
+      if (changed) {
+        const qs = out.toString()
+        return qs === '' ? '#/graph' : `#/graph?${qs}`
+      }
+    }
+  }
   return `#/graph${query}`
 }
 
-export function dashboardHref(): string {
-  return '#/dashboard'
+/**
+ * Every graph link keeps the whole route, so changing one control never
+ * drops the others from the address bar.
+ */
+export function graphRouteHref(
+  route: GraphRoute,
+  overrides: {
+    focus?: GraphFocus | null
+    depth?: number
+    nodeTypes?: GraphNodeType[]
+    hiddenNodeTypes?: GraphNodeType[]
+    hiddenEdgeGroups?: readonly EdgeGroupId[]
+    projectId?: number | null
+    budget?: GraphNodeBudget | string | null
+    crossPageEdges?: boolean
+    browser?: string | null
+    browserId?: number | null
+    projectStatus?: string | null
+    projectRepo?: string | null
+    documentType?: string | null
+    language?: string | null
+    mimeType?: string | null
+    entityType?: EntityTypeName | null
+    planStatus?: string | null
+    planView?: PlansView
+    streamOpen?: boolean
+    streamEntity?: string | null
+    streamAction?: string | null
+    streamPage?: number
+    q?: string | null
+  } = {},
+): string {
+  return graphHref({
+    focus: overrides.focus === undefined ? route.focus : overrides.focus,
+    depth: overrides.depth ?? route.depth,
+    page: route.page,
+    projectId: overrides.projectId === undefined ? route.projectId : overrides.projectId,
+    nodeTypes: overrides.nodeTypes ?? route.nodeTypes,
+    hiddenNodeTypes: overrides.hiddenNodeTypes ?? route.hiddenNodeTypes,
+    hiddenEdgeGroups: overrides.hiddenEdgeGroups ?? route.hiddenEdgeGroups,
+    budget: overrides.budget === undefined ? route.budget : overrides.budget,
+    crossPageEdges: overrides.crossPageEdges ?? route.crossPageEdges,
+    browser: overrides.browser === undefined ? route.browser : overrides.browser,
+    browserId: overrides.browserId === undefined ? route.browserId : overrides.browserId,
+    projectStatus:
+      overrides.projectStatus === undefined ? route.projectStatus : overrides.projectStatus,
+    projectRepo: overrides.projectRepo === undefined ? route.projectRepo : overrides.projectRepo,
+    documentType:
+      overrides.documentType === undefined ? route.documentType : overrides.documentType,
+    language: overrides.language === undefined ? route.language : overrides.language,
+    mimeType: overrides.mimeType === undefined ? route.mimeType : overrides.mimeType,
+    entityType: overrides.entityType === undefined ? route.entityType : overrides.entityType,
+    planStatus: overrides.planStatus === undefined ? route.planStatus : overrides.planStatus,
+    planView: overrides.planView ?? route.planView,
+    streamOpen: overrides.streamOpen ?? route.streamOpen,
+    streamEntity:
+      overrides.streamEntity === undefined ? route.streamEntity : overrides.streamEntity,
+    streamAction:
+      overrides.streamAction === undefined ? route.streamAction : overrides.streamAction,
+    streamPage: overrides.streamPage ?? route.streamPage,
+    sortBy: route.sortBy,
+    sortOrder: route.sortOrder,
+    importanceMin: route.importanceMin,
+    importanceMax: route.importanceMax,
+    q: overrides.q === undefined ? route.q : overrides.q,
+    mode: route.mode,
+    updatedFrom: route.updatedFrom,
+    updatedTo: route.updatedTo,
+  })
 }
 
-export function searchHref(params: { q?: string | null } = {}): string {
-  return `#/search${queryString({ q: params.q ?? null })}`
+/**
+ * Panel links: the hosted screens navigate by graph parameters (the
+ * focused record plus its collection panel and filters), never to a
+ * per-type address. Dock clicks on these are intercepted by the shell
+ * and select the record in place; the href matters for modifier clicks
+ * and for landing states.
+ */
+export function memoriesHref(params: {
+  memoryId?: number | null
+  page?: number
+  projectId?: number | null
+  sortBy?: MemorySortBy
+  sortOrder?: MemorySortOrder
+  importanceMin?: number | null
+  importanceMax?: number | null
+  q?: string | null
+  mode?: MemorySearchMode
+  updatedFrom?: string | null
+  updatedTo?: string | null
+}): string {
+  return graphHref({
+    focus: params.memoryId ? { type: 'memory', id: params.memoryId } : null,
+    browser: 'memories',
+    page: params.page,
+    projectId: params.projectId,
+    sortBy: params.sortBy,
+    sortOrder: params.sortOrder,
+    importanceMin: params.importanceMin,
+    importanceMax: params.importanceMax,
+    q: params.q,
+    mode: params.mode,
+    updatedFrom: params.updatedFrom,
+    updatedTo: params.updatedTo,
+  })
 }
 
 export function projectsHref(params: {
@@ -542,15 +764,16 @@ export function projectsHref(params: {
   page?: number
   status?: string | null
   repoName?: string | null
+  q?: string | null
 }): string {
-  const page = params.page ?? 1
-  const query = queryString({
-    page: page > 1 ? page : null,
-    status: params.status ?? null,
-    repo: params.repoName ?? null,
+  return graphHref({
+    focus: params.projectId ? { type: 'project', id: params.projectId } : null,
+    browser: 'projects',
+    page: params.page,
+    projectStatus: params.status,
+    projectRepo: params.repoName,
+    q: params.q,
   })
-  const projectId = params.projectId ?? null
-  return projectId === null ? `#/projects${query}` : `#/projects/${projectId}${query}`
 }
 
 export function plansHref(params: {
@@ -562,16 +785,21 @@ export function plansHref(params: {
   view?: PlansView
 }): string {
   const planId = params.planId ?? null
-  const page = params.page ?? 1
-  const view = params.view ?? 'board'
-  const query = queryString({
-    task: planId !== null ? (params.taskId ?? null) : null,
-    page: page > 1 ? page : null,
-    project: params.projectId ?? null,
-    status: params.status ?? null,
-    view: view === 'deps' ? 'deps' : null,
+  const taskId = params.taskId ?? null
+  return graphHref({
+    focus:
+      taskId !== null
+        ? { type: 'task', id: taskId }
+        : planId !== null
+          ? { type: 'plan', id: planId }
+          : null,
+    browser: 'plans',
+    browserId: planId,
+    page: params.page,
+    projectId: params.projectId,
+    planStatus: params.status,
+    planView: params.view,
   })
-  return planId === null ? `#/plans${query}` : `#/plans/${planId}${query}`
 }
 
 export function documentsHref(params: {
@@ -579,15 +807,16 @@ export function documentsHref(params: {
   page?: number
   projectId?: number | null
   documentType?: string | null
+  q?: string | null
 }): string {
-  const documentId = params.documentId ?? null
-  const page = params.page ?? 1
-  const query = queryString({
-    page: page > 1 ? page : null,
-    project: params.projectId ?? null,
-    type: params.documentType ?? null,
+  return graphHref({
+    focus: params.documentId ? { type: 'document', id: params.documentId } : null,
+    browser: 'documents',
+    page: params.page,
+    projectId: params.projectId,
+    documentType: params.documentType,
+    q: params.q,
   })
-  return documentId === null ? `#/documents${query}` : `#/documents/${documentId}${query}`
 }
 
 export function codeHref(params: {
@@ -595,15 +824,16 @@ export function codeHref(params: {
   page?: number
   projectId?: number | null
   language?: string | null
+  q?: string | null
 }): string {
-  const artifactId = params.artifactId ?? null
-  const page = params.page ?? 1
-  const query = queryString({
-    page: page > 1 ? page : null,
-    project: params.projectId ?? null,
-    language: params.language ?? null,
+  return graphHref({
+    focus: params.artifactId ? { type: 'code_artifact', id: params.artifactId } : null,
+    browser: 'code',
+    page: params.page,
+    projectId: params.projectId,
+    language: params.language,
+    q: params.q,
   })
-  return artifactId === null ? `#/code${query}` : `#/code/${artifactId}${query}`
 }
 
 export function filesHref(params: {
@@ -611,15 +841,16 @@ export function filesHref(params: {
   page?: number
   projectId?: number | null
   mimeType?: string | null
+  q?: string | null
 }): string {
-  const fileId = params.fileId ?? null
-  const page = params.page ?? 1
-  const query = queryString({
-    page: page > 1 ? page : null,
-    project: params.projectId ?? null,
-    mime: params.mimeType ?? null,
+  return graphHref({
+    focus: params.fileId ? { type: 'file', id: params.fileId } : null,
+    browser: 'files',
+    page: params.page,
+    projectId: params.projectId,
+    mimeType: params.mimeType,
+    q: params.q,
   })
-  return fileId === null ? `#/files${query}` : `#/files/${fileId}${query}`
 }
 
 export function skillsHref(params: {
@@ -627,15 +858,16 @@ export function skillsHref(params: {
   page?: number
   projectId?: number | null
   importanceMin?: number | null
+  q?: string | null
 }): string {
-  const skillId = params.skillId ?? null
-  const page = params.page ?? 1
-  const query = queryString({
-    page: page > 1 ? page : null,
-    project: params.projectId ?? null,
-    importance: params.importanceMin ?? null,
+  return graphHref({
+    focus: params.skillId ? { type: 'skill', id: params.skillId } : null,
+    browser: 'skills',
+    page: params.page,
+    projectId: params.projectId,
+    importanceMin: params.importanceMin,
+    q: params.q,
   })
-  return skillId === null ? `#/skills${query}` : `#/skills/${skillId}${query}`
 }
 
 export function entitiesHref(params: {
@@ -644,38 +876,32 @@ export function entitiesHref(params: {
   entityType?: EntityTypeName | null
   q?: string | null
 }): string {
-  const entityId = params.entityId ?? null
-  const page = params.page ?? 1
-  const query = queryString({
-    q: params.q ?? null,
-    type: params.entityType ?? null,
-    page: page > 1 ? page : null,
+  return graphHref({
+    focus: params.entityId ? { type: 'entity', id: params.entityId } : null,
+    browser: 'entities',
+    page: params.page,
+    entityType: params.entityType,
+    q: params.q,
   })
-  return entityId === null ? `#/entities${query}` : `#/entities/${entityId}${query}`
-}
-
-export function timelineHref(params: {
-  page?: number
-  entityType?: string | null
-  action?: string | null
-}): string {
-  const page = params.page ?? 1
-  const query = queryString({
-    page: page > 1 ? page : null,
-    entity: params.entityType ?? null,
-    action: params.action ?? null,
-  })
-  return `#/timeline${query}`
 }
 
 export function sessionsHref(params: { sessionId?: number | null; page?: number } = {}): string {
-  const sessionId = params.sessionId ?? null
-  const page = params.page ?? 1
-  const query = queryString({ page: page > 1 ? page : null })
-  return sessionId === null ? `#/sessions${query}` : `#/sessions/${sessionId}${query}`
+  return graphHref({ browser: 'sessions', browserId: params.sessionId, page: params.page })
 }
 
+/**
+ * Navigation for view-state changes (selection, filters, panels,
+ * budgets): rewrites the current history entry instead of pushing,
+ * so stepping through filters and node clicks cannot accumulate a
+ * hundred Back entries. Focus changes that should be traversable
+ * with Back/Forward use pushNavigate (or plain anchors).
+ */
 export function navigate(href: string): void {
+  replaceNavigate(href)
+}
+
+/** Push a new history entry (focus/unfocus traversals). */
+export function pushNavigate(href: string): void {
   if (window.location.hash === href) return
   window.location.hash = href.startsWith('#') ? href.slice(1) : href
 }
@@ -690,73 +916,6 @@ export function replaceNavigate(href: string): void {
   window.dispatchEvent(new HashChangeEvent('hashchange'))
 }
 
-/** List URL when Escape closes a resource detail pane; null when not on a detail route. */
-export function detailEscapeHref(route: AppRoute): string | null {
-  switch (route.kind) {
-    case 'memories':
-      if (route.memoryId === null) return null
-      return memoriesHref({
-        memoryId: null,
-        page: route.page,
-        projectId: route.projectId,
-        sortBy: route.sortBy,
-        sortOrder: route.sortOrder,
-        importanceMin: route.importanceMin,
-        importanceMax: route.importanceMax,
-        q: route.q,
-        updatedFrom: route.updatedFrom,
-        updatedTo: route.updatedTo,
-      })
-    case 'entities':
-      if (route.entityId === null) return null
-      return entitiesHref({ page: route.page, entityType: route.entityType })
-    case 'plans':
-      if (route.planId === null) return null
-      if (route.taskId !== null) {
-        return plansHref({
-          page: route.page,
-          projectId: route.projectId,
-          status: route.status,
-          planId: route.planId,
-        })
-      }
-      return plansHref({ page: route.page, projectId: route.projectId, status: route.status })
-    case 'projects':
-      if (route.projectId === null) return null
-      return projectsHref({ page: route.page, status: route.status, repoName: route.repoName })
-    case 'documents':
-      if (route.documentId === null) return null
-      return documentsHref({
-        page: route.page,
-        projectId: route.projectId,
-        documentType: route.documentType,
-      })
-    case 'code':
-      if (route.artifactId === null) return null
-      return codeHref({
-        page: route.page,
-        projectId: route.projectId,
-        language: route.language,
-      })
-    case 'files':
-      if (route.fileId === null) return null
-      return filesHref({
-        page: route.page,
-        projectId: route.projectId,
-        mimeType: route.mimeType,
-      })
-    case 'skills':
-      if (route.skillId === null) return null
-      return skillsHref({
-        page: route.page,
-        projectId: route.projectId,
-        importanceMin: route.importanceMin,
-      })
-    default:
-      return null
-  }
-}
-
 function subscribe(callback: () => void): () => void {
   window.addEventListener('hashchange', callback)
   return () => window.removeEventListener('hashchange', callback)
@@ -767,6 +926,6 @@ function getHash(): string {
 }
 
 export function useHashRoute(): AppRoute {
-  const hash = useSyncExternalStore(subscribe, getHash, () => '#/memories')
+  const hash = useSyncExternalStore(subscribe, getHash, () => '#/graph')
   return parseRoute(hash)
 }

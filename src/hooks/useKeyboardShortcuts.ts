@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { memoriesHref, navigate, parseRoute } from '../router'
+import { graphRouteHref, navigate, parseRoute } from '../router'
 
 export const FORGETFUL_CLEAR_GRAPH_SELECTION = 'forgetful:clear-graph-selection'
 
@@ -23,50 +23,39 @@ function isContentEditableTrue(element: Element | null): boolean {
 
 function schedulePrimarySearchFocus(): void {
   const focusBefore = document.activeElement
-  window.requestAnimationFrame(() => {
-    window.requestAnimationFrame(() => {
-      if (
-        focusBefore !== document.activeElement &&
-        document.activeElement !== null &&
-        document.activeElement !== document.body
-      ) {
-        return
-      }
-      const input = document.querySelector<HTMLInputElement>('[data-shortcut-search]')
-      if (input) {
-        input.focus()
-        input.select()
-      }
-    })
-  })
+  let attempts = 0
+  const tryFocus = (): void => {
+    if (
+      focusBefore !== document.activeElement &&
+      document.activeElement !== null &&
+      document.activeElement !== document.body
+    ) {
+      return
+    }
+    const input = document.querySelector<HTMLInputElement>('[data-shortcut-search]')
+    if (input) {
+      input.focus()
+      input.select()
+      return
+    }
+    attempts += 1
+    if (attempts < 20) window.setTimeout(() => window.requestAnimationFrame(tryFocus), 50)
+  }
+  window.requestAnimationFrame(() => window.requestAnimationFrame(tryFocus))
 }
 
 export function focusPrimarySearch(): void {
   const route = parseRoute(window.location.hash)
-  if (route.kind === 'memories') {
-    if (route.memoryId !== null) {
-      navigate(
-        memoriesHref({
-          memoryId: null,
-          page: route.page,
-          projectId: route.projectId,
-          sortBy: route.sortBy,
-          sortOrder: route.sortOrder,
-          importanceMin: route.importanceMin,
-          importanceMax: route.importanceMax,
-          q: route.q,
-          updatedFrom: route.updatedFrom,
-          updatedTo: route.updatedTo,
-        }),
-      )
-      schedulePrimarySearchFocus()
-      return
+  if (route.kind === 'graph') {
+    if (route.browser !== 'memories') {
+      navigate(graphRouteHref(route, { browser: 'memories' }))
     }
-    schedulePrimarySearchFocus()
-    return
+  } else {
+    navigate('#/graph?browser=memories')
   }
-
-  navigate(memoriesHref({}))
+  // The memories browser may be unmounted behind the detail surface
+  // even when the address already names it; the shell opens it.
+  window.dispatchEvent(new CustomEvent('forgetful-ui:focus-search'))
   schedulePrimarySearchFocus()
 }
 

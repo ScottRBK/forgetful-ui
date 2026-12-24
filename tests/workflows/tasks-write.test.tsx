@@ -50,6 +50,56 @@ function routes(extra: RouteStub[] = [], restWrites: boolean | null = true): Rou
     },
     capabilitiesRoute(restWrites),
     {
+      match: '/api/v1/graph',
+      handler: () =>
+        jsonResponse({
+          nodes: [],
+          edges: [],
+          meta: {
+            memory_count: 0,
+            total_memory_count: 0,
+            offset: 0,
+            limit: 100,
+            has_more: false,
+            entity_count: 0,
+            project_count: 0,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 1,
+            task_count: 0,
+            edge_count: 0,
+          },
+        }),
+    },
+    {
+      match: '/api/v1/graph/subgraph',
+      handler: (request) => {
+        const nodeId = request.url.searchParams.get('node_id') ?? 'plan_3'
+        return jsonResponse({
+          nodes: [
+            {
+              id: nodeId,
+              type: nodeId.split('_')[0],
+              label: 'Synthetic plan',
+              depth: 0,
+              data: { id: Number(nodeId.split('_')[1] ?? 3) },
+            },
+          ],
+          edges: [],
+          meta: {
+            center_node_id: nodeId,
+            depth: 1,
+            node_types: ['plan', 'task'],
+            max_nodes: 100,
+            edge_count: 0,
+            truncated: false,
+          },
+        })
+      },
+    },
+    {
       match: '/api/v1/projects',
       handler: (request) => pagedResponse([project(7, 'Synthetic project')], request, 'projects'),
     },
@@ -112,19 +162,27 @@ function bodies(method: string): unknown[] {
 }
 
 async function openTask() {
-  window.history.replaceState(null, '', '/#/plans/3?task=41')
+  window.history.replaceState(null, '', '/#/graph?node=task_41&browser=plans&browserId=3')
   render(<App />)
   expect(await screen.findByRole('heading', { name: 'Synthetic task' })).toBeInTheDocument()
 }
 
 describe('Task write mode', () => {
   beforeEach(() => {
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = (): void => {}
+        unobserve = (): void => {}
+        disconnect = (): void => {}
+      },
+    )
     window.localStorage.clear()
     resetSessionWriteMode()
   })
 
   it('creates a task in the selected plan with no version field', async () => {
-    window.history.replaceState(null, '', '/#/plans/3')
+    window.history.replaceState(null, '', '/#/graph?node=plan_3&browser=plans&browserId=3')
     installFetchStub(routes())
     render(<App />)
     const user = userEvent.setup()
@@ -374,7 +432,11 @@ describe('Task write mode', () => {
       .filter((r) => r.url.pathname === '/api/v1/tasks/41/dependencies')
       .map((r) => JSON.parse(r.body ?? '{}') as unknown)
     expect(addBodies).toEqual([{ depends_on_task_id: 42 }])
+    // The manage list resolves the title; the read-only field uses the
+    // summary-based chips, and this stub's summaries have no task 42, so it
+    // falls back to the bare id chip there.
     expect(await screen.findAllByText(/Blocker task/)).toHaveLength(1)
+    expect(screen.getAllByText('#42').length).toBeGreaterThanOrEqual(2)
     // The refreshed detail carries the new version, so the next transition
     // sends it instead of the token the add invalidated.
     await user.selectOptions(screen.getByLabelText('Task state'), 'doing')
@@ -509,16 +571,19 @@ describe('Task write mode', () => {
     )
     await openTask()
     const user = userEvent.setup()
-    const todoColumn = document.querySelector('[data-board-column="todo"]')
-    expect(todoColumn?.textContent).toContain('Synthetic task')
 
     await user.selectOptions(screen.getByLabelText('Task state'), 'doing')
     await user.click(screen.getByRole('button', { name: 'Save state' }))
 
+    expect(await screen.findByText('Saved.')).toBeInTheDocument()
+    // The board lives in the plan detail; return to it to see the card move.
+    await user.click(screen.getByRole('button', { name: 'Back to plan' }))
     await waitFor(
       () => {
         const doingColumn = document.querySelector('[data-board-column="doing"]')
         expect(doingColumn?.textContent).toContain('Synthetic task')
+        const todoColumn = document.querySelector('[data-board-column="todo"]')
+        expect(todoColumn?.textContent ?? '').not.toContain('Synthetic task')
       },
       { timeout: 5000 },
     )
@@ -526,6 +591,5 @@ describe('Task write mode', () => {
       fetcher.requests.filter((r) => r.url.pathname === '/api/v1/tasks' && r.method === 'GET')
         .length,
     ).toBeGreaterThanOrEqual(2)
-    expect(await screen.findByText('Saved.')).toBeInTheDocument()
   }, 15000)
 })

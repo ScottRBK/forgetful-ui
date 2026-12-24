@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import {
   deferred,
@@ -19,6 +19,42 @@ const connectionRoutes: RouteStub[] = [
   },
 ]
 
+function overviewMeta(total: number) {
+  return {
+    memory_count: total,
+    total_memory_count: total,
+    offset: 0,
+    limit: 100,
+    has_more: false,
+    entity_count: 0,
+    project_count: 0,
+    document_count: 0,
+    code_artifact_count: 0,
+    file_count: 0,
+    skill_count: 0,
+    plan_count: 0,
+    task_count: 0,
+    edge_count: 0,
+  }
+}
+
+function graphRoute(nodes: { id: string; label: string }[]): RouteStub {
+  return {
+    match: '/api/v1/graph',
+    handler: () =>
+      jsonResponse({
+        nodes: nodes.map((node) => ({
+          id: node.id,
+          type: 'memory',
+          label: node.label,
+          data: { importance: 5 },
+        })),
+        edges: [],
+        meta: overviewMeta(nodes.length),
+      }),
+  }
+}
+
 function projectsRoute(): RouteStub {
   return {
     match: '/api/v1/projects',
@@ -27,6 +63,20 @@ function projectsRoute(): RouteStub {
 }
 
 describe('Loading and failure states', () => {
+  beforeEach(() => {
+    // Desktop pushing geometry (>=1280px): these suites exercise the
+    // pushing-column layout, not the narrow sheet layout.
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = (): void => {}
+        unobserve = (): void => {}
+        disconnect = (): void => {}
+      },
+    )
+  })
+
   it('shows an API failure and retries the memories request', async () => {
     let attempts = 0
     installFetchStub([
@@ -49,11 +99,13 @@ describe('Loading and failure states', () => {
 
     render(<App />)
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Could not load memories')
     expect(alert).toHaveTextContent('Temporary failure')
 
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Retry' }))
+    await userEvent.setup().click(within(alert).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('link', { name: 'Synthetic retry memory' })).toBeInTheDocument()
     expect(attempts).toBe(2)
   })
@@ -78,6 +130,7 @@ describe('Loading and failure states', () => {
     installFetchStub([
       ...connectionRoutes,
       projectsRoute(),
+      graphRoute([{ id: 'memory_101', label: 'Synthetic deleted memory' }]),
       {
         match: '/api/v1/memories',
         handler: () =>
@@ -99,7 +152,8 @@ describe('Loading and failure states', () => {
       .setup()
       .click(await screen.findByRole('link', { name: 'Synthetic deleted memory' }))
 
-    expect(await screen.findByText('Memory not found')).toBeInTheDocument()
+    expect(await screen.findByText('Node not found')).toBeInTheDocument()
+    expect(screen.getByText(/selected record is unavailable/)).toBeInTheDocument()
     expect(screen.getByText(/may have been deleted/)).toBeInTheDocument()
   })
 
@@ -162,8 +216,14 @@ describe('Loading and failure states', () => {
 
     render(<App />)
 
-    expect(await screen.findByText('Backend unreachable')).toBeInTheDocument()
-    expect(await screen.findByRole('alert')).toHaveTextContent('Backend offline')
+    const unreachable = await screen.findAllByText('Backend unreachable')
+    expect(unreachable.length).toBeGreaterThan(0)
+    for (const el of unreachable) expect(el).toBeInTheDocument()
+    expect(
+      await within(
+        await screen.findByRole('complementary', { name: 'Collections dock' }),
+      ).findByRole('alert'),
+    ).toHaveTextContent('Backend offline')
   })
 
   it('ignores a late detail response for a previous selection', async () => {
@@ -171,6 +231,10 @@ describe('Loading and failure states', () => {
     const fetcher = installFetchStub([
       ...connectionRoutes,
       projectsRoute(),
+      graphRoute([
+        { id: 'memory_1', label: 'Synthetic slow memory' },
+        { id: 'memory_2', label: 'Synthetic fast memory' },
+      ]),
       {
         match: '/api/v1/memories',
         handler: () =>
@@ -202,13 +266,13 @@ describe('Loading and failure states', () => {
 
     render(<App />)
     const user = userEvent.setup()
-    await user.click(await screen.findByRole('link', { name: 'Synthetic slow memory' }))
+    await user.click(await screen.findByRole('button', { name: /Synthetic slow memory/ }))
     await waitFor(() => {
       expect(
         fetcher.requests.some((request) => request.url.pathname === '/api/v1/memories/1'),
       ).toBe(true)
     })
-    await user.click(screen.getByRole('link', { name: 'Synthetic fast memory' }))
+    await user.click(screen.getByRole('button', { name: /Synthetic fast memory/ }))
     expect(await screen.findByText('Fast detail content.')).toBeInTheDocument()
 
     slowDetail.resolve(
@@ -312,10 +376,10 @@ describe('Out-of-range pages', () => {
     expect(screen.getByText('Page 999 is outside the available range (1–3).')).toBeInTheDocument()
     expect(screen.queryByText('This instance has no memories available.')).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'First page' }).getAttribute('href')).toBe(
-      '#/memories?project=7',
+      '#/graph?project=7&browser=memories',
     )
     const lastPage = screen.getByRole('link', { name: 'Last page (3)' })
-    expect(lastPage.getAttribute('href')).toBe('#/memories?page=3&project=7')
+    expect(lastPage.getAttribute('href')).toBe('#/graph?page=3&project=7&browser=memories')
 
     await userEvent.setup().click(lastPage)
 

@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
@@ -75,7 +75,7 @@ function bodies(method: string): unknown[] {
 }
 
 async function openProject() {
-  window.history.replaceState(null, '', '/#/projects/7')
+  window.history.replaceState(null, '', '/#/graph?node=project_7&browser=projects')
   render(<App />)
   expect(await screen.findByRole('heading', { name: projectRecord.name })).toBeInTheDocument()
 }
@@ -120,7 +120,9 @@ describe('Project write mode', () => {
     await user.click(await screen.findByRole('button', { name: 'New project' }))
     await user.type(screen.getByLabelText('Name'), 'Created project')
     await user.click(screen.getByRole('button', { name: 'Create project' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Project type is required')
     expect(alert).toHaveTextContent('Nothing was created')
     expect(bodies('POST')).toEqual([])
@@ -168,7 +170,9 @@ describe('Project write mode', () => {
     await user.type(screen.getByLabelText('Name'), 'Renamed project')
     serverMoved = true
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const conflictAlert = await screen.findByRole('alert')
+    const conflictAlert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(conflictAlert).toHaveTextContent(
       'Someone else changed this project since you opened it.',
     )
@@ -204,7 +208,11 @@ describe('Project write mode', () => {
     await user.type(screen.getByLabelText('Name'), 'My unsaved name.')
     serverMoved = true
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Someone else changed this project')
+    expect(
+      await within(
+        await screen.findByRole('complementary', { name: 'Collections dock' }),
+      ).findByRole('alert'),
+    ).toHaveTextContent('Someone else changed this project')
     await user.click(screen.getByRole('button', { name: /Discard my edits and reload/ }))
     expect(await screen.findByLabelText('Name')).toHaveValue('Intervening name.')
     await user.clear(screen.getByLabelText('Name'))
@@ -233,7 +241,9 @@ describe('Project write mode', () => {
     await user.clear(screen.getByLabelText('Name'))
     await user.type(screen.getByLabelText('Name'), 'Renamed project')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('boom')
     expect(alert).toHaveTextContent('We could not confirm whether this was saved')
     expect(screen.getByLabelText('Name')).toHaveValue('Renamed project')

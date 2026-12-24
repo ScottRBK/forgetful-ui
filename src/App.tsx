@@ -1,106 +1,23 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { WRITE_DISABLED_EVENT } from './api/client'
 import { Sidebar } from './components/Sidebar'
 import { Topbar } from './components/Topbar'
-import { WriteModeBanner } from './components/WriteModeBanner'
 import { featureState, useCapabilities } from './hooks/useCapabilities'
 import type { ConnectionState } from './hooks/useConnection'
 import { useConnection } from './hooks/useConnection'
 import { FORGETFUL_CLEAR_GRAPH_SELECTION, useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
-import { nodeFocusLabel } from './lib/graphStyle'
-import { detailEscapeHref, graphHref, memoriesHref, navigate, useHashRoute } from './router'
-import { MemoriesScreen } from './screens/MemoriesScreen'
+import { type GraphRoute, navigate, replaceNavigate, useHashRoute } from './router'
 
-const GraphScreen = lazy(() => import('./screens/GraphScreen'))
-const DashboardScreen = lazy(() => import('./screens/DashboardScreen'))
-const ProjectsScreen = lazy(() => import('./screens/ProjectsScreen'))
-const PlansScreen = lazy(() => import('./screens/PlansScreen'))
-const DocumentsScreen = lazy(() => import('./screens/DocumentsScreen'))
-const CodeScreen = lazy(() => import('./screens/CodeScreen'))
-const FilesScreen = lazy(() => import('./screens/FilesScreen'))
-const SkillsScreen = lazy(() => import('./screens/SkillsScreen'))
-const EntitiesScreen = lazy(() => import('./screens/EntitiesScreen'))
-const SearchScreen = lazy(() => import('./screens/SearchScreen'))
-const TimelineScreen = lazy(() => import('./screens/TimelineScreen'))
-const SessionsScreen = lazy(() => import('./screens/SessionsScreen'))
+import GraphScreen from './screens/GraphScreen'
 
 function screenDetails(route: ReturnType<typeof useHashRoute>): {
   title: string
   subtitle: string
 } {
-  if (route.kind === 'dashboard') {
-    return { title: 'Dashboard', subtitle: 'Workspace overview' }
-  }
-  if (route.kind === 'search') {
-    return {
-      title: 'Search',
-      subtitle: route.q ? `Results for “${route.q}”` : 'Memories and entities',
-    }
-  }
-  if (route.kind === 'projects') {
-    return {
-      title: 'Projects',
-      subtitle: route.projectId ? `Project #${route.projectId}` : 'Browse projects',
-    }
-  }
-  if (route.kind === 'plans') {
-    return {
-      title: 'Plans',
-      subtitle: route.planId ? `Plan #${route.planId}` : 'Browse plans and tasks',
-    }
-  }
-  if (route.kind === 'documents') {
-    return {
-      title: 'Documents',
-      subtitle: route.documentId ? `Document #${route.documentId}` : 'Browse documents',
-    }
-  }
-  if (route.kind === 'code') {
-    return {
-      title: 'Code',
-      subtitle: route.artifactId ? `Code artifact #${route.artifactId}` : 'Browse code artifacts',
-    }
-  }
-  if (route.kind === 'files') {
-    return {
-      title: 'Files',
-      subtitle: route.fileId ? `File #${route.fileId}` : 'Browse file metadata',
-    }
-  }
-  if (route.kind === 'skills') {
-    return {
-      title: 'Skills',
-      subtitle: route.skillId ? `Skill #${route.skillId}` : 'Browse skills',
-    }
-  }
-  if (route.kind === 'entities') {
-    return {
-      title: 'Entities',
-      subtitle: route.entityId ? `Entity #${route.entityId}` : 'Browse entities',
-    }
-  }
-  if (route.kind === 'sessions') {
-    return {
-      title: 'Sessions',
-      subtitle: route.sessionId ? `Session #${route.sessionId}` : 'Browse agent sessions',
-    }
-  }
-  if (route.kind === 'timeline') {
-    return { title: 'Timeline', subtitle: 'Stored activity history' }
-  }
   if (route.kind === 'graph') {
-    return {
-      title: 'Graph',
-      subtitle: route.focus
-        ? `Neighbourhood around ${nodeFocusLabel(route.focus.type, route.focus.id)}`
-        : 'Knowledge graph',
-    }
-  }
-  if (route.kind === 'memories' && route.memoryId !== null) {
-    return { title: 'Memories', subtitle: `Memory #${route.memoryId}` }
-  }
-  if (route.kind === 'memories') {
-    return { title: 'Memories', subtitle: 'Browse the knowledge base' }
+    // One label names the view. The focused neighbourhood's record name
+    // already lives in the shell toolbar heading and the inspector.
+    return { title: 'Graph', subtitle: '' }
   }
   return { title: 'Not found', subtitle: 'Unknown screen' }
 }
@@ -148,19 +65,20 @@ function UnknownPanel() {
       <div className="max-w-xl rounded-md border border-line bg-panel p-5">
         <p className="text-[14px] font-semibold text-ink">Screen not found</p>
         <p className="mt-2 text-[12px] text-muted">This address does not match a screen.</p>
-        <a href={memoriesHref({})} className="mt-4 inline-block text-[12px] font-medium text-teal">
-          Go to Memories
+        <a href="#/graph" className="mt-4 inline-block text-[12px] font-medium text-teal">
+          Go to graph
         </a>
       </div>
     </div>
   )
 }
 
-function ScreenFallback() {
+function GraphScreenFallback() {
+  // The graph paints its dark board immediately, before the lazy
+  // chunk and before any data: no light flash on the graph route.
   return (
-    <div className="p-4 sm:p-5">
-      <div className="h-72 animate-pulse rounded-md border border-line bg-panel" />
-      <span className="sr-only">Loading screen…</span>
+    <div aria-busy="true" className="h-full w-full bg-[#0c1722]">
+      <span className="sr-only">Loading graph…</span>
     </div>
   )
 }
@@ -179,7 +97,54 @@ function CheckingPanel() {
 }
 
 export default function App() {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() =>
+    document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+  )
+  const toggleTheme = useCallback(() => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'
+    document.documentElement.dataset.theme = next
+    try {
+      window.localStorage.setItem('forgetful-ui.theme', next)
+    } catch {
+      // A blocked store keeps the toggle for this load only.
+    }
+    setTheme(next)
+  }, [])
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia('(prefers-color-scheme: dark)')
+    const onSystemChange = (): void => {
+      try {
+        if (window.localStorage.getItem('forgetful-ui.theme') !== null) return
+      } catch {
+        return
+      }
+      const next = media.matches ? 'dark' : 'light'
+      document.documentElement.dataset.theme = next
+      setTheme(next)
+    }
+    media.addEventListener('change', onSystemChange)
+    return () => media.removeEventListener('change', onSystemChange)
+  }, [])
   const route = useHashRoute()
+  const [railSide, setRailSide] = useState<'left' | 'right'>(() => {
+    try {
+      return window.localStorage.getItem('forgetful-ui.rail-side') === 'right' ? 'right' : 'left'
+    } catch {
+      return 'left'
+    }
+  })
+  const toggleRailSide = useCallback(() => {
+    setRailSide((current) => {
+      const next = current === 'left' ? 'right' : 'left'
+      try {
+        window.localStorage.setItem('forgetful-ui.rail-side', next)
+      } catch {
+        // A blocked store keeps the pin for this load only.
+      }
+      return next
+    })
+  }, [])
   const connection: ConnectionState = useConnection()
   // Discovery is instance-wide: the banner, the header toggle and the sidebar
   // read the same ceiling on every screen. Gating the fetch by route dropped
@@ -188,7 +153,6 @@ export default function App() {
   const capabilityConnection =
     connection.status !== 'auth-required' && connection.status !== 'access-blocked'
   const capabilities = useCapabilities(capabilityConnection)
-  const sessionsEnabled = featureState(capabilities.state, 'sessions') === 'enabled'
   // Fail closed: only an explicit true in discovery lets write controls appear.
   // The discovery key is rest_writes, not writes: the document describes the
   // whole instance and the flag gates REST only.
@@ -203,149 +167,98 @@ export default function App() {
   }, [])
   const writesAdvertised =
     featureState(capabilities.state, 'restWrites') === 'enabled' && !writesDisabled
+  // Every legacy address resolves to graph state in parseRoute, so the
+  // graph below is the only screen this app renders.
+  const graphRoute: GraphRoute | null = route.kind === 'graph' ? route : null
   const details = screenDetails(route)
   useEffect(() => {
     document.title = `${details.title} · Forgetful`
   }, [details.title])
 
   useEffect(() => {
-    if (!window.location.hash) {
-      window.history.replaceState(
-        null,
-        '',
-        `${window.location.pathname}${window.location.search}#/memories`,
-      )
+    // The graph is the entry point: a bare address lands there.
+    const hash = window.location.hash
+    if (hash === '' || hash === '#' || hash === '#/') {
+      replaceNavigate('#/graph')
     }
   }, [])
 
   const shortcutsEnabled = connection.status === 'online'
 
   const handleEscape = useCallback(() => {
-    const href = detailEscapeHref(route)
-    if (href !== null) {
-      navigate(href)
-      return
-    }
-    if (route.kind === 'graph') {
+    // The graph shell's capture handler runs stepwise escapes (task to
+    // plan, panels) first and stops propagation when it handles one;
+    // clearing the selection is the last step.
+    if (graphRoute !== null) {
       window.dispatchEvent(new CustomEvent(FORGETFUL_CLEAR_GRAPH_SELECTION))
     }
-  }, [route])
+  }, [graphRoute])
 
   useKeyboardShortcuts({ onEscape: handleEscape }, shortcutsEnabled)
 
-  const graphLink = graphHref({})
-
+  // The graph view is canvas-first: no header strip, and the canvas
+  // fills every pixel between the rail and the window edge, top to
+  // bottom. Other screens keep the topbar and a scrolling main.
+  const isGraph = graphRoute !== null
+  const sidebar = (
+    <Sidebar
+      route={route}
+      writesAdvertised={writesAdvertised}
+      sessionsEnabled={featureState(capabilities.state, 'sessions') === 'enabled'}
+      railSide={railSide}
+      onToggleRailSide={toggleRailSide}
+      onToggleType={(type) => {
+        if (graphRoute !== null) {
+          window.dispatchEvent(new CustomEvent('forgetful-ui:toggle-type', { detail: { type } }))
+        } else {
+          navigate(`#/graph?browser=${type}`)
+        }
+      }}
+    />
+  )
   return (
-    <div className="flex min-h-dvh flex-col bg-canvas md:h-dvh md:flex-row md:overflow-hidden">
-      <Sidebar
-        route={route}
-        graphHref={graphLink}
-        sessionsEnabled={sessionsEnabled}
-        writesAdvertised={writesAdvertised}
-      />
-      <div className="flex min-w-0 flex-1 flex-col md:overflow-hidden">
-        <Topbar
-          title={details.title}
-          subtitle={details.subtitle}
-          connection={connection}
-          writesAdvertised={writesAdvertised}
-        />
-        <WriteModeBanner writesAdvertised={writesAdvertised} />
-        <main className="min-w-0 flex-1 md:overflow-y-auto">
+    <div
+      className={
+        isGraph
+          ? 'flex h-dvh flex-col overflow-hidden bg-canvas md:flex-row'
+          : 'flex min-h-dvh flex-col bg-canvas md:h-dvh md:flex-row md:overflow-hidden'
+      }
+    >
+      {railSide === 'left' && sidebar}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col md:overflow-hidden">
+        {!isGraph && <Topbar title={details.title} subtitle={details.subtitle} />}
+        <main
+          className={
+            isGraph ? 'min-h-0 min-w-0 flex-1 overflow-hidden' : 'min-w-0 flex-1 md:overflow-y-auto'
+          }
+        >
           {connection.status === 'checking' ? (
-            <CheckingPanel />
+            graphRoute !== null ? (
+              <GraphScreenFallback />
+            ) : (
+              <CheckingPanel />
+            )
           ) : connection.status === 'auth-required' ? (
             <AuthRequiredPanel />
           ) : connection.status === 'access-blocked' ? (
             <AccessBlockedPanel reason={connection.reason} />
-          ) : route.kind === 'memories' ? (
-            <MemoriesScreen route={route} writesAdvertised={writesAdvertised} />
-          ) : route.kind === 'dashboard' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <DashboardScreen
-                connection={connection}
-                capabilities={capabilities.state}
-                retryCapabilities={capabilities.retry}
-              />
-            </Suspense>
-          ) : route.kind === 'projects' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <ProjectsScreen route={route} writesAdvertised={writesAdvertised} />
-            </Suspense>
-          ) : route.kind === 'plans' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <PlansScreen
-                route={route}
-                capabilities={capabilities.state}
-                retryCapabilities={capabilities.retry}
-                writesAdvertised={writesAdvertised}
-              />
-            </Suspense>
-          ) : route.kind === 'documents' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <DocumentsScreen route={route} writesAdvertised={writesAdvertised} />
-            </Suspense>
-          ) : route.kind === 'code' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <CodeScreen route={route} writesAdvertised={writesAdvertised} />
-            </Suspense>
-          ) : route.kind === 'files' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <FilesScreen
-                route={route}
-                capabilities={capabilities.state}
-                retryCapabilities={capabilities.retry}
-                writesAdvertised={writesAdvertised}
-              />
-            </Suspense>
-          ) : route.kind === 'skills' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <SkillsScreen
-                route={route}
-                capabilities={capabilities.state}
-                retryCapabilities={capabilities.retry}
-                writesAdvertised={writesAdvertised}
-              />
-            </Suspense>
-          ) : route.kind === 'entities' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <EntitiesScreen route={route} writesAdvertised={writesAdvertised} />
-            </Suspense>
-          ) : route.kind === 'sessions' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <SessionsScreen
-                route={route}
-                capabilities={capabilities.state}
-                writesAdvertised={writesAdvertised}
-              />
-            </Suspense>
-          ) : route.kind === 'search' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <SearchScreen
-                route={route}
-                forgetfulVersion={
-                  connection.status === 'online' ? connection.forgetfulVersion : null
-                }
-              />
-            </Suspense>
-          ) : route.kind === 'timeline' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <TimelineScreen route={route} />
-            </Suspense>
-          ) : route.kind === 'graph' ? (
-            <Suspense fallback={<ScreenFallback />}>
-              <GraphScreen
-                route={route}
-                capabilities={capabilities.state}
-                retryCapabilities={capabilities.retry}
-                writesAdvertised={writesAdvertised}
-              />
-            </Suspense>
+          ) : graphRoute !== null ? (
+            <GraphScreen
+              route={graphRoute}
+              railSide={railSide}
+              capabilities={capabilities.state}
+              retryCapabilities={capabilities.retry}
+              writesAdvertised={writesAdvertised}
+              connection={connection}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+            />
           ) : (
             <UnknownPanel />
           )}
         </main>
       </div>
+      {railSide === 'right' && sidebar}
     </div>
   )
 }

@@ -336,6 +336,8 @@ describe('Plans dependency workflow', () => {
     const fetchStub = installPlanningStub()
     render(<App />)
 
+    // The board lives in the plan detail; return to the plan to see it.
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Back to plan' }))
     expect(
       await screen.findByRole('region', { name: 'Plan task dependency graph' }),
     ).toBeInTheDocument()
@@ -346,36 +348,44 @@ describe('Plans dependency workflow', () => {
 
     const user = userEvent.setup()
     const leafLink = graph?.querySelector('[data-task-graph-id="67"]') as HTMLAnchorElement | null
-    expect(leafLink?.getAttribute('href')).toBe('#/plans/55?task=67&view=deps')
+    expect(leafLink?.getAttribute('href')).toBe(
+      '#/graph?node=task_67&browser=plans&browserId=55&planView=deps',
+    )
     navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     expect(await screen.findByRole('heading', { name: 'Leaf task' })).toBeInTheDocument()
 
     const detail = screen.getByLabelText('Task detail')
-    await user.click(within(detail).getByRole('link', { name: /Mid task/i }))
-    expect(window.location.hash).toBe('#/plans/55?task=66&view=deps')
+    await user.click(within(detail).getByRole('button', { name: /Mid task/i }))
     expect(await screen.findByRole('heading', { name: 'Mid task' })).toBeInTheDocument()
 
     const detailOnMid = screen.getByLabelText('Task detail')
-    await user.click(within(detailOnMid).getByRole('link', { name: /Leaf task/i }))
-    expect(window.location.hash).toBe('#/plans/55?task=67&view=deps')
+    await user.click(within(detailOnMid).getByRole('button', { name: /Leaf task/i }))
 
     navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     const detailOnLeaf = screen.getByLabelText('Task detail')
-    const backToDeps = within(detailOnLeaf).getByRole('link', { name: 'Back to dependencies' })
-    expect(backToDeps.getAttribute('href')).toBe('#/plans/55?view=deps')
-    await user.click(backToDeps)
-    expect(window.location.hash).toBe('#/plans/55?view=deps')
+    await user.click(within(detailOnLeaf).getByRole('button', { name: 'Back to plan' }))
+    // Returning to the plan is in place: the plan detail replaces the
+    // task detail in the right column and the address keeps the task
+    // focus until the next navigation.
+    expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Task detail')).not.toBeInTheDocument()
     expect(screen.getByText('Dependency graph')).toBeInTheDocument()
 
-    navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     await user.click(screen.getByRole('link', { name: 'Board' }))
-    expect(window.location.hash).toBe('#/plans/55?task=67')
-    expect(screen.getByText('Task board')).toBeInTheDocument()
+    expect(window.location.hash).toBe('#/graph?node=plan_55&browser=plans&browserId=55')
+    expect(await screen.findByText('Task board')).toBeInTheDocument()
 
     expect(fetchStub.requests.every((request) => request.method === 'GET')).toBe(true)
-    expect(plansHref({ planId: 55, view: 'deps' })).toBe('#/plans/55?view=deps')
+    expect(plansHref({ planId: 55, view: 'deps' })).toBe(
+      '#/graph?node=plan_55&browser=plans&browserId=55&planView=deps',
+    )
     const parsed = parseRoute('#/plans/55?task=66&view=deps')
-    expect(parsed.kind === 'plans' && parsed.view).toBe('deps')
+    expect(parsed.kind).toBe('graph')
+    if (parsed.kind === 'graph') {
+      expect(parsed.planView).toBe('deps')
+      expect(parsed.focus).toEqual({ type: 'task', id: 66 })
+      expect(parsed.browserId).toBe(55)
+    }
   })
 
   it('shows external dependency chips as plain text without links', async () => {

@@ -1,0 +1,636 @@
+import { useEffect, useRef, useState } from 'react'
+import type { GraphNodeRecord, GraphNodeType } from '../../api/types'
+import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
+import type { ConnectionState } from '../../hooks/useConnection'
+import { nodeNumber } from '../../lib/format'
+import { EDGE_GROUP_ORDER, type EdgeGroupId } from '../../lib/graphEdges'
+import { graphNodeHref } from '../../lib/graphNodeLinks'
+import type { GraphNodeBudget, GraphRoute, PlansRoute } from '../../router'
+import { navigate } from '../../router'
+import { EntityDetail } from '../EntitiesScreen'
+import { PlanDetailPanel, TaskDetailPanel } from '../plans/panels'
+import { SessionDetail } from '../SessionsScreen'
+import TimelineScreen from '../TimelineScreen'
+import { InViewStatus } from './canvas'
+import type { summarizeGraphEdges } from './clusters'
+import { focusedNodeTypeHandlers, GraphNodeTypeFilter } from './clusters'
+import type { useFocusedGraph, useOverviewGraph } from './data'
+import { NodeInspectorPanel } from './inspector'
+import {
+  BrowserPanel,
+  EdgeGroupFilter,
+  NodesInViewPanel,
+  PanelShell,
+  RelationshipTypes,
+} from './panels'
+import type { useMergedGraph, useNodeDetail } from './patching'
+import type { GraphLayoutState } from './state'
+import {
+  type ActivityStreamValue,
+  columnWidthFloor,
+  graphRouteHref,
+  maxColumnWidth,
+  type RecordCreatedHandler,
+  useMobileLayout,
+} from './state'
+
+export const COLUMN_KEYBOARD_STEP = 20
+
+/**
+ * Edge resize handle for a pushing column, following the resource
+ * panes' separator pattern: pointer drag plus arrow keys (20px,
+ * Home/End), with the same aria naming. `direction` is the side the
+ * column grows toward the canvas centre.
+ */
+export function ColumnResizeHandle({
+  label,
+  controlsId,
+  width,
+  direction,
+  onWidth,
+}: {
+  label: string
+  controlsId: string
+  width: number
+  direction: 'left' | 'right'
+  onWidth: (width: number) => void
+}) {
+  const dragRef = useRef<{ startX: number; startWidth: number } | null>(null)
+  const cleanupRef = useRef<(() => void) | null>(null)
+  useEffect(() => () => cleanupRef.current?.(), [])
+  const clamp = (value: number) => Math.min(Math.max(value, columnWidthFloor()), maxColumnWidth())
+  const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    cleanupRef.current?.()
+    dragRef.current = { startX: event.clientX, startWidth: width }
+    const stop = () => {
+      dragRef.current = null
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', stop)
+      window.removeEventListener('pointercancel', stop)
+      cleanupRef.current = null
+    }
+    const move = (pointerEvent: PointerEvent) => {
+      const drag = dragRef.current
+      if (!drag) return
+      pointerEvent.preventDefault()
+      const delta = pointerEvent.clientX - drag.startX
+      onWidth(clamp(drag.startWidth + (direction === 'left' ? delta : -delta)))
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', stop)
+    window.addEventListener('pointercancel', stop)
+    cleanupRef.current = stop
+  }
+  const onKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    let next = width
+    if (event.key === 'ArrowRight')
+      next = width + (direction === 'left' ? COLUMN_KEYBOARD_STEP : -COLUMN_KEYBOARD_STEP)
+    else if (event.key === 'ArrowLeft')
+      next = width - (direction === 'left' ? COLUMN_KEYBOARD_STEP : -COLUMN_KEYBOARD_STEP)
+    else if (event.key === 'Home') next = columnWidthFloor()
+    else if (event.key === 'End') next = maxColumnWidth()
+    else return
+    event.preventDefault()
+    onWidth(clamp(next))
+  }
+  const separatorProps = {
+    role: 'separator' as const,
+    'aria-label': label,
+    'aria-orientation': 'vertical' as const,
+    'aria-valuemin': columnWidthFloor(),
+    'aria-valuemax': maxColumnWidth(),
+    'aria-valuenow': Math.round(width),
+    'aria-controls': controlsId,
+    tabIndex: 0,
+    onPointerDown,
+    onKeyDown,
+  }
+  return (
+    <div
+      {...separatorProps}
+      className={`absolute inset-y-0 z-10 hidden w-[9px] cursor-col-resize touch-none hover:bg-teal/30 focus-visible:outline-2 focus-visible:outline-teal-300 min-[1280px]:block ${
+        direction === 'left' ? 'right-0' : 'left-0'
+      }`}
+    />
+  )
+}
+
+export function LeftColumn({
+  mirrored = false,
+  layout,
+  setLayout,
+  leftView,
+  browseCollection,
+  onCloseBrowseCollection,
+  onCloseDetail,
+  detailTitle,
+  entitySummaries,
+  sessionDetailActive,
+  route,
+  capabilities,
+  retryCapabilities,
+  writesAdvertised,
+  effectiveNode,
+  focusFallbackNode,
+  detail,
+  refreshGraphData,
+  onBackToPlan,
+  planContextTask,
+  onSelectNodeRequest,
+  onRecordCreated,
+  onEntitySummaries,
+  focusHrefFor,
+  connection,
+  scopedProjectId,
+  onDockClickCapture,
+  selectedPlanTask,
+}: {
+  mirrored?: boolean
+  layout: GraphLayoutState
+  setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
+  leftView: 'browser' | 'detail'
+  browseCollection: BrowserCollection | ''
+  onCloseBrowseCollection: () => void
+  onCloseDetail: () => void
+  detailTitle: string
+  entitySummaries: Map<number, import('../../api/types').EntitySummary>
+  sessionDetailActive: boolean
+  route: GraphRoute
+  capabilities: CapabilityState
+  retryCapabilities: () => void
+  writesAdvertised: boolean
+  effectiveNode: GraphNodeRecord | null
+  focusFallbackNode: GraphNodeRecord | null
+  detail: ReturnType<typeof useNodeDetail>
+  refreshGraphData: () => void
+  onBackToPlan: (planId: number, fromTaskId?: number) => void
+  planContextTask?: { planId: number; taskId: number } | null
+  onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
+  onRecordCreated?: RecordCreatedHandler
+  onEntitySummaries?: (summaries: Map<number, import('../../api/types').EntitySummary>) => void
+  focusHrefFor: (node: GraphNodeRecord) => string | null
+  connection: ConnectionState
+  scopedProjectId: number | null
+  onDockClickCapture: (event: React.MouseEvent) => void
+  selectedPlanTask?: { planId: number | null; taskId: number | null }
+}) {
+  const isMobile = useMobileLayout()
+  const richTaskId =
+    effectiveNode?.type === 'task'
+      ? nodeNumber(effectiveNode.id)
+      : effectiveNode === null && route.focus?.type === 'task'
+        ? route.focus.id
+        : null
+  const richPlanId =
+    effectiveNode?.type === 'plan'
+      ? nodeNumber(effectiveNode.id)
+      : effectiveNode === null && route.focus?.type === 'plan'
+        ? route.focus.id
+        : null
+  const richEntityId =
+    effectiveNode?.type === 'entity'
+      ? nodeNumber(effectiveNode.id)
+      : effectiveNode === null && route.focus?.type === 'entity'
+        ? route.focus.id
+        : null
+
+  return (
+    <aside
+      id="collections-column"
+      aria-label="Collections dock"
+      onClickCapture={onDockClickCapture}
+      className={`absolute inset-y-0 z-20 flex min-h-0 shrink-0 flex-col border-line-dark bg-surface min-[1280px]:relative min-[1280px]:inset-y-auto ${mirrored ? 'right-0 border-l min-[1280px]:right-auto' : 'left-0 border-r min-[1280px]:left-auto'}`}
+      style={{ width: isMobile ? '100vw' : `min(${layout.leftWidth}px, 94vw)` }}
+    >
+      {leftView === 'detail' ? (
+        <PanelShell
+          id="detail-surface"
+          title={detailTitle}
+          heading
+          onClose={onCloseDetail}
+          className="min-h-0 flex-1"
+        >
+          {sessionDetailActive && route.browserId !== null ? (
+            <SessionDetail
+              sessionId={route.browserId}
+              canRead={featureState(capabilities, 'sessions') === 'enabled'}
+              writesAdvertised={writesAdvertised}
+            />
+          ) : richTaskId !== null ? (
+            <TaskDetailPanel
+              taskId={richTaskId}
+              planIdHint={route.browserId}
+              route={
+                {
+                  kind: 'plans',
+                  page: route.page,
+                  planId: route.browserId,
+                  taskId: richTaskId,
+                  projectId: route.projectId,
+                  status: route.planStatus,
+                  view: route.planView,
+                } satisfies PlansRoute
+              }
+              canRead={featureState(capabilities, 'planning') !== 'disabled'}
+              writesAdvertised={writesAdvertised}
+              onBackToPlan={onBackToPlan}
+              onSelectNodeRequest={onSelectNodeRequest}
+            />
+          ) : richPlanId !== null ? (
+            <PlanDetailPanel
+              planId={richPlanId}
+              route={
+                {
+                  kind: 'plans',
+                  page: route.page,
+                  planId: richPlanId,
+                  taskId:
+                    route.focus?.type === 'task'
+                      ? route.focus.id
+                      : planContextTask?.planId === richPlanId
+                        ? planContextTask.taskId
+                        : null,
+                  projectId: route.projectId,
+                  status: route.planStatus,
+                  view: route.planView,
+                } satisfies PlansRoute
+              }
+              capabilities={capabilities}
+              retryCapabilities={retryCapabilities}
+              writesAdvertised={writesAdvertised}
+              onRecordCreated={onRecordCreated}
+              onSelectNodeRequest={onSelectNodeRequest}
+              onClose={onCloseDetail}
+            />
+          ) : richEntityId !== null ? (
+            <>
+              <EntityDetail
+                entityId={richEntityId}
+                route={{
+                  kind: 'entities',
+                  entityId: richEntityId,
+                  page: route.page,
+                  entityType: route.entityType,
+                  q: route.q,
+                }}
+                summaries={entitySummaries}
+                writesAdvertised={writesAdvertised}
+                onDeleted={onCloseDetail}
+              />
+              {(() => {
+                const link = graphNodeHref(
+                  effectiveNode ?? {
+                    id: `entity_${richEntityId}`,
+                    type: 'entity',
+                    label: '',
+                    data: {},
+                  },
+                )
+                const focusHref = effectiveNode ? focusHrefFor(effectiveNode) : null
+                return link || focusHref ? (
+                  <div className="flex flex-wrap gap-2 border-t border-line p-3">
+                    {link && (
+                      <a href={link.href} className="btn-secondary">
+                        {link.label}
+                      </a>
+                    )}
+                    {focusHref && (
+                      <a href={focusHref} className="btn-secondary">
+                        Focus neighbourhood
+                      </a>
+                    )}
+                  </div>
+                ) : null
+              })()}
+            </>
+          ) : effectiveNode !== null || focusFallbackNode !== null ? (
+            <NodeInspectorPanel
+              selectedNode={effectiveNode ?? focusFallbackNode}
+              detailState={detail.state}
+              onRetryDetail={refreshGraphData}
+              resourceLink={graphNodeHref(effectiveNode ?? focusFallbackNode!)}
+              selectedFocusHref={focusHrefFor(effectiveNode ?? focusFallbackNode!)}
+              writesAdvertised={writesAdvertised}
+              capabilities={capabilities}
+            />
+          ) : (
+            <p className="p-4 text-[12px] text-muted-dark">Select a record to see its detail.</p>
+          )}
+        </PanelShell>
+      ) : (
+        browseCollection !== '' && (
+          <PanelShell
+            title={BROWSER_COLLECTION_LABELS[browseCollection]}
+            ariaLabel="Browse collections"
+            onClose={onCloseBrowseCollection}
+            className="min-h-0 flex-1"
+          >
+            <BrowserPanel
+              key={browseCollection}
+              collection={browseCollection}
+              route={route}
+              forgetfulVersion={connection.status === 'online' ? connection.forgetfulVersion : null}
+              onRecordCreated={onRecordCreated}
+              onSelectNodeRequest={onSelectNodeRequest}
+              onEntitySummaries={onEntitySummaries}
+              selectedPlanTask={selectedPlanTask}
+              capabilities={capabilities}
+              retryCapabilities={retryCapabilities}
+              writesAdvertised={writesAdvertised}
+              scopedProjectId={scopedProjectId}
+            />
+          </PanelShell>
+        )
+      )}
+      <ColumnResizeHandle
+        label="Resize collections column"
+        controlsId="collections-column"
+        width={layout.leftWidth}
+        direction={mirrored ? 'right' : 'left'}
+        onWidth={(width) => setLayout((current) => ({ ...current, leftWidth: width }))}
+      />
+    </aside>
+  )
+}
+
+/** Chrome reserved inside the activity body (filters, pagination,
+ *  caption, padding) when fitting rows to the allotted height. */
+const ACTIVITY_CHROME_PX = 150
+const ACTIVITY_ROW_PX = 30
+
+export function RightColumn({
+  mirrored = false,
+  layout,
+  setLayout,
+  showInView,
+  route,
+  stream,
+  merge,
+  effectiveId,
+  selectNode,
+  edgeSummary,
+  isFocused,
+  ov,
+  fg,
+  focusedBudget,
+  focusedNextBudget,
+  overviewNextBudget,
+  connection,
+  hiddenEdgeCount,
+  onClearProjectFilter,
+  onShowHiddenTypes,
+  skippedEdges,
+  browseNotice,
+  focusedToggleEdgeGroup,
+  capabilities,
+  writesAdvertised,
+}: {
+  mirrored?: boolean
+  layout: GraphLayoutState
+  setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
+  showInView: boolean
+  route: GraphRoute
+  capabilities: CapabilityState
+  writesAdvertised: boolean
+  stream: ActivityStreamValue
+  merge: ReturnType<typeof useMergedGraph>
+  effectiveId: string | null
+  selectNode: (id: string) => void
+  edgeSummary: ReturnType<typeof summarizeGraphEdges>
+  isFocused: boolean
+  ov: ReturnType<typeof useOverviewGraph>
+  fg: ReturnType<typeof useFocusedGraph>
+  focusedBudget: GraphNodeBudget
+  focusedNextBudget: GraphNodeBudget | null
+  overviewNextBudget: GraphNodeBudget | null
+  connection: ConnectionState
+  hiddenEdgeCount: number | undefined
+  onClearProjectFilter: () => void
+  onShowHiddenTypes: () => void
+  skippedEdges: number
+  browseNotice?: string | null
+  focusedToggleEdgeGroup: (group: EdgeGroupId, visible: boolean) => void
+}) {
+  const isMobile = useMobileLayout()
+  const focusedHandlers = focusedNodeTypeHandlers(route)
+  const fitRef = useRef<HTMLDivElement | null>(null)
+  const [activityPageSize, setActivityPageSize] = useState(20)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the fit element only exists while the stream is open, so opening it must re-run the measure
+  useEffect(() => {
+    const el = fitRef.current
+    if (el === null) return
+    const measure = () => {
+      // No measurable height yet (or no ResizeObserver): keep the
+      // default page; fitting only ever shrinks from real numbers.
+      if (el.clientHeight <= 0) return
+      const fit = Math.floor((el.clientHeight - ACTIVITY_CHROME_PX) / ACTIVITY_ROW_PX)
+      setActivityPageSize(Math.min(20, Math.max(1, fit)))
+    }
+    measure()
+    if (typeof ResizeObserver !== 'function') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [layout.streamOpen])
+  return (
+    <aside
+      id="status-column"
+      aria-label="Status panels"
+      className={`absolute inset-y-0 z-30 flex min-h-0 shrink-0 flex-col border-line-dark bg-surface min-[1280px]:relative min-[1280px]:inset-y-auto ${mirrored ? 'left-0 border-r min-[1280px]:left-auto' : 'right-0 border-l min-[1280px]:right-auto'}`}
+      style={{ width: isMobile ? '100vw' : `min(${layout.rightWidth}px, 88vw)` }}
+    >
+      {layout.streamOpen && (
+        <PanelShell
+          id="activity-stream-panel"
+          title="Activity Stream"
+          ariaLabel="Activity stream"
+          heading
+          className={`min-h-0 flex-1 ${showInView ? 'border-b border-line-dark' : ''}`}
+          bodyClassName="min-h-0 flex-1 overflow-hidden"
+          onClose={() => {
+            setLayout((current) => ({ ...current, streamOpen: false }))
+            document.getElementById('connection-badge-toggle')?.focus()
+          }}
+        >
+          <div ref={fitRef} className="h-full min-h-0">
+            <TimelineScreen
+              route={{
+                page: route.streamPage,
+                entityType: route.streamEntity,
+                action: route.streamAction,
+              }}
+              pageSize={activityPageSize}
+              hrefForQuery={(query) =>
+                graphRouteHref(route, {
+                  streamOpen: true,
+                  streamPage: query.page,
+                  streamEntity: query.entityType,
+                  streamAction: query.action,
+                })
+              }
+              onQueryChange={(query) =>
+                navigate(
+                  graphRouteHref(route, {
+                    streamOpen: true,
+                    streamPage: query.page,
+                    streamEntity: query.entityType,
+                    streamAction: query.action,
+                  }),
+                )
+              }
+              externalStream={{
+                events: stream.events,
+                status: stream.status,
+                paused: stream.paused,
+                subscribeNonce: stream.subscribeNonce,
+                gapNonce: stream.gapNonce,
+                onTogglePaused: stream.togglePaused,
+                onRetry: stream.retry,
+              }}
+            />
+          </div>
+        </PanelShell>
+      )}
+      {showInView && (
+        <PanelShell
+          id="in-this-view-panel"
+          title="In this view"
+          ariaLabel="In this view"
+          className="min-h-0 flex-1"
+          bodyClassName="flex min-h-0 flex-1 flex-col px-3 pb-3"
+          onClose={() => setLayout((current) => ({ ...current, inViewOpen: false }))}
+        >
+          <NodesInViewPanel
+            nodes={merge.mergedNodes}
+            selectedId={effectiveId}
+            onSelect={selectNode}
+            hiddenEdgeCount={hiddenEdgeCount}
+          />
+          <div className="shrink-0 border-t border-line-dark px-1 pt-1">
+            <EdgeGroupFilter
+              hidden={route.hiddenEdgeGroups}
+              onToggle={isFocused ? focusedToggleEdgeGroup : ov.toggleEdgeGroup}
+              counts={edgeSummary.counts}
+            />
+            <GraphNodeTypeFilter
+              route={route}
+              capabilities={capabilities}
+              effectiveTypes={
+                isFocused ? [...new Set(fg.nodes.map((node) => node.type))] : ov.effectiveTypes
+              }
+              onCoreVisible={isFocused ? focusedHandlers.onCoreVisible : ov.setCoreVisible}
+              onToggleType={isFocused ? focusedHandlers.onToggleType : ov.toggleType}
+            />
+            {merge.mergedEdges.length === 0 && (
+              <p className="mt-1 text-[11px] text-muted-dark">
+                {route.hiddenEdgeGroups.length >= EDGE_GROUP_ORDER.length
+                  ? 'Every connection group is hidden. Show a group to see its connections.'
+                  : 'No connections between the visible nodes.'}
+              </p>
+            )}
+            <RelationshipTypes subtypes={edgeSummary.subtypes} />
+          </div>
+          <InViewStatus
+            isFocused={isFocused}
+            fg={fg}
+            ov={ov}
+            route={route}
+            focusedBudget={focusedBudget}
+            focusedNextBudget={focusedNextBudget}
+            overviewNextBudget={overviewNextBudget}
+            connection={connection}
+            merge={merge}
+            writesAdvertised={writesAdvertised}
+            onClearProjectFilter={onClearProjectFilter}
+            onShowHiddenTypes={onShowHiddenTypes}
+            skippedEdges={skippedEdges}
+            panelFilteredCount={ov.panelFilteredCount}
+            browseNotice={browseNotice}
+          />
+        </PanelShell>
+      )}
+      <ColumnResizeHandle
+        label="Resize status column"
+        controlsId="status-column"
+        width={layout.rightWidth}
+        direction={mirrored ? 'left' : 'right'}
+        onWidth={(width) => setLayout((current) => ({ ...current, rightWidth: width }))}
+      />
+    </aside>
+  )
+}
+
+export type BrowserCollection =
+  | 'search'
+  | 'memories'
+  | 'projects'
+  | 'documents'
+  | 'code'
+  | 'files'
+  | 'skills'
+  | 'entities'
+  | 'plans'
+  | 'sessions'
+
+export const BROWSER_COLLECTION_LABELS: Record<BrowserCollection, string> = {
+  search: 'Search',
+  memories: 'Memories',
+  projects: 'Projects',
+  documents: 'Documents',
+  code: 'Code',
+  files: 'Files',
+  skills: 'Skills',
+  entities: 'Entities',
+  plans: 'Plans',
+  sessions: 'Sessions',
+}
+
+export const BROWSER_COLLECTIONS: readonly { type: BrowserCollection; label: string }[] = [
+  { type: 'search', label: 'Search' },
+  { type: 'memories', label: 'Memories' },
+  { type: 'projects', label: 'Projects' },
+  { type: 'documents', label: 'Documents' },
+  { type: 'code', label: 'Code' },
+  { type: 'files', label: 'Files' },
+  { type: 'skills', label: 'Skills' },
+  { type: 'entities', label: 'Entities' },
+  { type: 'plans', label: 'Plans' },
+  { type: 'sessions', label: 'Sessions' },
+]
+
+export function browserCollectionFromParam(value: string | null): BrowserCollection | '' {
+  const found = BROWSER_COLLECTIONS.find((candidate) => candidate.type === value)
+  return found ? found.type : ''
+}
+
+export function browserTypeForNodeType(type: GraphNodeType): BrowserCollection {
+  switch (type) {
+    case 'memory':
+      return 'memories'
+    case 'project':
+      return 'projects'
+    case 'document':
+      return 'documents'
+    case 'code_artifact':
+      return 'code'
+    case 'file':
+      return 'files'
+    case 'skill':
+      return 'skills'
+    case 'entity':
+      return 'entities'
+    case 'plan':
+    case 'task':
+      return 'plans'
+  }
+}
+
+/**
+ * The left browser hosts the existing per-type screens with their real
+ * controls (filters, pagination, create/edit/delete flows and write
+ * gating) instead of a parallel list implementation. The synthesized
+ * route carries the graph's current scope: the focused record when the
+ * deep link named one, the scoped project, and the memory query context.
+ */
