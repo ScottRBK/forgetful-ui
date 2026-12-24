@@ -728,7 +728,7 @@ export default function GraphCanvas({
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full pt-11"
+      className="relative h-full w-full"
       role="img"
       aria-label={`Knowledge graph with ${nodes.length} nodes and ${edges.length} edges`}
       onPointerLeave={() => setHoveredId(null)}
