@@ -366,10 +366,12 @@ export default function GraphCanvas({
       const beforeIds = new Set(store.nodeById.keys())
       if (cancelled || generation !== syncGeneration.current) return
       const graphForSnapshot = graphRef.current
-      if (autoFitPending.current) {
-        // View entry: never capture the library auto-zoom over the
-        // pre-arrival graph as the snapshot to restore; the restore
-        // effect fits the arrived data instead (below).
+      if (autoFitPending.current && !centerId) {
+        // Overview entry: never capture the library auto-zoom over
+        // the pre-arrival graph as the snapshot to restore; the
+        // restore effect fits the arrived data instead (below). A
+        // focussed entry keeps its capture: its settled fit is the
+        // designed framing for the neighbourhood.
         cameraSnapshot.current = null
       } else if (graphForSnapshot) {
         try {
@@ -445,6 +447,7 @@ export default function GraphCanvas({
       }
       return
     }
+    loadingFitDoneRef.current = false
     if (autoFitPending.current && !centerId && storeRef.current.nodes.length > 0) {
       // Fit before the settled jump: glide from the library
       // auto-zoom to the fitted framing in the same commit the
@@ -452,15 +455,14 @@ export default function GraphCanvas({
       // fit instead of snapping to it at engine stop.
       autoFitPending.current = false
       graph.zoomToFit(600, 72)
-      return
+    } else {
+      const snapshot = cameraSnapshot.current
+      if (snapshot) {
+        graph.centerAt(snapshot.cx, snapshot.cy)
+        graph.zoom(snapshot.k)
+      }
+      if (!userInteractedRef.current) widenIfBoundsExceedView(graph)
     }
-    loadingFitDoneRef.current = false
-    const snapshot = cameraSnapshot.current
-    if (snapshot) {
-      graph.centerAt(snapshot.cx, snapshot.cy)
-      graph.zoom(snapshot.k)
-    }
-    if (!userInteractedRef.current) widenIfBoundsExceedView(graph)
     // Live simulation: each appended batch reheats once so arrivals
     // drift in under the same forces that settle a drag (and the
     // loading->loaded transition reheats once for the settle).
@@ -830,7 +832,10 @@ export default function GraphCanvas({
             if (!graph || loading) return
             if (autoFitPending.current && storeRef.current.nodes.length > 0) {
               autoFitPending.current = false
-              graph.zoomToFit(600, 72)
+              // Instant here by design: the zoom clamp below reads the
+              // fitted zoom, which a transitioning fit would not have
+              // reached yet. Focussed neighbourhoods fit once, settled.
+              graph.zoomToFit(0, 72)
               if (graph.zoom() > 1.5) graph.zoom(1.5, 0)
             }
             if (containerRef.current) containerRef.current.dataset.graphEngine = 'stopped'
