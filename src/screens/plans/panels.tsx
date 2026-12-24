@@ -56,20 +56,6 @@ export function PlanDetailPanel({
         ? retainedPlan.current.plan
         : null
   const projectId = planRecord?.project_id ?? null
-  const summaries = useApiData(
-    `tasks-${planId}-0`,
-    async (signal) => {
-      const result = await collectResourcePages<TaskSummaryRecord>(
-        async (limit, offset, pageSignal) => {
-          const page = await listTasks({ planId, limit, offset }, pageSignal)
-          return { items: page.tasks, total: page.total, limit: page.limit, offset: page.offset }
-        },
-        signal,
-      )
-      return { tasks: result.items, total: result.total }
-    },
-    canRead && planRecord !== null,
-  )
   const project = useApiData(
     `plan-project-${projectId ?? 'none'}-0`,
     (signal) => getProject(projectId ?? 0, signal),
@@ -128,8 +114,7 @@ export function PlanDetailPanel({
 
   const projectName =
     project.state.status === 'ready' ? project.state.data.name : `Project #${planRecord.project_id}`
-  const taskCount =
-    summaries.state.status === 'ready' ? summaries.state.data.total : (planRecord.task_count ?? 0)
+  const taskCount = planRecord.task_count ?? 0
   const depsViewHref = plansHref({
     planId,
     taskId: null,

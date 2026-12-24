@@ -163,6 +163,13 @@ export function GraphCentreOverlay({
   retryCapabilities: () => void
   refreshGraphData: () => void
 }) {
+  const hasPanel = isFocused && focus !== null
+    ? gate !== 'open' || fg.graphState.status === 'missing' || fg.graphState.status === 'error'
+    : ov.overviewState.status === 'error' ||
+      (ov.overviewState.status === 'ready' && ov.display.nodes.length === 0)
+  // No panel to show: render nothing rather than an empty layer
+  // over the canvas (it would swallow clicks meant for the board).
+  if (!hasPanel) return null
   return (
     <div className="on-dark absolute inset-0 z-10 flex items-center justify-center overflow-y-auto p-4">
       <div className="w-full max-w-md">
@@ -706,7 +713,7 @@ export function GraphBoardSection({
             loading={graphLoading}
           />
         </div>
-      ) : (
+      ) : boardPlanId === null || boardPlanId === undefined ? (
         <GraphCentreOverlay
           isFocused={isFocused}
           focus={focus}
@@ -717,7 +724,7 @@ export function GraphBoardSection({
           retryCapabilities={retryCapabilities}
           refreshGraphData={refreshGraphData}
         />
-      )}
+      ) : null}
       {boardPlanId !== null && boardPlanId !== undefined && (
         <TaskBoardSurface
           planId={boardPlanId}

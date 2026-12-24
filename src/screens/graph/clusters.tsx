@@ -605,7 +605,6 @@ export function BoardTopControls({
                 {compact && isFocused && (
                   <a
                     href={overviewHref}
-                    role="menuitem"
                     className={menuItemClass}
                     onClick={() => setMenuOpen(false)}
                   >
@@ -622,7 +621,6 @@ export function BoardTopControls({
                       return (
                         <a
                           key={depth}
-                          role="menuitem"
                           href={graphRouteHref(route, { focus, depth })}
                           aria-current={active ? 'page' : undefined}
                           aria-label={`Depth ${depth}`}
@@ -649,8 +647,7 @@ export function BoardTopControls({
                 {!budgetButtonsInline && (
                   <button
                     type="button"
-                    role="menuitem"
-                    className={menuItemClass}
+                                        className={menuItemClass}
                     onClick={() => {
                       onBudgetChange(route.budget === 'all' ? null : 'all')
                       setMenuOpen(false)
@@ -661,8 +658,7 @@ export function BoardTopControls({
                 )}
                 <button
                   type="button"
-                  role="menuitem"
-                  className={menuItemClass}
+                                    className={menuItemClass}
                   onClick={() => {
                     resetLayout()
                     setMenuOpen(false)
@@ -672,8 +668,7 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
-                  className={menuItemClass}
+                                    className={menuItemClass}
                   aria-label={isFocused ? 'Refresh graph' : 'Refresh overview'}
                   onClick={() => {
                     refreshGraphData()
@@ -685,8 +680,7 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
-                  className={menuItemClass}
+                                    className={menuItemClass}
                   aria-label="Re-frame graph"
                   onClick={() => {
                     window.dispatchEvent(new CustomEvent('forgetful-ui:reframe-graph'))
@@ -697,8 +691,7 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
-                  className={menuItemClass}
+                                    className={menuItemClass}
                   aria-label="Open search"
                   onClick={() => {
                     setMenuOpen(false)
@@ -715,8 +708,7 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
-                  className={menuItemClass}
+                                    className={menuItemClass}
                   aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
                   onClick={() => {
                     onToggleTheme?.()
