@@ -4,15 +4,24 @@ import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
+import { ProjectCreateForm, ProjectDelete, ProjectEditor } from '../components/ProjectWrite'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
 import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
 import type { ProjectsRoute } from '../router'
 import { memoriesHref, navigate, projectsHref } from '../router'
 
-function ProjectDetail({ projectId }: { projectId: number }) {
+function ProjectDetail({
+  projectId,
+  writesAdvertised = false,
+}: {
+  projectId: number
+  writesAdvertised?: boolean
+}) {
   const detail = useApiData(`project-${projectId}`, (signal) => getProject(projectId, signal))
+  const writeMode = useWriteMode(writesAdvertised)
   if (detail.state.status === 'loading') {
     return <div className="p-4 text-[12px] text-muted">Loading project…</div>
   }
@@ -57,6 +66,20 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         <DetailField label="Created">{formatDate(project.created_at)}</DetailField>
         <DetailField label="Updated">{formatDate(project.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          <ProjectEditor
+            project={project}
+            onSaved={detail.retry}
+            onWriteRefused={() => undefined}
+          />
+          <ProjectDelete
+            project={project}
+            onDeleted={() => navigate(projectsHref({}))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
       <a href={memoriesHref({ projectId: projectId, page: 1 })} className="btn-secondary mt-4">
         View project memories
       </a>
@@ -67,7 +90,15 @@ function ProjectDetail({ projectId }: { projectId: number }) {
   )
 }
 
-export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
+export default function ProjectsScreen({
+  route,
+  writesAdvertised = false,
+}: {
+  route: ProjectsRoute
+  writesAdvertised?: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const [repoInput, setRepoInput] = useState(route.repoName ?? '')
   useEffect(() => setRepoInput(route.repoName ?? ''), [route.repoName])
 
@@ -150,7 +181,23 @@ export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
                 Apply
               </button>
             </form>
+            {writeMode && !showCreate && (
+              <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
+                New project
+              </button>
+            )}
           </div>
+          {writeMode && showCreate && (
+            <div className="border-b border-line p-3">
+              <ProjectCreateForm
+                onCreated={() => {
+                  setShowCreate(false)
+                  list.retry()
+                }}
+                onWriteRefused={() => undefined}
+              />
+            </div>
+          )}
           {list.state.status === 'loading' && (
             <div className="p-4 text-[12px] text-muted">Loading projects…</div>
           )}
@@ -237,7 +284,7 @@ export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
       }
       detail={
         route.projectId !== null ? (
-          <ProjectDetail projectId={route.projectId} />
+          <ProjectDetail projectId={route.projectId} writesAdvertised={writesAdvertised} />
         ) : (
           <div className="p-4">
             <p className="text-[13px] font-medium text-ink">Select a project</p>

@@ -3,25 +3,123 @@
 @theme {
   --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  --color-canvas: #f4f3ee;
-  --color-panel: #ffffff;
-  --color-ink: #16232e;
-  --color-ink-soft: #384853;
-  --color-muted: #66747f;
-  --color-line: #dde2e4;
-  --color-line-strong: #c5cdd2;
+  --color-canvas: var(--page);
+  --color-panel: var(--surface-raised);
+  --color-ink: var(--ink);
+  --color-ink-soft: var(--ink-soft);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
   --color-sidebar: #0b1721;
   --color-sidebar-line: #21313d;
   --color-sidebar-muted: #91a2ae;
-  --color-teal: #0f766e;
-  --color-teal-soft: #e7f3f0;
-  --color-teal-ink: #0a5c55;
-  --color-copper: #a55a2a;
-  --color-copper-soft: #f8ece3;
-  --color-warn-soft: #fbf3df;
-  --color-warn-ink: #775113;
-  --color-danger-soft: #fbece9;
-  --color-danger-ink: #99372d;
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-raised);
+  --color-line-dark: var(--line);
+  --color-muted-dark: var(--muted);
+  --color-teal: var(--accent);
+  --color-teal-soft: var(--accent-soft);
+  --color-teal-ink: var(--accent-ink);
+  --color-copper: var(--copper);
+  --color-copper-soft: var(--copper-soft);
+  --color-warn-soft: var(--warn-soft);
+  --color-warn-ink: var(--warn-ink);
+  --color-danger-soft: var(--danger-soft);
+  --color-danger-ink: var(--danger-ink);
+}
+
+/*
+ * Semantic token layer. Light values are the original palette;
+ * dark values derive from it (sidebar tones carry the surfaces,
+ * lines and muted text; teal lightens to its 300 step for text
+ * on dark). --color-* names above are aliases onto these, so
+ * every existing utility and component class themes centrally.
+ * The sidebar chrome stays dark in both themes by design.
+ */
+:root {
+  --page: #f4f3ee;
+  --surface: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-sunken: #f4f3ee;
+  --ink: #16232e;
+  --ink-soft: #384853;
+  --muted: #66747f;
+  --line: #dde2e4;
+  --line-strong: #c5cdd2;
+  --accent: #0f766e;
+  --accent-soft: #e7f3f0;
+  --accent-ink: #0a5c55;
+  --copper: #a55a2a;
+  --copper-soft: #f8ece3;
+  --warn-soft: #fbf3df;
+  --warn-ink: #775113;
+  --danger-soft: #fbece9;
+  --danger-ink: #99372d;
+  --board-bg: #f4f3ee;
+  --node-memory: #388c7f;
+  --node-entity: #a17b5d;
+  --node-project: #6286ad;
+  --node-document: #7a6a35;
+  --node-code_artifact: #8b79ac;
+  --node-file: #71808a;
+  --node-skill: #578965;
+  --node-plan: #ba61c7;
+  --node-task: #b0727f;
+  --edge-memory-link: #0f766e;
+  --edge-entity-relationship: #a55a2a;
+  --edge-reference: #6d4fa1;
+  --edge-project-membership: #2f5d8f;
+  --edge-plan-task: #a21caf;
+  --edge-other: #66747f;
+  --node-label: #384853;
+  --node-label-bright: #0a5c55;
+  --node-ring: rgba(22, 35, 46, 0.35);
+  --node-ring-center: #16232e;
+  --link-active: #9d2c3d;
+  --highlight: #f6d7d6;
+}
+
+[data-theme="dark"] {
+  --page: #0b1721;
+  --surface: #101e29;
+  --surface-raised: #182a38;
+  --surface-sunken: #0b1721;
+  --ink: #f1f5f9;
+  --ink-soft: #cbd5e1;
+  --muted: #91a2ae;
+  --line: #21313d;
+  --line-strong: #31485a;
+  --accent: #2dd4bf;
+  --accent-soft: rgba(45, 212, 191, 0.16);
+  --accent-ink: #5eead4;
+  --copper: #e8a06a;
+  --copper-soft: rgba(210, 138, 74, 0.16);
+  --warn-soft: rgba(217, 164, 65, 0.16);
+  --warn-ink: #e8c98a;
+  --danger-soft: rgba(153, 55, 45, 0.18);
+  --danger-ink: #f2c6c0;
+  --board-bg: #0c1722;
+  --node-memory: #5eead4;
+  --node-entity: #d7a47c;
+  --node-project: #7aa7d8;
+  --node-document: #e0be72;
+  --node-code_artifact: #b9a1e6;
+  --node-file: #9aadb8;
+  --node-skill: #86d39b;
+  --node-plan: #e879f9;
+  --node-task: #dc8e9f;
+  --edge-memory-link: #5eead4;
+  --edge-entity-relationship: #d2691e;
+  --edge-reference: #b07ee8;
+  --edge-project-membership: #c8d9f2;
+  --edge-plan-task: #e879f9;
+  --edge-other: #9aadb8;
+  --node-label: #cfdde2;
+  --node-label-bright: #f8fafc;
+  --node-ring: rgba(232, 245, 242, 0.32);
+  --node-ring-center: #e8f5f2;
+  --link-active: #f6d7d6;
+  --highlight: #f6d7d6;
 }
 
 html,
@@ -78,6 +176,25 @@ body {
     color: var(--color-ink);
   }
 
+  .btn-dark {
+    display: inline-flex;
+    height: 2rem;
+    align-items: center;
+    gap: 0.375rem;
+    border: 1px solid var(--line);
+    border-radius: 0.25rem;
+    background: var(--surface-raised);
+    padding: 0 0.625rem;
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 500;
+  }
+
+  .btn-dark:hover {
+    border-color: var(--line-strong);
+    color: var(--ink);
+  }
+
   .btn-secondary:focus-visible {
     outline: 2px solid var(--color-teal);
     outline-offset: 2px;
@@ -129,6 +246,37 @@ body {
   .field:focus-visible {
     outline: 2px solid var(--color-teal);
     outline-offset: 2px;
+  }
+
+  /* Semantic tokens carry both themes (see :root/[data-theme='dark'] above);
+     the former .on-dark overrides are retired. */
+
+  /* Record forms need block controls and readable measures; .field alone is
+     also used by compact filter toolbars, whose intrinsic sizing stays put. */
+  .form-field {
+    display: block;
+    width: 100%;
+    max-width: 36rem;
+  }
+
+  textarea.form-field {
+    height: auto;
+    max-width: 42rem;
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  input[type="file"].form-field {
+    height: auto;
+    min-height: 2.5rem;
+    padding: 0.25rem;
+    line-height: 1.5;
+  }
+
+  #activity-stream-panel .sort-indicator {
+    color: var(--color-ink-soft);
   }
 
   .th-label {
@@ -354,7 +502,7 @@ body {
     font-weight: 600;
     letter-spacing: -0.01em;
     line-height: 1.375;
-    overflow-wrap: break-word;
+    overflow-wrap: anywhere;
   }
 
   .chip {
@@ -534,6 +682,16 @@ body {
     overflow-wrap: anywhere;
   }
 
+  .plan-deps-scroll {
+    max-width: 100%;
+    overscroll-behavior-x: contain;
+  }
+
+  .plan-dep-node-link:focus-visible g {
+    outline: 2px solid var(--color-teal);
+    outline-offset: 2px;
+  }
+
   .task-card-title {
     overflow-wrap: anywhere;
   }
@@ -604,5 +762,17 @@ body {
     .resource-layout:not(.has-selection) .resource-detail {
       display: none;
     }
+  }
+}
+
+/* Stream-panel muted text sits on tinted snapshot surfaces; in the
+   utilities layer so it wins over the muted utility it replaces. */
+@layer utilities {
+  #activity-stream-panel .text-muted {
+    color: var(--color-ink-soft);
+  }
+
+  #activity-stream-panel [class*="bg-canvas/40"] p {
+    color: var(--color-ink-soft);
   }
 }

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { getSkill, getSkillLinks, listSkills } from '../api/client'
 import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
@@ -6,16 +7,33 @@ import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
 import { ProjectSelect } from '../components/ProjectSelect'
 import { ResourceLayout } from '../components/ResourceLayout'
+import {
+  SkillCreateForm,
+  SkillDelete,
+  SkillEditor,
+  SkillExportButton,
+  SkillImportForm,
+} from '../components/SkillWrite'
 import { useApiData } from '../hooks/useApiData'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
 import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
 import type { SkillsRoute } from '../router'
 import { codeHref, documentsHref, filesHref, memoriesHref, navigate, skillsHref } from '../router'
 
-function SkillDetail({ skillId, filesEnabled }: { skillId: number; filesEnabled: boolean }) {
+function SkillDetail({
+  skillId,
+  filesEnabled,
+  writesAdvertised = false,
+}: {
+  skillId: number
+  filesEnabled: boolean
+  writesAdvertised?: boolean
+}) {
   const detail = useApiData(`skill-${skillId}`, (signal) => getSkill(skillId, signal))
   const links = useApiData(`skill-links-${skillId}`, (signal) => getSkillLinks(skillId, signal))
+  const writeMode = useWriteMode(writesAdvertised)
   if (detail.state.status === 'loading')
     return <p className="p-4 text-[12px] text-muted">Loading skill…</p>
   if (detail.state.status === 'error') {
@@ -68,6 +86,19 @@ function SkillDetail({ skillId, filesEnabled }: { skillId: number; filesEnabled:
         <div className="mt-3">
           <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted">Metadata</p>
           <pre className="detail-long-value mt-1">{metadata}</pre>
+        </div>
+      )}
+      <div className="mt-4">
+        <SkillExportButton skill={skill} />
+      </div>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          <SkillEditor skill={skill} onSaved={detail.retry} onWriteRefused={() => undefined} />
+          <SkillDelete
+            skill={skill}
+            onDeleted={() => navigate(skillsHref({}))}
+            onWriteRefused={() => undefined}
+          />
         </div>
       )}
       <section className="mt-4 rounded border border-line">
@@ -132,11 +163,16 @@ export default function SkillsScreen({
   route,
   capabilities,
   retryCapabilities,
+  writesAdvertised = false,
 }: {
   route: SkillsRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
+  writesAdvertised?: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
+  const [showImport, setShowImport] = useState(false)
   const skillsState = featureState(capabilities, 'skills')
   const filesState = featureState(capabilities, 'files')
   const canRead = skillsState === 'enabled' || skillsState === 'unknown'
@@ -243,7 +279,33 @@ export default function SkillsScreen({
                   </option>
                 ))}
               </select>
+              {writeMode && !showCreate && (
+                <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
+                  New skill
+                </button>
+              )}
+              {writeMode && !showImport && (
+                <button type="button" className="btn-compact" onClick={() => setShowImport(true)}>
+                  Import skill
+                </button>
+              )}
             </div>
+            {writeMode && showCreate && (
+              <div className="border-b border-line p-3">
+                <SkillCreateForm
+                  onCreated={() => {
+                    setShowCreate(false)
+                    list.retry()
+                  }}
+                  onWriteRefused={() => undefined}
+                />
+              </div>
+            )}
+            {writeMode && showImport && (
+              <div className="border-b border-line p-3">
+                <SkillImportForm onImported={() => list.retry()} onWriteRefused={() => undefined} />
+              </div>
+            )}
             {list.state.status === 'loading' && (
               <p className="p-4 text-[12px] text-muted">Loading skills…</p>
             )}
@@ -327,7 +389,11 @@ export default function SkillsScreen({
         }
         detail={
           route.skillId !== null ? (
-            <SkillDetail skillId={route.skillId} filesEnabled={filesState !== 'disabled'} />
+            <SkillDetail
+              skillId={route.skillId}
+              filesEnabled={filesState !== 'disabled'}
+              writesAdvertised={writesAdvertised}
+            />
           ) : (
             <div className="p-4">
               <p className="text-[13px] font-medium text-ink">Select a skill</p>

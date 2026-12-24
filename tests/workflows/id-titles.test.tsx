@@ -374,7 +374,12 @@ describe('id title resolve contract', () => {
     expect(screen.queryByText('102, 103')).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByText(/Loading memory detail/)).not.toBeInTheDocument()
-    expect(resolveRequests(fetcher.requests)).toHaveLength(1)
+    // The raw-id chips render before the resolve fires: the batched request
+    // is queued from a passive effect, so wait for it instead of asserting
+    // the count at first paint.
+    await waitFor(() => {
+      expect(resolveRequests(fetcher.requests)).toHaveLength(1)
+    })
     expect(consoleError).not.toHaveBeenCalled()
   })
 
@@ -986,11 +991,13 @@ describe('id title resolve contract', () => {
     )
 
     const linked = await screen.findByRole('link', { name: linkedTitle })
-    expect(linked.textContent).toBe(linkedTitle)
+    expect(linked.textContent).toContain(linkedTitle)
+    expect(linked.textContent).toContain('#601')
     expect(linked).toHaveAttribute('title', linkedTitle)
     const unlinked = screen.getByText(unlinkedTitle)
     expect(unlinked.tagName).toBe('SPAN')
-    expect(unlinked.textContent).toBe(unlinkedTitle)
+    expect(unlinked.textContent).toContain(unlinkedTitle)
+    expect(unlinked.textContent).toContain('#602')
     expect(unlinked).toHaveAttribute('title', unlinkedTitle)
     expect(unlinked).not.toHaveAttribute('href')
   })
