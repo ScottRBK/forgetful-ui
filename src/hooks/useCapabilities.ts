@@ -14,6 +14,8 @@ const FEATURE_KEYS = {
   skills: 'skills',
   files: 'files',
   activity: 'activityStream',
+  sessions: 'sessions',
+  restWrites: 'restWrites',
 } as const
 
 export function featureState(

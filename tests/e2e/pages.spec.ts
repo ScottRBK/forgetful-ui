@@ -62,6 +62,7 @@ const syntheticTaskSummary = {
   criteria_met: 1,
   criteria_total: 2,
   blocked: false,
+  dependency_ids: [65],
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-02T00:00:00Z',
 }
@@ -239,12 +240,25 @@ async function installBaseApi(page: Page, options: PageApiOptions = {}) {
       return
     }
     if (url.pathname === '/api/v1/memories') {
+      const q = url.searchParams.get('q')
+      const all = (options.memories ?? []).filter((item) => {
+        if (q === null) return true
+        const needle = q.toLowerCase()
+        const record = item as { title?: string; content?: string; context?: string | null }
+        const title = record.title ?? ''
+        const content = record.content ?? ''
+        const context = record.context ?? ''
+        const haystack = `${title}\n${content}\n${context}`.toLowerCase()
+        return haystack.includes(needle)
+      })
+      const limit = Number(url.searchParams.get('limit') ?? 20)
+      const offset = Number(url.searchParams.get('offset') ?? 0)
       await route.fulfill(
         json({
-          memories: options.memories ?? [],
-          total: options.memories?.length ?? 0,
-          limit: Number(url.searchParams.get('limit') ?? 20),
-          offset: Number(url.searchParams.get('offset') ?? 0),
+          memories: all.slice(offset, offset + limit),
+          total: all.length,
+          limit,
+          offset,
         }),
       )
       return
@@ -456,15 +470,25 @@ async function installBaseApi(page: Page, options: PageApiOptions = {}) {
     }
     if (url.pathname === '/api/v1/entities') {
       const entityType = url.searchParams.get('entity_type')
+      const q = url.searchParams.get('q')
       const all = (options.entities ?? [syntheticEntity])
         .filter(
           (item) =>
             entityType === null || (item as { entity_type?: string }).entity_type === entityType,
         )
+        .filter((item) => {
+          if (q === null) return true
+          const needle = q.toLowerCase()
+          const record = item as { name?: string; aka?: string[] }
+          const name = record.name ?? ''
+          const aliases = (record.aka ?? []).join('\n')
+          const haystack = `${name}\n${aliases}`.toLowerCase()
+          return haystack.includes(needle)
+        })
         .sort(
           (left, right) =>
-            String((right as { updated_at?: string }).updated_at ?? '').localeCompare(
-              String((left as { updated_at?: string }).updated_at ?? ''),
+            String((right as { created_at?: string }).created_at ?? '').localeCompare(
+              String((left as { created_at?: string }).created_at ?? ''),
             ) || Number((right as { id?: number }).id) - Number((left as { id?: number }).id),
         )
       const limit = Number(url.searchParams.get('limit') ?? 20)
@@ -953,7 +977,8 @@ test('plans filters open an active plan board and return with filters', async ({
   await expect(detail.getByText('Synthetic task description.')).toBeVisible()
   await expect(detail.getByText('Synthetic criterion one')).toBeVisible()
   await expect(detail.getByText('Synthetic criterion two')).toBeVisible()
-  await expect(detail.getByText('65', { exact: true })).toBeVisible()
+  await expect(detail.getByText('#65')).toBeVisible()
+  await expect(detail.locator('a', { hasText: '#65' })).toHaveCount(0)
   await expect(detail.getByText('1/2 met')).toBeVisible()
   await expect(page).toHaveURL(/#\/plans\/55\?task=66&project=1&status=active$/)
 
@@ -1095,7 +1120,8 @@ test('plan board loads detail only on selection and keeps filters when closing',
   await expect(detail.getByText('Synthetic criterion one')).toBeVisible()
   await expect(detail.getByText('Synthetic criterion two')).toBeVisible()
   await expect(detail.getByText('1/2 met')).toBeVisible()
-  await expect(detail.getByText('65', { exact: true })).toBeVisible()
+  await expect(detail.getByText('#65')).toBeVisible()
+  await expect(detail.locator('a', { hasText: '#65' })).toHaveCount(0)
   await expect(page).toHaveURL(/#\/plans\/55\?task=66&project=1&status=active$/)
   expect(requests.filter((url) => url.pathname === '/api/v1/tasks/67')).toHaveLength(0)
 
@@ -2021,10 +2047,11 @@ test('entities paginate, filter by type, and deep-link off-page detail', async (
       ...syntheticEntity,
       id: index + 1,
       name: `Synthetic entity ${index + 1}`,
+      created_at: `2026-03-${String(20 - index).padStart(2, '0')}T00:00:00Z`,
       updated_at: `2026-01-${String(index + 1).padStart(2, '0')}T00:00:00Z`,
     })),
-    { ...relatedEntity, updated_at: '2026-01-21T00:00:00Z' },
-    { ...pageTwoEntity, updated_at: '2025-12-01T00:00:00Z' },
+    { ...relatedEntity, created_at: '2026-04-01T00:00:00Z', updated_at: '2026-01-21T00:00:00Z' },
+    { ...pageTwoEntity, created_at: '2025-12-01T00:00:00Z', updated_at: '2025-12-01T00:00:00Z' },
   ]
 
   await installBaseApi(page, {
@@ -2371,7 +2398,7 @@ test('remaining pages remain usable across 390, 1024 and 1440 widths', async ({ 
     { hash: '#/files', heading: 'Files', listTitle: 'Files' },
     { hash: '#/skills', heading: 'Skills', listTitle: 'Skills' },
     { hash: '#/entities', heading: 'Entities', listTitle: 'Entities' },
-    { hash: '#/timeline', heading: 'Timeline', listTitle: 'Activity history' },
+    { hash: '#/timeline', heading: 'Timeline', listTitle: 'Activity Stream' },
   ]
 
   for (const viewport of [
@@ -2605,7 +2632,11 @@ test('task detail from another plan is not shown as a child of the selected plan
   })
 
   await page.goto('/#/plans/55?task=77')
-  await expect(page.getByText(/belongs to plan #999/)).toBeVisible()
+  await expect(page.getByText(/belongs to another plan/)).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Open this task in its plan' })).toHaveAttribute(
+    'href',
+    '#/plans/999?task=77',
+  )
   await expect(page.getByRole('main').getByText('Plan #55', { exact: true })).toBeVisible()
   await expect(page.getByText('Synthetic task description.')).toHaveCount(0)
   await expect(page.getByText('Synthetic criterion one')).toHaveCount(0)
@@ -3282,7 +3313,7 @@ test('timeline displays and filters all five stored action types', async ({ page
   })
   await page.goto('/#/timeline')
   const initialRequest = await initialRequestPromise
-  await expect(page.getByRole('heading', { name: 'Activity history', level: 2 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Activity Stream', level: 2 })).toBeVisible()
   const initialUrl = new URL(initialRequest.url())
   expect(initialUrl.searchParams.get('limit')).toBe('20')
   expect(initialUrl.searchParams.get('offset')).toBe('0')
@@ -3808,4 +3839,108 @@ test('documents reports the rendered row count on a short page', async ({ page }
   await expect(page.getByText('Showing 41–44 of 45')).toBeVisible()
   await expect(page.getByText('Showing 41–45 of 45')).toHaveCount(0)
   await expect(page.getByText(/NaN/)).toHaveCount(0)
+})
+
+test('global search loads both sections, See all opens filtered entities, and uses GET only', async ({
+  page,
+}) => {
+  const nonGet: string[] = []
+  page.on('request', (request) => {
+    const method = request.method()
+    if (method !== 'GET') {
+      nonGet.push(`${method} ${request.url()}`)
+    }
+  })
+
+  const globalSearchMemories = [
+    ...Array.from({ length: 11 }, (_, index) => ({
+      ...syntheticMemory,
+      id: 900 + index,
+      title: index === 1 ? 'Acme dashboard memory' : `Acme synthetic memory ${index}`,
+    })),
+    {
+      ...syntheticMemory,
+      id: 950,
+      title: 'Unrelated fixture memory',
+      content: 'Contains the acme token only in the body.',
+    },
+    {
+      ...syntheticMemory,
+      id: 951,
+      title: 'Non-matching memory',
+      content: 'Fixture row that should drop out when q is missing.',
+    },
+  ]
+
+  const globalSearchEntities = [
+    ...Array.from({ length: 11 }, (_, index) => ({
+      ...syntheticEntity,
+      id: 80 + index,
+      name: index === 0 ? 'Acme Global entity' : `Acme entity ${index}`,
+      created_at:
+        index === 0
+          ? '2099-01-01T00:00:00Z'
+          : `2026-01-${String(index).padStart(2, '0')}T00:00:00Z`,
+    })),
+    {
+      ...syntheticEntity,
+      id: 95,
+      name: 'Orion Holdings',
+      aka: ['Acme Holdings alias'],
+      created_at: '2025-06-01T00:00:00Z',
+    },
+    {
+      ...syntheticEntity,
+      id: 96,
+      name: 'Non-matching entity',
+      aka: [],
+      created_at: '2025-01-01T00:00:00Z',
+    },
+  ]
+
+  await installBaseApi(page, {
+    memories: globalSearchMemories,
+    entities: globalSearchEntities,
+  })
+
+  await page.goto('/#/dashboard')
+  await page.getByRole('link', { name: 'Search', exact: true }).click()
+  await expect(page).toHaveURL(/#\/search$/)
+
+  await page.goto('/#/search?q=acme')
+  await expect(page.getByRole('heading', { name: /Memories \(12\)/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /Entities \(12\)/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Acme dashboard memory/ })).toBeVisible()
+  await expect(page.getByRole('link', { name: /Acme Global entity/ })).toBeVisible()
+
+  await page
+    .locator('section[aria-labelledby="search-memories-heading"]')
+    .getByRole('link', { name: 'See all 12' })
+    .click()
+  await expect(page).toHaveURL(/#\/memories\?q=acme/)
+
+  await page.goto('/#/search?q=acme')
+  await expect(page.getByRole('link', { name: /Acme Global entity/ })).toBeVisible()
+  await page
+    .locator('section[aria-labelledby="search-entities-heading"]')
+    .getByRole('link', { name: 'See all 12' })
+    .click()
+  await expect(page).toHaveURL(/#\/entities\?q=acme$/)
+  await expect(page.getByRole('link', { name: /Acme Global entity/ })).toBeVisible()
+
+  expect(nonGet).toEqual([])
+})
+
+test('sidebar keeps Graph reachable on short desktop viewports', async ({ page }) => {
+  await installBaseApi(page)
+  await page.setViewportSize({ width: 1024, height: 512 })
+  await page.goto('/#/dashboard')
+  const nav = page.getByRole('navigation', { name: 'Main navigation' })
+  await nav.evaluate((element) => {
+    element.scrollTop = element.scrollHeight
+  })
+  const graphLink = page.getByRole('link', { name: 'Graph' })
+  await expect(graphLink).toBeVisible()
+  await graphLink.click()
+  await expect(page).toHaveURL(/#\/graph/)
 })

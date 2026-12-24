@@ -1,3 +1,4 @@
+import { type ReactNode, useEffect, useState } from 'react'
 import { getEntity, getEntityMemories, getEntityRelationships, listEntities } from '../api/client'
 import {
   ENTITY_TYPE_OPTIONS,
@@ -6,10 +7,19 @@ import {
   type EntityTypeName,
 } from '../api/types'
 import { DetailField } from '../components/DetailField'
+import {
+  EntityCreateForm,
+  EntityDelete,
+  EntityEditor,
+  EntityMemoryLinks,
+  EntityRelationshipCreateForm,
+  RelationshipControls,
+} from '../components/EntityWrite'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { ArrowLeftIcon, ArrowRightIcon } from '../components/Icons'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
 import { pageItems } from '../lib/pagination'
 import type { EntitiesRoute } from '../router'
@@ -24,7 +34,7 @@ function projectLabel(projectIds: number[] | null | undefined): string {
 }
 
 function listQueryContext(route: EntitiesRoute) {
-  return { page: route.page, entityType: route.entityType }
+  return { page: route.page, entityType: route.entityType, q: route.q }
 }
 
 function RelatedEntityLink({
@@ -32,11 +42,13 @@ function RelatedEntityLink({
   selfId,
   route,
   summaries,
+  manage,
 }: {
   relationship: EntityRelationshipRecord
   selfId: number
   route: EntitiesRoute
   summaries: Map<number, EntitySummary>
+  manage?: ReactNode
 }) {
   const relatedId =
     relationship.source_entity_id === selfId
@@ -67,6 +79,7 @@ function RelatedEntityLink({
           <span>{direction}</span>
         </span>
       </a>
+      {manage}
     </li>
   )
 }
@@ -75,11 +88,14 @@ function EntityDetail({
   entityId,
   route,
   summaries,
+  writesAdvertised = false,
 }: {
   entityId: number
   route: EntitiesRoute
   summaries: Map<number, EntitySummary>
+  writesAdvertised?: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
   const detail = useApiData(`entity-${entityId}`, (signal) => getEntity(entityId, signal))
   const memories = useApiData(`entity-memories-${entityId}`, (signal) =>
     getEntityMemories(entityId, signal),
@@ -144,6 +160,16 @@ function EntityDetail({
         <DetailField label="Updated">{formatDate(entity.updated_at)}</DetailField>
       </dl>
 
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          <EntityEditor entity={entity} onSaved={detail.retry} onWriteRefused={() => undefined} />
+          <EntityDelete
+            entity={entity}
+            onDeleted={() => navigate(entitiesHref({}))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
       <section className="mt-4 rounded border border-line" aria-label="Linked memories">
         <p
           className={`
@@ -165,6 +191,14 @@ function EntityDetail({
         )}
         {memories.state.status === 'ready' && memories.state.data.memories.length === 0 && (
           <p className="p-3 text-[11px] text-muted">No linked memories.</p>
+        )}
+        {writeMode && (
+          <EntityMemoryLinks
+            entity={entity}
+            memories={memories.state.status === 'ready' ? memories.state.data.memories : []}
+            onChanged={memories.retry}
+            onWriteRefused={() => undefined}
+          />
         )}
         {memories.state.status === 'ready' && memories.state.data.memories.length > 0 && (
           <ul className="divide-y divide-line px-1 py-1">
@@ -220,19 +254,51 @@ function EntityDetail({
                   selfId={entityId}
                   route={route}
                   summaries={summaries}
+                  manage={
+                    writeMode ? (
+                      <RelationshipControls
+                        relationship={relationship}
+                        onChanged={relationships.retry}
+                        onWriteRefused={() => undefined}
+                      />
+                    ) : undefined
+                  }
                 />
               ))}
             </ul>
           )}
       </section>
+      {writeMode && (
+        <EntityRelationshipCreateForm
+          entity={entity}
+          onChanged={relationships.retry}
+          onWriteRefused={() => undefined}
+        />
+      )}
     </div>
   )
 }
 
-export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
+export default function EntitiesScreen({
+  route,
+  writesAdvertised = false,
+}: {
+  route: EntitiesRoute
+  writesAdvertised?: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const offset = (route.page - 1) * PAGE_SIZE
-  const list = useApiData(`entities-${route.page}-${route.entityType ?? ''}`, (signal) =>
-    listEntities({ entityType: route.entityType, limit: PAGE_SIZE, offset }, signal),
+  const [nameInput, setNameInput] = useState(route.q ?? '')
+
+  useEffect(() => {
+    setNameInput(route.q ?? '')
+  }, [route.q])
+
+  const list = useApiData(
+    `entities-${route.page}-${route.entityType ?? ''}-${route.q ?? ''}`,
+    (signal) =>
+      listEntities({ entityType: route.entityType, limit: PAGE_SIZE, offset, q: route.q }, signal),
   )
 
   const entities = list.state.status === 'ready' ? list.state.data.entities : []
@@ -242,12 +308,25 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const pages = pageItems(route.page, totalPages)
 
+  function applyNameSearch(): void {
+    const q = nameInput === '' ? null : nameInput
+    navigate(
+      entitiesHref({
+        entityId: route.entityId,
+        page: 1,
+        entityType: route.entityType,
+        q,
+      }),
+    )
+  }
+
   function updateType(entityType: EntityTypeName | null) {
     navigate(
       entitiesHref({
         entityId: route.entityId,
         page: 1,
         entityType,
+        q: route.q,
       }),
     )
   }
@@ -265,7 +344,29 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
       backHref={entitiesHref(listQueryContext(route))}
       list={
         <>
-          <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
+          <div className="flex flex-wrap items-end gap-2 border-b border-line px-3 py-2.5">
+            <form
+              className="flex min-w-0 flex-1 items-center gap-1.5 sm:max-w-md"
+              onSubmit={(event) => {
+                event.preventDefault()
+                applyNameSearch()
+              }}
+            >
+              <label htmlFor="entity-name-search" className="sr-only">
+                Search entities by name
+              </label>
+              <input
+                id="entity-name-search"
+                aria-label="Search entities by name"
+                value={nameInput}
+                onChange={(event) => setNameInput(event.target.value)}
+                placeholder="Search name or AKA"
+                className="field min-w-0 flex-1"
+              />
+              <button type="submit" aria-label="Apply search" className="btn-compact">
+                Apply
+              </button>
+            </form>
             <label htmlFor="entity-type-filter" className="sr-only">
               Entity type filter
             </label>
@@ -286,7 +387,23 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
                 </option>
               ))}
             </select>
+            {writeMode && !showCreate && (
+              <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
+                New entity
+              </button>
+            )}
           </div>
+          {writeMode && showCreate && (
+            <div className="border-b border-line p-3">
+              <EntityCreateForm
+                onCreated={() => {
+                  setShowCreate(false)
+                  list.retry()
+                }}
+                onWriteRefused={() => undefined}
+              />
+            </div>
+          )}
           {list.state.status === 'loading' && (
             <p className="p-4 text-[12px] text-muted">Loading entities…</p>
           )}
@@ -308,20 +425,28 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
                 </p>
                 <p className="mt-3 flex flex-wrap items-center justify-center gap-3">
                   <a
-                    href={entitiesHref({ page: 1, entityType: route.entityType })}
+                    href={entitiesHref({
+                      page: 1,
+                      entityType: route.entityType,
+                      q: route.q,
+                    })}
                     className="font-medium text-teal hover:underline"
                   >
                     First page
                   </a>
                   <a
-                    href={entitiesHref({ page: totalPages, entityType: route.entityType })}
+                    href={entitiesHref({
+                      page: totalPages,
+                      entityType: route.entityType,
+                      q: route.q,
+                    })}
                     className="font-medium text-teal hover:underline"
                   >
                     Last page ({totalPages})
                   </a>
                   {route.entityType !== null && (
                     <a
-                      href={entitiesHref({ page: 1 })}
+                      href={entitiesHref({ page: 1, q: route.q })}
                       className="font-medium text-teal hover:underline"
                     >
                       Clear type filter
@@ -332,9 +457,11 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
             ) : (
               <EmptyPanel title="No entities found">
                 <p>
-                  {route.entityType !== null
-                    ? 'No entities match the current type filter.'
-                    : 'No entities are available.'}
+                  {route.q !== null
+                    ? 'No entities match the current filters.'
+                    : route.entityType !== null
+                      ? 'No entities match the current type filter.'
+                      : 'No entities are available.'}
                 </p>
               </EmptyPanel>
             ))}
@@ -389,7 +516,11 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
                       ) : (
                         <a
                           key={item}
-                          href={entitiesHref({ page: item, entityType: route.entityType })}
+                          href={entitiesHref({
+                            page: item,
+                            entityType: route.entityType,
+                            q: route.q,
+                          })}
                           aria-label={`Page ${item}`}
                           className="page-link"
                         >
@@ -405,6 +536,7 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
                           page: route.page - 1,
                           entityId: route.entityId,
                           entityType: route.entityType,
+                          q: route.q,
                         })}
                         className="btn-compact"
                       >
@@ -423,6 +555,7 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
                           page: route.page + 1,
                           entityId: route.entityId,
                           entityType: route.entityType,
+                          q: route.q,
                         })}
                         aria-label="Next page"
                         className="btn-compact"
@@ -445,7 +578,12 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
       }
       detail={
         route.entityId !== null ? (
-          <EntityDetail entityId={route.entityId} route={route} summaries={summaries} />
+          <EntityDetail
+            entityId={route.entityId}
+            route={route}
+            summaries={summaries}
+            writesAdvertised={writesAdvertised}
+          />
         ) : (
           <div className="p-4">
             <p className="text-[13px] font-medium text-ink">Select an entity</p>
