@@ -167,6 +167,7 @@ function GraphShellOverview({
   const stream = useActivityStreamValue()
   const mergeRef = useRef<ReturnType<typeof useMergedGraph> | null>(null)
   const backToPlanRef = useRef<(planId: number) => void>(() => undefined)
+  const exitStageRef = useRef<() => void>(() => undefined)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingRefreshRef = useRef(false)
   const handledSeqRef = useRef(0)
@@ -263,7 +264,9 @@ function GraphShellOverview({
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
   const leftSurfaceVisible =
-    (stagedPlanId === null || effectiveNode?.type === 'task') &&
+    (stagedPlanId === null ||
+      effectiveNode?.type === 'task' ||
+      effectiveNode?.type === 'plan') &&
     layout.leftOpen &&
     mobileLeftAllowed &&
     ((leftView === 'browser' && browseCollection !== '') ||
@@ -306,7 +309,7 @@ function GraphShellOverview({
     backToPlanRef,
     onCloseDetail: closeDetail,
     stagedPlanId,
-    onExitStage: () => setStagedPlanId(null),
+    onExitStage: () => exitStageRef.current(),
   })
   const captureInspectorTrigger = useInspectorFocusReturn(effectiveId)
   captureRef.current = captureInspectorTrigger
@@ -422,6 +425,20 @@ function GraphShellOverview({
     [merge.mergedNodes, selectNode, selectRecord, sheetLayout, setLeftView],
   )
   backToPlanRef.current = handleBackToPlan
+
+  // Leaving stage only un-enlarges the board: if a task was selected
+  // while staged, selection returns to the plan so its detail is the
+  // surface left open, exactly as it was before entering stage.
+  const exitStage = useCallback(() => {
+    if (effectiveNodeRef.current?.type === 'task' && stagedPlanId !== null) {
+      handleBackToPlan(stagedPlanId)
+    }
+    setStagedPlanId(null)
+    queueMicrotask(() =>
+      document.querySelector<HTMLElement>('[data-enter-stage]')?.focus(),
+    )
+  }, [handleBackToPlan, stagedPlanId])
+  exitStageRef.current = exitStage
 
   const backAffordance = useBackAffordance({
     effectiveNode,
@@ -634,12 +651,7 @@ function GraphShellOverview({
             onToggleInView={toggleInViewPanel}
             stagedPlanId={stagedPlanId}
             onStageSelectTask={(taskId) => selectRecord('task', taskId)}
-            onExitStage={() => {
-              setStagedPlanId(null)
-              queueMicrotask(() =>
-                document.querySelector<HTMLElement>('[data-enter-stage]')?.focus(),
-              )
-            }}
+            onExitStage={exitStage}
             streamStatus={stream.status}
             streamPaused={stream.paused}
             capabilities={capabilities}
