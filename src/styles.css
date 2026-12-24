@@ -776,3 +776,25 @@ body {
     color: var(--color-ink-soft);
   }
 }
+
+/* Hosted type browsers (graph shell): one list treatment for every
+   collection. The shell's PanelHeader already names the panel, so the
+   hosted screen's own list heading is suppressed (not edited out of
+   the screens, which stay valid standalone); raised card chrome and
+   screen-root padding are flattened so every browser aligns to the
+   same spacing. */
+.graph-browser-panel > * {
+  padding: 0;
+}
+
+.graph-browser-panel [data-resource-list] > div:first-child > h2,
+.graph-browser-panel .panel-raised > div:first-child > h2 {
+  display: none;
+}
+
+.graph-browser-panel .panel-raised {
+  background: transparent;
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
