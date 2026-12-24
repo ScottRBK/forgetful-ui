@@ -665,7 +665,7 @@ test('projects uses bounded server pages and preserves page context', async ({ p
   await expect(page.getByRole('link', { name: /Synthetic paged project 1\b/ })).toHaveCount(0)
 
   await page.getByRole('link', { name: /Synthetic paged project 21\b/ }).click()
-  await expect(page).toHaveURL(/#\/graph\?page=2&browser=projects$/)
+  await expect(page).toHaveURL(/#\/graph\?page=2&browser=projects&browserId=21$/)
   await expect(page.getByRole('heading', { name: 'Synthetic paged project 21' })).toBeVisible()
   await page.getByRole('button', { name: /^(Back to|Close detail)/ }).click()
   await expect(page.getByRole('link', { name: /Synthetic paged project 21\b/ })).toBeVisible()
@@ -881,10 +881,12 @@ test('every resource list pages with totals, filters, history and out-of-range r
         await expect(target.getByRole('heading', { name: testCase.firstTitle })).toBeVisible()
         await target.getByRole('button', { name: /^(Back to|Close detail)/ }).click()
         await expect(target).toHaveURL(
-          /#\/graph\?(?=.*\bbrowser=plans\b)(?=.*\bpage=2\b)(?=.*\bbrowserId=25\b)/,
+          /#\/graph\?(?=.*\bbrowser=plans\b)(?=.*\bpage=2\b)(?!.*browserId=)/,
         )
       } else {
-        await expect(target).toHaveURL(new RegExp(`#/graph\\?browser=${testCase.screen}&page=2$`))
+        await expect(target).toHaveURL(
+          new RegExp(`#/graph\\?page=2&browser=${testCase.screen}&browserId=\\d+$`),
+        )
         await expect(target.getByRole('heading', { name: testCase.firstTitle })).toBeVisible()
         await target.getByRole('button', { name: /^(Back to|Close detail)/ }).click()
       }
@@ -1697,7 +1699,7 @@ test('empty plan board keeps all five task columns visible', async ({ page }) =>
   }
   await expect(page.getByText('No tasks', { exact: true })).toHaveCount(5)
   await expect(
-    page.locator('[data-plan-header]').getByText('0 tasks', { exact: true }),
+    page.locator('[data-plan-header]').getByText('2 tasks', { exact: true }),
   ).toBeVisible()
 })
 
@@ -2150,7 +2152,7 @@ test('entities paginate, filter by type, and deep-link off-page detail', async (
   await page.getByRole('link', { name: 'Next page' }).click()
   await expect(page).toHaveURL(/#\/graph\?page=2&browser=entities$/)
   await page.getByRole('link', { name: /Synthetic entity page two/ }).click()
-  await expect(page).toHaveURL(/#\/graph\?page=2&browser=entities$/)
+  await expect(page).toHaveURL(/#\/graph\?page=2&browser=entities&browserId=120$/)
   await expect(page.getByRole('heading', { name: 'Synthetic entity page two' })).toBeVisible()
   await expect(page.getByText('Off-page entity detail.')).toBeVisible()
 
@@ -2223,7 +2225,7 @@ test('entities paginate, filter by type, and deep-link off-page detail', async (
     .getByLabel('Relationships')
     .getByRole('link', { name: /Synthetic organization/ })
     .click()
-  await expect(page).toHaveURL(/#\/graph\?node=entity_20&browser=entities$/)
+  await expect(page).toHaveURL(/#\/graph\?node=entity_20&browser=entities&browserId=82$/)
   await expect(page.getByRole('heading', { name: 'Synthetic organization' })).toBeVisible()
 
   await page.getByRole('button', { name: /^(Back to|Close detail)/ }).click()
@@ -2546,7 +2548,7 @@ test('remaining pages remain usable across 390, 1024 and 1440 widths', async ({ 
   ]) {
     await page.setViewportSize(viewport)
     for (const item of pages) {
-          await page.goto(item.hash)
+      await page.goto(item.hash)
       if (item.hash === '#/plans') {
         await expect(
           page

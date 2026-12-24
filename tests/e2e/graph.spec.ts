@@ -1883,7 +1883,9 @@ test('overview highlights every incident returned link for source and target nod
   }
   await page.getByRole('button', { name: 'Synthetic source memory Memory', exact: true }).click()
   await expect(page.getByText('Source memory detail.')).toBeVisible()
-  await expect(page).toHaveURL(/#\/graph\?types=memory%2Cproject%2Centity&browser=memories&browserId=\d+$/)
+  await expect(page).toHaveURL(
+    /#\/graph\?types=memory%2Cproject%2Centity&browser=memories&browserId=\d+$/,
+  )
   // Selecting panned the camera to the memory node.
   const cameraAfterSelect = await graphContainer.getAttribute('data-graph-camera')
   const centreDist = (a: string | null, b: string | null): number => {
@@ -2254,11 +2256,11 @@ test('overview selection opens detail without replacing the overview', async ({ 
   await page.getByRole('button', { name: /Synthetic focus memory/ }).click()
   await expect(page.getByRole('heading', { name: 'Synthetic focus memory' })).toBeVisible()
   await expect(page.getByText('Focus memory content.')).toBeVisible()
-  await expect(page).toHaveURL(/#\/graph$/)
+  await expect(page).toHaveURL(/#\/graph\?browser=memories&browserId=1$/)
   expect(requests.some((url) => url.pathname === '/api/v1/graph/subgraph')).toBe(false)
   await expect(page.getByRole('link', { name: 'Focus neighbourhood' })).toHaveAttribute(
     'href',
-    '#/graph?node=memory_1',
+    '#/graph?node=memory_1&browser=memories&browserId=1',
   )
   await expect(page.getByRole('link', { name: 'Forgetful home' })).toHaveAttribute(
     'href',
@@ -3122,7 +3124,7 @@ test('visibility persists through reload, focus, depth, overview, refresh and hi
   await page.getByRole('button', { name: 'Persistent memory Memory', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Focus neighbourhood' })).toHaveAttribute(
     'href',
-    '#/graph?node=memory_1&hide=project',
+    '#/graph?node=memory_1&hide=project&browser=memories&browserId=1',
   )
   await page.getByRole('link', { name: 'Focus neighbourhood' }).click()
   await expect(page.getByRole('heading', { name: 'Graph around memory #1' })).toBeVisible()
