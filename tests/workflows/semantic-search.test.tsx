@@ -260,9 +260,7 @@ describe('Semantic memory search screen', () => {
     // The deep-linked memory opens in the detail surface; closing it
     // restores the memories browser, where the refused semantic
     // search falls back to substring (mode dropped from the address).
-    await userEvent
-      .setup()
-      .click(await screen.findByRole('button', { name: 'Close Node detail panel' }))
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Back to Memories' }))
     expect(
       await screen.findByRole('link', { name: 'Synthetic substring fallback result' }),
     ).toBeInTheDocument()

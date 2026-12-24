@@ -1,15 +1,13 @@
 import { useMemo } from 'react'
-import type { GraphNodeRecord, GraphNodeType, SubgraphEdge } from '../../api/types'
-import { ErrorPanel } from '../../components/Feedback'
+import type { GraphNodeRecord, GraphNodeType } from '../../api/types'
 import type { CapabilityState } from '../../hooks/useCapabilities'
-import { asStringList } from '../../lib/format'
 import {
   EDGE_GROUP_ORDER,
   EDGE_GROUP_STYLES,
   type EdgeGroupId,
   type EdgeGroupStyle,
 } from '../../lib/graphEdges'
-import { nodeColorFor, nodeTypeLabel } from '../../lib/graphStyle'
+import { nodeTypeLabel } from '../../lib/graphStyle'
 import type {
   CodeRoute,
   DocumentsRoute,
@@ -34,15 +32,7 @@ import SkillsScreen from '../SkillsScreen'
 import { FILTER_COUNT_CLASS, FilterCheckbox } from './clusters'
 import type { BrowserCollection } from './columns'
 import { SearchPanel } from './searchPanel'
-import {
-  DETAIL_SKELETON,
-  detailFields,
-  detailHeading,
-  fieldLabel,
-  longFields,
-  type NodeDetailState,
-  type RecordCreatedHandler,
-} from './state'
+import type { RecordCreatedHandler } from './state'
 
 /** Metric/count line treatment shared by the status-bearing panels. */
 export const PANEL_METRIC_CLASS = 'text-[10px] leading-relaxed text-muted-dark'
@@ -61,11 +51,13 @@ export function PanelHeader({
   onClose,
   heading = false,
   actions,
+  showClose = true,
 }: {
   title: string
   onClose: () => void
   heading?: boolean
   actions?: React.ReactNode
+  showClose?: boolean
 }) {
   const titleClassName = 'text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-dark'
   return (
@@ -77,14 +69,16 @@ export function PanelHeader({
       )}
       <div className="flex items-center gap-2">
         {actions}
-        <button
-          type="button"
-          className="text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
-          aria-label={`Close ${title} panel`}
-          onClick={onClose}
-        >
-          Close
-        </button>
+        {showClose && (
+          <button
+            type="button"
+            className="text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
+            aria-label={`Close ${title} panel`}
+            onClick={onClose}
+          >
+            Close
+          </button>
+        )}
       </div>
     </div>
   )
@@ -103,6 +97,7 @@ export function PanelShell({
   heading = false,
   onClose,
   actions,
+  showClose,
   className = '',
   bodyClassName = 'min-h-0 flex-1 overflow-y-auto',
   children,
@@ -113,6 +108,7 @@ export function PanelShell({
   heading?: boolean
   onClose: () => void
   actions?: React.ReactNode
+  showClose?: boolean
   className?: string
   bodyClassName?: string
   children: React.ReactNode
@@ -123,7 +119,13 @@ export function PanelShell({
       aria-label={ariaLabel}
       className={`flex min-h-0 flex-col bg-surface ${className}`}
     >
-      <PanelHeader title={title} heading={heading} onClose={onClose} actions={actions} />
+      <PanelHeader
+        title={title}
+        heading={heading}
+        onClose={onClose}
+        actions={actions}
+        showClose={showClose}
+      />
       <div className={bodyClassName}>{children}</div>
     </section>
   )

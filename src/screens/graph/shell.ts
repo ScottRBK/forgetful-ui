@@ -226,6 +226,7 @@ const NODE_TYPE_PREFIXES: Record<string, GraphNodeType> = {
 export function resolveUrlDetail(
   route: GraphRoute,
   mergedNodes: GraphNodeRecord[],
+  planContextTask?: { planId: number; taskId: number } | null,
 ): { nodeId: string | null; mismatch: string | null } {
   const raw = route.browserIdRaw
   if (raw === null) return { nodeId: null, mismatch: null }
@@ -262,12 +263,28 @@ export function resolveUrlDetail(
     // is ambiguous on its own: the focussed node disambiguates,
     // then the current view, then the legacy plan-anchor default.
     const focus = route.focus
+    // Back-to-plan writes browserId=<plan> over a task focus; the
+    // in-session context names that intent explicitly.
+    if (
+      planContextTask !== null &&
+      planContextTask !== undefined &&
+      focus?.type === 'task' &&
+      planContextTask.taskId === focus.id &&
+      numeric === planContextTask.planId
+    ) {
+      return { nodeId: `plan_${numeric}`, mismatch: null }
+    }
     if (
       focus !== null &&
       focus.id === numeric &&
       (focus.type === 'plan' || focus.type === 'task')
     ) {
       return { nodeId: `${focus.type}_${numeric}`, mismatch: null }
+    }
+    // Legacy anchor links addressed browserId=<plan> beside a task
+    // focus with no in-session context: the focus is the detail.
+    if (focus?.type === 'task') {
+      return { nodeId: `task_${focus.id}`, mismatch: null }
     }
     const hasPlan = mergedNodes.some((node) => node.id === `plan_${numeric}`)
     const hasTask = mergedNodes.some((node) => node.id === `task_${numeric}`)
@@ -306,19 +323,29 @@ export function resolveUrlDetail(
 export function useUrlDetailSelection({
   route,
   mergedNodes,
+  planContextTask,
   setSelectedNodeId,
   clearSelection,
   setLeftView,
 }: {
   route: GraphRoute
   mergedNodes: GraphNodeRecord[]
+  planContextTask?: { planId: number; taskId: number } | null
   setSelectedNodeId: (id: string | null) => void
   clearSelection: () => void
   setLeftView: (view: 'browser' | 'detail') => void
 }) {
   const resolved = useMemo(
-    () => resolveUrlDetail(route, mergedNodes),
-    [route.browserIdRaw, route.browserId, route.browser, route.focus, mergedNodes, route],
+    () => resolveUrlDetail(route, mergedNodes, planContextTask),
+    [
+      route.browserIdRaw,
+      route.browserId,
+      route.browser,
+      route.focus,
+      mergedNodes,
+      planContextTask,
+      route,
+    ],
   )
   const prevNodeIdRef = useRef<string | null>(null)
   useEffect(() => {
@@ -359,7 +386,7 @@ export function useGraphEscapeStack({
   detailVisible: boolean
   effectiveNodeRef: React.RefObject<GraphNodeRecord | null>
   route: GraphRoute
-  backToPlanRef: React.RefObject<(planId: number) => void>
+  backToPlanRef: React.RefObject<(planId: number, fromTaskId?: number) => void>
   planContextTask?: { planId: number; taskId: number } | null
   onCloseDetail: () => void
   boardPlanId: number | null
@@ -394,7 +421,14 @@ export function useGraphEscapeStack({
               : null
           : null
       if (escapePlanId !== null) {
-        backToPlanRef.current(escapePlanId)
+        backToPlanRef.current(
+          escapePlanId,
+          escapeNode?.type === 'task'
+            ? (nodeNumber(escapeNode.id) ?? undefined)
+            : route.focus?.type === 'task'
+              ? route.focus.id
+              : undefined,
+        )
         event.stopPropagation()
         event.preventDefault()
         return

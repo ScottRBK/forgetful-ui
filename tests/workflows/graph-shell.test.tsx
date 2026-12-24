@@ -362,7 +362,7 @@ describe('canvas-first shell (overview)', () => {
     // The focused project opens in the detail surface; closing it
     // restores the remembered projects browser with its row.
     expect(await screen.findByRole('heading', { name: 'Synthetic project 3' })).toBeInTheDocument()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Close Node detail panel' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Back to Projects' }))
     expect(await screen.findByRole('link', { name: /Synthetic project 3/ })).toBeInTheDocument()
     expect(await screen.findByTestId('graph-canvas')).toBeInTheDocument()
   })
@@ -869,7 +869,7 @@ describe('cross-boundary panel survival', () => {
     // (hash change): the one left surface swaps to the detail.
     window.location.hash = '#/graph?node=memory_1&browser=memories&q=synth'
     await screen.findByRole('heading', { name: /Graph around/ })
-    await user.click(await screen.findByRole('button', { name: 'Close Node detail panel' }))
+    await user.click(await screen.findByRole('button', { name: 'Back to Memories' }))
     // Closing the detail restores the browser with its filter intact,
     // and focus returns to the panel's rail toggle.
     const restored = await screen.findByLabelText('Search memories')
@@ -930,7 +930,7 @@ describe('url surface model', () => {
     installFetchStub(shellRoutes(false, false, true))
     render(<App />)
     expect(await screen.findByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
-    await user.click(screen.getByRole('button', { name: 'Close Node detail panel' }))
+    await user.click(screen.getByRole('button', { name: 'Back to Memories' }))
     expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
     expect(window.location.hash).toContain('browser=memories')
     expect(window.location.hash).not.toContain('browserId')

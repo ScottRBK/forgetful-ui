@@ -168,7 +168,8 @@ function GraphShellOverview({
   // untouched so widening the viewport restores both regions).
   const stream = useActivityStreamValue()
   const mergeRef = useRef<ReturnType<typeof useMergedGraph> | null>(null)
-  const backToPlanRef = useRef<(planId: number) => void>(() => undefined)
+  const backToPlanRef = useRef<(planId: number, fromTaskId?: number) => void>(() => undefined)
+  const taskBackRef = useRef<(() => void) | null>(null)
   const closeBoardRef = useRef<() => void>(() => undefined)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingRefreshRef = useRef(false)
@@ -248,6 +249,7 @@ function GraphShellOverview({
   const urlDetail = useUrlDetailSelection({
     route,
     mergedNodes: merge.mergedNodes,
+    planContextTask,
     setSelectedNodeId,
     clearSelection,
     setLeftView,
@@ -645,6 +647,7 @@ function GraphShellOverview({
             refreshGraphData={refreshGraphData}
             planContextTask={planContextTask}
             onSelectNodeRequest={selectRecordWithContext}
+            taskBackRef={taskBackRef}
             onRecordCreated={handleRecordCreated}
             focusHrefFor={focusHrefFor}
             connection={connection}

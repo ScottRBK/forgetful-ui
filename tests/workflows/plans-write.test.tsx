@@ -185,7 +185,7 @@ describe('Plan write mode', () => {
     // the plans browser, whose unavailable notice explains the gate.
     // Neither surface resolves task titles while planning is off.
     expect(await screen.findByText('Task detail')).toBeInTheDocument()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Close Task detail panel' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: /Back to [Pp]lan/ }))
     expect(await screen.findByText('Planning is unavailable')).toBeInTheDocument()
     expect(fetcher.requests.filter((r) => r.url.pathname === '/api/v1/tasks/resolve')).toHaveLength(
       0,

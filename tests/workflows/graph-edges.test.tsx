@@ -383,7 +383,7 @@ describe('graph edge legend and filter', () => {
     expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')
     // Closing the detail pushes the browser state behind it, so
     // Back retraces to the focussed entry and Forward returns.
-    await user.click(await screen.findByRole('button', { name: 'Close Node detail panel' }))
+    await user.click(await screen.findByRole('button', { name: 'Back to Memories' }))
     expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
     expect(window.location.hash).not.toContain('browserId')
     expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')

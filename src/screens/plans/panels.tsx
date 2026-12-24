@@ -3,7 +3,7 @@ import { getPlan, getProject, getTask, listTasks } from '../../api/client'
 import type { GraphNodeType, PlanRecord, TaskSummaryRecord } from '../../api/types'
 import { DetailField } from '../../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
-import { ArrowLeftIcon, ExpandIcon } from '../../components/Icons'
+import { ExpandIcon } from '../../components/Icons'
 import { PlanDelete, PlanEditor } from '../../components/PlanWrite'
 import { useApiData } from '../../hooks/useApiData'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
@@ -221,9 +221,6 @@ export function PlanDetailPanel({
                 <ExpandIcon className="h-3.5 w-3.5" />
               </button>
             ) : null}
-            <button type="button" className="btn-secondary" onClick={onClose}>
-              <ArrowLeftIcon className="h-3.5 w-3.5" /> Back to plans browser
-            </button>
           </div>
           {plan.state.status === 'error' && (
             <ErrorPanel
@@ -293,18 +290,20 @@ export function TaskDetailPanel({
   route,
   canRead,
   writesAdvertised = false,
-  onBackToPlan,
   onSelectNodeRequest,
   focusHref,
+  onBackToPlan,
+  registerBack,
 }: {
   taskId: number
   planIdHint: number | null
   route: PlansRoute
   canRead: boolean
   writesAdvertised?: boolean
-  onBackToPlan: (planId: number, fromTaskId?: number) => void
   onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
   focusHref?: string | null
+  onBackToPlan: (planId: number, fromTaskId?: number) => void
+  registerBack?: (fn: (() => void) | null) => void
 }) {
   const task = useApiData(`task-detail-${taskId}-0`, (signal) => getTask(taskId, signal), canRead)
   const loadedPlanId = task.state.status === 'ready' ? task.state.data.plan_id : null
@@ -335,6 +334,10 @@ export function TaskDetailPanel({
     sectionRef.current?.focus({ preventScroll: true })
   }, [taskId])
   const contentPlanId = route.planId ?? planId ?? 0
+  useEffect(() => {
+    registerBack?.(loadedPlanId !== null ? () => onBackToPlan(loadedPlanId, taskId) : null)
+    return () => registerBack?.(null)
+  }, [loadedPlanId, onBackToPlan, registerBack, taskId])
   const retry = (): void => {
     task.retry()
     summaries.retry()
@@ -357,15 +360,6 @@ export function TaskDetailPanel({
         >
           Task
         </span>
-        {planId !== null && (
-          <button
-            type="button"
-            className="btn-compact"
-            onClick={() => onBackToPlan(planId, taskId)}
-          >
-            <ArrowLeftIcon className="h-3.5 w-3.5" /> Back to plan
-          </button>
-        )}
         <button type="button" className="btn-compact" onClick={retry}>
           Refresh task
         </button>

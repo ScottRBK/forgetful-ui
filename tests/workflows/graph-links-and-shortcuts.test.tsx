@@ -1,8 +1,7 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
-import type { GraphNodeRecord } from '../../src/api/types'
 import { installFetchStub, jsonResponse, pagedResponse } from '../helpers/fetchStub'
 import { memory, subgraph } from '../helpers/synthetic'
 

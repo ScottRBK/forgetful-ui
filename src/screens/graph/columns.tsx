@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react'
+import { type RefObject, useEffect, useRef, useState } from 'react'
 import type { GraphNodeRecord, GraphNodeType } from '../../api/types'
+import { ArrowLeftIcon } from '../../components/Icons'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
 import { asNumber, nodeNumber } from '../../lib/format'
@@ -141,6 +142,7 @@ export function LeftColumn({
   refreshGraphData,
   planContextTask,
   onSelectNodeRequest,
+  taskBackRef,
   onRecordCreated,
   onEntitySummaries,
   focusHrefFor,
@@ -172,6 +174,7 @@ export function LeftColumn({
   refreshGraphData: () => void
   planContextTask?: { planId: number; taskId: number } | null
   onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
+  taskBackRef?: RefObject<(() => void) | null>
   onRecordCreated?: RecordCreatedHandler
   onEntitySummaries?: (summaries: Map<number, import('../../api/types').EntitySummary>) => void
   focusHrefFor: (node: GraphNodeRecord) => string | null
@@ -200,7 +203,8 @@ export function LeftColumn({
     richTaskId !== null
       ? (planContextTask?.planId ??
         (effectiveNode?.type === 'task' ? asNumber(effectiveNode.data.plan_id) : null) ??
-        (route.focus?.type === 'plan' ? route.focus.id : null))
+        (route.focus?.type === 'plan' ? route.focus.id : null) ??
+        route.planAnchorId)
       : null
   const richEntityId =
     effectiveNode?.type === 'entity'
@@ -223,17 +227,45 @@ export function LeftColumn({
           title={detailTitle}
           heading
           onClose={onCloseDetail}
-          actions={
-            richTaskId === null && richPlanId === null && browseCollection !== '' ? (
+          showClose={false}
+          actions={(() => {
+            // One neutral back/close glyph for every detail: it
+            // returns to whatever is behind this detail (the plan
+            // for a task, the browser for a plan or any record
+            // opened over its browser) and closes the detail when
+            // nothing is behind it. One glyph in one position, so
+            // the interaction is uniform across record types; the
+            // meaning comes from the state, not the control.
+            const back =
+              richTaskId !== null
+                ? {
+                    label: 'Back to plan',
+                    onClick: () => {
+                      if (taskBackRef?.current) taskBackRef.current()
+                      else if (richTaskPlanId !== null) onBackToPlan(richTaskPlanId, richTaskId)
+                      else onCloseDetail()
+                    },
+                  }
+                : richPlanId !== null
+                  ? { label: 'Back to plans browser', onClick: onCloseDetail }
+                  : browseCollection !== ''
+                    ? {
+                        label: `Back to ${BROWSER_COLLECTION_LABELS[browseCollection]}`,
+                        onClick: onCloseDetail,
+                      }
+                    : { label: 'Close detail', onClick: onCloseDetail }
+            return (
               <button
                 type="button"
-                className="text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
-                onClick={onCloseDetail}
+                className="inline-flex h-6 w-6 items-center justify-center rounded border border-line-dark text-muted-dark hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+                aria-label={back.label}
+                title={back.label}
+                onClick={back.onClick}
               >
-                Back to {BROWSER_COLLECTION_LABELS[browseCollection]}
+                <ArrowLeftIcon className="h-3.5 w-3.5" />
               </button>
-            ) : undefined
-          }
+            )
+          })()}
           className="min-h-0 flex-1"
         >
           {urlMismatch ? (
@@ -264,8 +296,11 @@ export function LeftColumn({
               }
               canRead={featureState(capabilities, 'planning') !== 'disabled'}
               writesAdvertised={writesAdvertised}
-              onBackToPlan={onBackToPlan}
               onSelectNodeRequest={onSelectNodeRequest}
+              onBackToPlan={onBackToPlan}
+              registerBack={(fn) => {
+                if (taskBackRef) taskBackRef.current = fn
+              }}
               focusHref={
                 richTaskId !== null
                   ? focusHrefFor({ id: `task_${richTaskId}`, type: 'task', label: '', data: {} })

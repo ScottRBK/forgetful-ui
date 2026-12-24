@@ -346,7 +346,7 @@ describe('Entities workflow', () => {
       await screen.findByRole('heading', { name: 'Entity on page two', level: 3 }),
     ).toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Entity on page two/ })).not.toBeInTheDocument()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Close Entity detail panel' }))
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Back to Entities' }))
     expect(await screen.findByRole('link', { name: /Entity page one 21/ })).toBeInTheDocument()
   })
 
@@ -617,7 +617,7 @@ describe('Entities workflow', () => {
       await screen.findByRole('heading', { name: 'Entity page one 21', level: 3 }),
     ).toBeInTheDocument()
 
-    const backLink = screen.getByRole('button', { name: 'Close Entity detail panel' })
+    const backLink = screen.getByRole('button', { name: 'Back to Entities' })
     expect(backLink).toBeInTheDocument()
 
     const relationLink = await within(screen.getByLabelText('Relationships')).findByRole('link', {

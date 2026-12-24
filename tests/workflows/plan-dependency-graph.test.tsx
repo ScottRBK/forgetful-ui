@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../../src/App'
@@ -364,7 +364,7 @@ describe('Plans dependency workflow', () => {
     await user.click(within(detailOnMid).getByRole('button', { name: /Leaf task/i }))
 
     navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
-    const detailOnLeaf = screen.getByLabelText('Task detail')
+    const _detailOnLeaf = screen.getByLabelText('Task detail')
     await user.click(screen.getByRole('button', { name: 'Back to plan' }))
     // Returning to the plan is in place: the plan detail replaces the
     // task detail in the right column and the address keeps the task
