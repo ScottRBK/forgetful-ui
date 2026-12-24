@@ -34,7 +34,13 @@ import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
 import { GRAPH_BUDGET_MAX, GRAPH_BUDGET_MIN, navigate } from '../../router'
 import type { useFocusedGraph, useOverviewGraph } from './data'
 import type { GraphLayoutState } from './state'
-import { formatGraphCount, graphRouteHref, OPTIONAL_GRAPH_TYPES, useSheetLayout } from './state'
+import {
+  formatGraphCount,
+  graphRouteHref,
+  OPTIONAL_GRAPH_TYPES,
+  useMobileLayout,
+  useSheetLayout,
+} from './state'
 
 export function GraphControlCluster({
   mode,
@@ -87,7 +93,7 @@ export function GraphControlCluster({
   return (
     <div data-budget-help-root className={`relative ${rootClassName}`}>
       <form
-        className="flex flex-wrap items-center gap-2"
+        className="flex flex-nowrap items-center gap-2"
         onSubmit={(event) => {
           event.preventDefault()
           const raw = draft.trim()
@@ -96,7 +102,7 @@ export function GraphControlCluster({
       >
         <label
           htmlFor={inputId}
-          className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-muted-dark"
+          className="flex flex-none items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-muted-dark"
         >
           Budget
           <input
@@ -131,11 +137,13 @@ export function GraphControlCluster({
           </button>
         )}
         {nodeTotal !== undefined && (
-          <span className="text-[10px] text-muted-dark">{formatGraphCount(nodeTotal)} nodes</span>
+          <span className="flex-none text-[10px] whitespace-nowrap text-muted-dark">
+            {formatGraphCount(nodeTotal)} nodes
+          </span>
         )}
       </form>
       {afterBudget}
-      <label className="inline-flex items-center gap-1.5 text-[11px] text-ink-soft">
+      <label className="inline-flex flex-none items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
         <input
           type="checkbox"
           className="accent-teal"
@@ -144,15 +152,17 @@ export function GraphControlCluster({
           aria-label="Cross-page links"
           aria-describedby={!crossPageEdges ? crossOffId : undefined}
         />
-        Cross-page
+        <span className="hidden min-[640px]:inline">Cross-page</span>
       </label>
       {edgeCount !== undefined && (
-        <span className="text-[10px] text-muted-dark">· {formatGraphCount(edgeCount)} edges</span>
+        <span className="flex-none text-[10px] whitespace-nowrap text-muted-dark">
+          · {formatGraphCount(edgeCount)} edges
+        </span>
       )}
       <button
         ref={helpButtonRef}
         type="button"
-        className="text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
+        className="flex-none text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
         aria-expanded={helpOpen}
         aria-controls={helpId}
         aria-label="Budget help"
@@ -365,7 +375,34 @@ const BOARD_TEXT_BTN =
  * its top edge: no container, no bordered raised bar. Every control
  * keeps its accessible name and stays keyboard reachable; the strip
  * itself ignores pointer events so the canvas underneath stays live.
+ * Responsive rule, one at every width: from 1280px up a single row;
+ * below it the left group stays one unbroken row (title truncates,
+ * the budget help marker travels with the cluster) and the action
+ * group drops to a fixed-height second row aligned to the same
+ * right edge (the focussed depth links ride that second row at
+ * its left end, clear of any right sheet, until 1600px puts them
+ * back between budget and cross-page in the single row); below
+ * 640px the actions
+ * move into a labelled More menu instead of a third row.
  */
+/** True while the viewport is narrower than the given width. */
+function useViewportBelow(maxWidthExclusive: number): boolean {
+  const query = `(max-width: ${maxWidthExclusive - 1}px)`
+  const [below, setBelow] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia(query).matches
+      : false,
+  )
+  useEffect(() => {
+    if (typeof window.matchMedia !== 'function') return
+    const media = window.matchMedia(query)
+    const onChange = () => setBelow(media.matches)
+    media.addEventListener('change', onChange)
+    return () => setBelow(media.matches)
+  }, [query])
+  return below
+}
+
 export function BoardTopControls({
   isFocused,
   focus,
@@ -400,17 +437,59 @@ export function BoardTopControls({
   backAffordance?: { label: string; onBack: () => void } | null
 }) {
   const sheetLayout = useSheetLayout()
+  const narrow = useMobileLayout()
+  const belowWide = useViewportBelow(1600)
+  const depthInRow1 = !narrow && !sheetLayout && !belowWide
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null)
+  const closeMenu = () => {
+    setMenuOpen(false)
+    menuButtonRef.current?.focus()
+  }
+  const depthNav =
+    isFocused && focus !== null ? (
+      <>
+        <span className="flex-none text-[10px] font-medium whitespace-nowrap uppercase tracking-[0.1em] text-ink-soft">
+          Depth
+        </span>
+        <nav
+          aria-label="Graph depth"
+          className="pointer-events-auto flex shrink-0 items-center gap-0.5"
+        >
+          {[1, 2, 3].map((depth) => {
+            const active = route.depth === depth
+            return (
+              <a
+                key={depth}
+                href={graphRouteHref(route, { focus, depth })}
+                aria-current={active ? 'page' : undefined}
+                aria-label={`Depth ${depth}`}
+                className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
+                  active
+                    ? 'bg-teal/25 text-teal-ink'
+                    : 'text-ink-soft hover:bg-surface-raised/60 hover:text-ink'
+                }`}
+              >
+                {depth}
+              </a>
+            )
+          })}
+        </nav>
+      </>
+    ) : undefined
+  const menuItemClass =
+    'flex items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] font-medium whitespace-nowrap text-ink-soft hover:bg-surface-raised/60 hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300'
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 top-0 ${backAffordance && !sheetLayout ? 'z-20 ' : 'z-10 '}flex flex-wrap items-start gap-x-4 gap-y-1 px-3 pt-2`}
+      className={`pointer-events-none absolute inset-x-0 top-0 ${backAffordance && !sheetLayout ? 'z-20 ' : 'z-10 '}flex flex-wrap items-start gap-x-3 gap-y-1 px-3 pt-2`}
     >
-      <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-4 gap-y-1 min-[1280px]:basis-auto">
+      <div className="flex min-w-0 basis-full flex-nowrap items-center gap-x-3 min-[1280px]:basis-auto">
         {isFocused && focus !== null ? (
-          <h2 className="max-w-[9rem] flex-none truncate text-[13px] font-semibold whitespace-nowrap text-ink min-[768px]:max-w-56">
+          <h2 className="min-w-0 max-w-[7rem] truncate text-[13px] font-semibold whitespace-nowrap text-ink min-[640px]:max-w-[9rem] min-[768px]:max-w-56">
             Graph around {nodeFocusLabel(focus.type, focus.id)}
           </h2>
         ) : (
-          <span className="max-w-[9rem] flex-none truncate text-[13px] font-semibold whitespace-nowrap text-ink min-[768px]:max-w-56">
+          <span className="min-w-0 max-w-[7rem] truncate text-[13px] font-semibold whitespace-nowrap text-ink min-[640px]:max-w-[9rem] min-[768px]:max-w-56">
             Graph overview
           </span>
         )}
@@ -421,44 +500,17 @@ export function BoardTopControls({
           crossPageEdges={route.crossPageEdges}
           onBudgetChange={onBudgetChange}
           onCrossPageEdgesChange={onCrossPageEdgesChange}
-          rootClassName="pointer-events-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
+          rootClassName="pointer-events-auto flex min-w-0 flex-nowrap items-center gap-x-3"
           nodeTotal={nodeTotal}
           edgeCount={edgeCount}
-          afterBudget={
-            isFocused && focus !== null ? (
-              <>
-                <span className="flex-none text-[10px] font-medium whitespace-nowrap uppercase tracking-[0.1em] text-ink-soft">
-                  Depth
-                </span>
-                <nav
-                  aria-label="Graph depth"
-                  className="pointer-events-auto flex shrink-0 items-center gap-0.5"
-                >
-                  {[1, 2, 3].map((depth) => {
-                    const active = route.depth === depth
-                    return (
-                      <a
-                        key={depth}
-                        href={graphRouteHref(route, { focus, depth })}
-                        aria-current={active ? 'page' : undefined}
-                        aria-label={`Depth ${depth}`}
-                        className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
-                          active
-                            ? 'bg-teal/25 text-teal-ink'
-                            : 'text-ink-soft hover:bg-surface-raised/60 hover:text-ink'
-                        }`}
-                      >
-                        {depth}
-                      </a>
-                    )
-                  })}
-                </nav>
-              </>
-            ) : undefined
-          }
+          afterBudget={depthInRow1 ? depthNav : undefined}
         />
       </div>
-      <div className="pointer-events-auto ml-auto flex flex-none items-center gap-0.5">
+      <div className="pointer-events-auto relative ml-auto flex h-8 basis-full items-center justify-between gap-0.5 min-[1280px]:basis-auto min-[1280px]:justify-end">
+        <div className="flex items-center gap-1">
+          {!depthInRow1 && depthNav}
+        </div>
+        <div className="flex flex-none items-center gap-0.5">
         {isFocused && (
           <a
             href={overviewHref}
@@ -468,72 +520,220 @@ export function BoardTopControls({
             Return to graph
           </a>
         )}
-        <button
-          type="button"
-          className={BOARD_ICON_BTN}
-          aria-label="Reset layout"
-          title="Reset columns, panels and widths to defaults"
-          onClick={resetLayout}
-        >
-          <ResetIcon className="h-3.5 w-3.5" />
-        </button>
-        {backAffordance && !sheetLayout ? (
-          <button
-            type="button"
-            className={BOARD_ICON_BTN}
-            aria-label={backAffordance.label}
-            title={backAffordance.label}
-            onClick={backAffordance.onBack}
-          >
-            <ArrowLeftIcon className="h-3.5 w-3.5" />
-          </button>
-        ) : null}
-        <button
-          type="button"
-          className={BOARD_ICON_BTN}
-          onClick={refreshGraphData}
-          aria-label={isFocused ? 'Refresh graph' : 'Refresh overview'}
-          title={isFocused ? 'Refresh graph' : 'Refresh overview'}
-        >
-          <RefreshIcon className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          className={BOARD_ICON_BTN}
-          aria-label="Re-frame graph"
-          title="Re-frame graph"
-          onClick={() => window.dispatchEvent(new CustomEvent('forgetful-ui:reframe-graph'))}
-        >
-          <FrameIcon className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          className={BOARD_ICON_BTN}
-          aria-label="Open search"
-          aria-pressed={route.browser === 'search'}
-          title="Search memories and entities"
-          onClick={() =>
-            navigate(
-              graphRouteHref(route, { browser: route.browser === 'search' ? null : 'search' }),
-            )
-          }
-        >
-          <SearchIcon className="h-3.5 w-3.5" />
-        </button>
-        <button
-          type="button"
-          className={BOARD_ICON_BTN}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          aria-pressed={theme === 'dark'}
-          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          onClick={onToggleTheme}
-        >
-          {theme === 'dark' ? (
-            <SunIcon className="h-3.5 w-3.5" />
-          ) : (
-            <MoonIcon className="h-3.5 w-3.5" />
-          )}
-        </button>
+        {!narrow ? (
+          <>
+            <button
+              type="button"
+              className={BOARD_ICON_BTN}
+              aria-label="Reset layout"
+              title="Reset columns, panels and widths to defaults"
+              onClick={resetLayout}
+            >
+              <ResetIcon className="h-3.5 w-3.5" />
+            </button>
+            {backAffordance && !sheetLayout ? (
+              <button
+                type="button"
+                className={BOARD_ICON_BTN}
+                aria-label={backAffordance.label}
+                title={backAffordance.label}
+                onClick={backAffordance.onBack}
+              >
+                <ArrowLeftIcon className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={BOARD_ICON_BTN}
+              onClick={refreshGraphData}
+              aria-label={isFocused ? 'Refresh graph' : 'Refresh overview'}
+              title={isFocused ? 'Refresh graph' : 'Refresh overview'}
+            >
+              <RefreshIcon className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              className={BOARD_ICON_BTN}
+              aria-label="Re-frame graph"
+              title="Re-frame graph"
+              onClick={() => window.dispatchEvent(new CustomEvent('forgetful-ui:reframe-graph'))}
+            >
+              <FrameIcon className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              className={BOARD_ICON_BTN}
+              aria-label="Open search"
+              aria-pressed={route.browser === 'search'}
+              title="Search memories and entities"
+              onClick={() =>
+                navigate(
+                  graphRouteHref(route, {
+                    browser: route.browser === 'search' ? null : 'search',
+                  }),
+                )
+              }
+            >
+              <SearchIcon className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              className={BOARD_ICON_BTN}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              aria-pressed={theme === 'dark'}
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              onClick={onToggleTheme}
+            >
+              {theme === 'dark' ? (
+                <SunIcon className="h-3.5 w-3.5" />
+              ) : (
+                <MoonIcon className="h-3.5 w-3.5" />
+              )}
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              ref={menuButtonRef}
+              className={`${BOARD_TEXT_BTN} inline-flex items-center gap-1`}
+              aria-label="More actions"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen((value) => !value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && menuOpen) closeMenu()
+              }}
+            >
+              <ListIcon className="h-3.5 w-3.5" />
+              More
+            </button>
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label="Graph actions"
+                className="absolute right-0 top-full z-40 mt-1 flex min-w-44 flex-col rounded-md border border-line-dark bg-surface-raised p-1 shadow-lg"
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') closeMenu()
+                }}
+              >
+                {isFocused && focus !== null && (
+                  <div className="flex items-center gap-1 px-2 py-1.5">
+                    <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-ink-soft">
+                      Depth
+                    </span>
+                    {[1, 2, 3].map((depth) => {
+                      const active = route.depth === depth
+                      return (
+                        <a
+                          key={depth}
+                          role="menuitem"
+                          href={graphRouteHref(route, { focus, depth })}
+                          aria-current={active ? 'page' : undefined}
+                          aria-label={`Depth ${depth}`}
+                          onClick={() => setMenuOpen(false)}
+                          className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
+                            active
+                              ? 'bg-teal/25 text-teal-ink'
+                              : 'text-ink-soft hover:bg-surface-raised/60 hover:text-ink'
+                          }`}
+                        >
+                          {depth}
+                        </a>
+                      )
+                    })}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuItemClass}
+                  onClick={() => {
+                    resetLayout()
+                    setMenuOpen(false)
+                  }}
+                >
+                  <ResetIcon className="h-3.5 w-3.5" /> Reset layout
+                </button>
+                {backAffordance && !sheetLayout ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={menuItemClass}
+                    aria-label={backAffordance.label}
+                    onClick={() => {
+                      backAffordance.onBack()
+                      setMenuOpen(false)
+                    }}
+                  >
+                    <ArrowLeftIcon className="h-3.5 w-3.5" /> {backAffordance.label}
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuItemClass}
+                  aria-label={isFocused ? 'Refresh graph' : 'Refresh overview'}
+                  onClick={() => {
+                    refreshGraphData()
+                    setMenuOpen(false)
+                  }}
+                >
+                  <RefreshIcon className="h-3.5 w-3.5" />
+                  {isFocused ? 'Refresh graph' : 'Refresh overview'}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuItemClass}
+                  aria-label="Re-frame graph"
+                  onClick={() => {
+                    window.dispatchEvent(new CustomEvent('forgetful-ui:reframe-graph'))
+                    setMenuOpen(false)
+                  }}
+                >
+                  <FrameIcon className="h-3.5 w-3.5" /> Re-frame graph
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuItemClass}
+                  aria-label="Open search"
+                  aria-pressed={route.browser === 'search'}
+                  onClick={() => {
+                    setMenuOpen(false)
+                    navigate(
+                      graphRouteHref(route, {
+                        browser: route.browser === 'search' ? null : 'search',
+                      }),
+                    )
+                  }}
+                >
+                  <SearchIcon className="h-3.5 w-3.5" /> Search
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className={menuItemClass}
+                  aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+                  aria-pressed={theme === 'dark'}
+                  onClick={() => {
+                    onToggleTheme?.()
+                    setMenuOpen(false)
+                  }}
+                >
+                  {theme === 'dark' ? (
+                    <SunIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <MoonIcon className="h-3.5 w-3.5" />
+                  )}
+                  {theme === 'dark' ? 'Light theme' : 'Dark theme'}
+                </button>
+              </div>
+            )}
+          </>
+        )}
+        </div>
       </div>
     </div>
   )
