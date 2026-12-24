@@ -315,6 +315,11 @@ export function Sidebar({
             <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-sidebar-muted">
               Capabilities
             </p>
+            {capabilities.status === 'unknown' && (
+              <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
+                Discovery status unknown.
+              </p>
+            )}
             <ul className="mt-2 space-y-1.5">
               {capabilityRows.map((row) => (
                 <li key={row.label} className="flex items-center gap-2 text-[11px]">

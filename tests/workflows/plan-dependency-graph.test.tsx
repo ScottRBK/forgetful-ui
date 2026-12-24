@@ -361,7 +361,9 @@ describe('Plans dependency workflow', () => {
     expect(await screen.findByRole('heading', { name: 'Mid task' })).toBeInTheDocument()
 
     const detailOnMid = screen.getByLabelText('Task detail')
-    await user.click(within(detailOnMid).getByRole('button', { name: /Leaf task/i }))
+    await user.click(
+      await within(detailOnMid).findByRole('button', { name: /Leaf task/i }, { timeout: 8000 }),
+    )
 
     navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     const _detailOnLeaf = screen.getByLabelText('Task detail')

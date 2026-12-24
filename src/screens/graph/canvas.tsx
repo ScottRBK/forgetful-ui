@@ -724,7 +724,13 @@ export function GraphBoardSection({
           route={route}
           capabilities={capabilities}
           writesAdvertised={writesAdvertised ?? false}
-          selectedTaskId={effectiveNode?.type === 'task' ? nodeNumber(effectiveNode.id) : null}
+          selectedTaskId={
+            effectiveNode?.type === 'task'
+              ? nodeNumber(effectiveNode.id)
+              : route.focus?.type === 'task'
+                ? route.focus.id
+                : null
+          }
           onCloseBoard={onCloseBoard}
           onSelectTask={onStageSelectTask}
         />

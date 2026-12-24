@@ -287,7 +287,16 @@ export function LeftColumn({
                 {
                   kind: 'plans',
                   page: route.page,
-                  planId: planContextTask?.planId ?? route.planAnchorId ?? richTaskPlanId,
+                  planId:
+                    planContextTask?.planId ??
+                    route.planAnchorId ??
+                    (route.browser === 'plans' &&
+                    route.browserId !== null &&
+                    richTaskId !== null &&
+                    route.browserId !== richTaskId
+                      ? route.browserId
+                      : null) ??
+                    richTaskPlanId,
                   taskId: richTaskId,
                   projectId: route.projectId,
                   status: route.planStatus,

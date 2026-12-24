@@ -281,13 +281,14 @@ export function resolveUrlDetail(
     ) {
       return { nodeId: `${focus.type}_${numeric}`, mismatch: null }
     }
-    // Legacy anchor links addressed browserId=<plan> beside a task
-    // focus with no in-session context: the focus is the detail.
-    if (focus?.type === 'task') {
-      return { nodeId: `task_${focus.id}`, mismatch: null }
-    }
     const hasPlan = mergedNodes.some((node) => node.id === `plan_${numeric}`)
     const hasTask = mergedNodes.some((node) => node.id === `task_${numeric}`)
+    // Legacy anchor links addressed browserId=<plan> beside a task
+    // focus: the focus is the detail unless the addressed id is
+    // itself a task in the view (a fresh selection write).
+    if (focus?.type === 'task' && !(hasTask && !hasPlan)) {
+      return { nodeId: `task_${focus.id}`, mismatch: null }
+    }
     if (hasPlan && hasTask) {
       return {
         nodeId: null,
@@ -357,7 +358,9 @@ export function useUrlDetailSelection({
     if (prevNodeIdRef.current !== null) {
       prevNodeIdRef.current = null
       clearSelection()
-      if (route.browser !== null) setLeftView('browser')
+      // A focussed record keeps its detail; the browser returns
+      // only when nothing focussed is showing.
+      if (route.browser !== null && route.focus === null) setLeftView('browser')
     }
   }, [resolved.nodeId, route.browser, setSelectedNodeId, clearSelection, setLeftView])
   return resolved

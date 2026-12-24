@@ -333,7 +333,7 @@ export function TaskDetailPanel({
     if (!window.matchMedia('(max-width: 1023px)').matches) return
     sectionRef.current?.focus({ preventScroll: true })
   }, [taskId])
-  const contentPlanId = route.planId ?? planId ?? 0
+  const contentPlanId = hintOverride ?? route.planId ?? planId ?? 0
   useEffect(() => {
     registerBack?.(loadedPlanId !== null ? () => onBackToPlan(loadedPlanId, taskId) : null)
     return () => registerBack?.(null)

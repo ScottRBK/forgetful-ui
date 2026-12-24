@@ -270,12 +270,25 @@ function GraphShellOverview({
       data: {},
     }
   }, [effectiveNode, route.focus])
+  // The staged board belongs to its plan: selecting another record
+  // (or a different plan) closes it; selecting its tasks keeps it.
+  useEffect(() => {
+    if (boardPlanId === null) return
+    const sel = effectiveNode ?? focusFallbackNode
+    if (sel === null) return
+    if (sel.type === 'task') return
+    if (sel.type === 'plan' && parseGraphNodeId(sel.id)?.id === boardPlanId) return
+    setBoardPlanId(null)
+  }, [boardPlanId, effectiveNode, focusFallbackNode])
   const inspectorVisible = effectiveNode !== null || focusFallbackNode !== null
   const detailVisible = sessionInspectorActive || inspectorVisible || urlDetail.mismatch !== null
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
   const leftSurfaceVisible =
-    (boardPlanId === null || effectiveNode?.type === 'task' || effectiveNode?.type === 'plan') &&
+    (boardPlanId === null ||
+      effectiveNode?.type === 'task' ||
+      effectiveNode?.type === 'plan' ||
+      leftView === 'browser') &&
     layout.leftOpen &&
     mobileLeftAllowed &&
     ((leftView === 'browser' && browseCollection !== '') ||
