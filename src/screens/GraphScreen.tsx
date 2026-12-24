@@ -41,6 +41,7 @@ import {
 import { clearIdTitleCache } from '../lib/idTitles'
 import type { GraphFocus, GraphRoute, MemoryQuery } from '../router'
 import { graphHref, memoriesHref, navigate } from '../router'
+import { FilterCheckbox, NodeTypeDot } from './graph/clusters'
 
 const GraphCanvas = lazy(() => import('../components/GraphCanvas'))
 
@@ -332,21 +333,16 @@ function EdgeGroupFilter({
         {EDGE_GROUP_ORDER.map((id) => {
           const group = EDGE_GROUP_STYLES[id]
           return (
-            <label
+            <FilterCheckbox
               key={id}
-              className="inline-flex items-center gap-1.5 text-[11px] text-sidebar-muted"
+              checked={!hidden.includes(id)}
               title={group.summary}
+              onChange={(checked) => onToggle(id, checked)}
+              ariaLabel={`Show ${group.label} connections`}
             >
-              <input
-                type="checkbox"
-                className="accent-teal"
-                checked={!hidden.includes(id)}
-                onChange={(event) => onToggle(id, event.target.checked)}
-                aria-label={`Show ${group.label} connections`}
-              />
               <EdgeGroupSwatch group={group} tone="canvas" />
               {group.label}
-            </label>
+            </FilterCheckbox>
           )
         })}
       </div>
@@ -1278,15 +1274,15 @@ function OverviewGraphView({
             </legend>
             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1.5">
               {CORE_GRAPH_NODE_TYPES.map((type) => (
-                <label key={type} className="inline-flex items-center gap-1.5 text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={!route.hiddenNodeTypes.includes(type)}
-                    onChange={(event) => setCoreVisible(type, event.target.checked)}
-                    aria-label={nodeTypeLabel(type)}
-                  />
+                <FilterCheckbox
+                  key={type}
+                  checked={!route.hiddenNodeTypes.includes(type)}
+                  onChange={(checked) => setCoreVisible(type, checked)}
+                  ariaLabel={nodeTypeLabel(type)}
+                >
+                  <NodeTypeDot type={type} />
                   {nodeTypeLabel(type)}
-                </label>
+                </FilterCheckbox>
               ))}
               {OPTIONAL_GRAPH_TYPES.map((type) => {
                 const reason = typeDisabledReason(
@@ -1297,22 +1293,17 @@ function OverviewGraphView({
                 )
                 const checked = effectiveTypes.includes(type)
                 return (
-                  <label
+                  <FilterCheckbox
                     key={type}
-                    className={`inline-flex items-center gap-1.5 text-[11px] ${
-                      reason ? 'text-muted' : 'text-ink-soft'
-                    }`}
+                    checked={checked}
+                    disabled={reason !== null}
                     title={reason ?? undefined}
+                    onChange={(checked) => toggleType(type, checked)}
+                    ariaLabel={`Include ${nodeTypeLabel(type)}`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={reason !== null}
-                      onChange={(event) => toggleType(type, event.target.checked)}
-                      aria-label={`Include ${nodeTypeLabel(type)}`}
-                    />
+                    <NodeTypeDot type={type} />
                     {nodeTypeLabel(type)}
-                  </label>
+                  </FilterCheckbox>
                 )
               })}
             </div>
