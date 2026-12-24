@@ -1,22 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { GraphNodeRecord, GraphNodeType } from '../api/types'
+import type { GraphNodeRecord } from '../api/types'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
 import type { ConnectionState } from '../hooks/useConnection'
 import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
-import { nodeNumber } from '../lib/format'
 import type { EdgeGroupId } from '../lib/graphEdges'
-import { nodeFocusLabel, nodeTypeLabel, parseGraphNodeId } from '../lib/graphStyle'
+import { nodeFocusLabel, parseGraphNodeId } from '../lib/graphStyle'
 import type { GraphNodeBudget, GraphRoute } from '../router'
 import { navigate } from '../router'
 import { GraphBoardSection } from './graph/canvas'
 import { focusGate, summarizeGraphEdges } from './graph/clusters'
-import {
-  type BrowserCollection,
-  browserCollectionFromParam,
-  browserTypeForNodeType,
-  LeftColumn,
-  RightColumn,
-} from './graph/columns'
+import { type BrowserCollection, LeftColumn, RightColumn } from './graph/columns'
 import { useFocusedGraph, useOverviewGraph } from './graph/data'
 import { ActivityStreamProvider, useMergedGraph, useNodeDetail } from './graph/patching'
 import {
@@ -263,9 +256,7 @@ function GraphShellOverview({
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
   const leftSurfaceVisible =
-    (stagedPlanId === null ||
-      effectiveNode?.type === 'task' ||
-      effectiveNode?.type === 'plan') &&
+    (stagedPlanId === null || effectiveNode?.type === 'task' || effectiveNode?.type === 'plan') &&
     layout.leftOpen &&
     mobileLeftAllowed &&
     ((leftView === 'browser' && browseCollection !== '') ||
@@ -342,15 +333,17 @@ function GraphShellOverview({
   }, [route.focus, planContextTask])
 
   const edgeSummary = useMemo(() => summarizeGraphEdges(merge.mergedEdges), [merge.mergedEdges])
-  const disabledFeatures = (
-    [
-      ['Planning', 'planning'],
-      ['Skills', 'skills'],
-      ['Files', 'files'],
-      ['Activity stream', 'activity'],
-    ] as const
-  )
+  const gatedFeatureLabels = [
+    ['Planning', 'planning'],
+    ['Skills', 'skills'],
+    ['Files', 'files'],
+    ['Activity stream', 'activity'],
+  ] as const
+  const disabledFeatures = gatedFeatureLabels
     .filter(([, key]) => featureState(capabilities, key) === 'disabled')
+    .map(([label]) => label)
+  const enabledFeatures = gatedFeatureLabels
+    .filter(([, key]) => featureState(capabilities, key) === 'enabled')
     .map(([label]) => label)
   const clearProjectFilter = useCallback(() => {
     if (isFocused) {
@@ -433,9 +426,7 @@ function GraphShellOverview({
       handleBackToPlan(stagedPlanId)
     }
     setStagedPlanId(null)
-    queueMicrotask(() =>
-      document.querySelector<HTMLElement>('[data-enter-stage]')?.focus(),
-    )
+    queueMicrotask(() => document.querySelector<HTMLElement>('[data-enter-stage]')?.focus())
   }, [handleBackToPlan, stagedPlanId])
   exitStageRef.current = exitStage
 
@@ -664,6 +655,7 @@ function GraphShellOverview({
             route={route}
             capabilities={capabilities}
             disabledFeatures={disabledFeatures}
+            enabledFeatures={enabledFeatures}
             retryCapabilities={retryCapabilities}
             writesAdvertised={writesAdvertised}
             stream={stream}

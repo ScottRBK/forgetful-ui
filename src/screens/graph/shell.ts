@@ -507,4 +507,3 @@ export function useCanvasSelection({
   )
   return { selectedNodeId, setSelectedNodeId, clearSelection, selectNode }
 }
-

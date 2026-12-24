@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { GraphNodeRecord, GraphNodeType, SubgraphEdge } from '../../api/types'
+import type { GraphNodeType, SubgraphEdge } from '../../api/types'
 import { ConnectionBadge } from '../../components/ConnectionBadge'
 import {
   ArrowLeftIcon,
@@ -16,29 +16,22 @@ import type { ActivityStreamStatus } from '../../hooks/useActivityStream'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
 import {
-  EDGE_GROUP_ORDER,
-  EDGE_GROUP_STYLES,
   type EdgeGroupId,
-  type EdgeGroupStyle,
   edgeGroupFor,
   edgeGroupsInUse,
   entityRelationshipSubtypes,
 } from '../../lib/graphEdges'
-import {
-  CORE_GRAPH_NODE_TYPES,
-  nodeColorFor,
-  nodeFocusLabel,
-  nodeTypeLabel,
-} from '../../lib/graphStyle'
+import { CORE_GRAPH_NODE_TYPES, nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
 import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
 import { GRAPH_BUDGET_MAX, GRAPH_BUDGET_MIN, navigate } from '../../router'
-import type { useFocusedGraph, useOverviewGraph } from './data'
+import type { useFocusedGraph } from './data'
 import type { GraphLayoutState } from './state'
 import {
   formatGraphCount,
   graphRouteHref,
   OPTIONAL_GRAPH_TYPES,
   useMobileLayout,
+  useSheetLayout,
 } from './state'
 
 export function GraphControlCluster({
@@ -433,6 +426,7 @@ export function BoardTopControls({
   nodeTotal?: number
   edgeCount?: number
 }) {
+  const sheetLayout = useSheetLayout()
   const narrow = useMobileLayout()
   const belowWide = useViewportBelow(1600)
   const depthInRow1 = !narrow && !sheetLayout && !belowWide
@@ -476,9 +470,7 @@ export function BoardTopControls({
   const menuItemClass =
     'flex items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] font-medium whitespace-nowrap text-ink-soft hover:bg-surface-raised/60 hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300'
   return (
-    <div
-      className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-x-3 gap-y-1 px-3 pt-2"
-    >
+    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-x-3 gap-y-1 px-3 pt-2">
       <div className="flex min-w-0 basis-full flex-nowrap items-center gap-x-3 min-[1280px]:basis-auto">
         {isFocused && focus !== null ? (
           <h2 className="min-w-0 max-w-[7rem] truncate text-[13px] font-semibold whitespace-nowrap text-ink min-[640px]:max-w-[9rem] min-[768px]:max-w-56">
@@ -612,7 +604,6 @@ export function BoardTopControls({
                       return (
                         <a
                           key={depth}
-                          role="menuitem"
                           href={graphRouteHref(route, { focus, depth })}
                           aria-current={active ? 'page' : undefined}
                           aria-label={`Depth ${depth}`}
@@ -631,7 +622,6 @@ export function BoardTopControls({
                 )}
                 <button
                   type="button"
-                  role="menuitem"
                   className={menuItemClass}
                   onClick={() => {
                     resetLayout()
@@ -642,7 +632,6 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
                   className={menuItemClass}
                   aria-label={isFocused ? 'Refresh graph' : 'Refresh overview'}
                   onClick={() => {
@@ -655,7 +644,6 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
                   className={menuItemClass}
                   aria-label="Re-frame graph"
                   onClick={() => {
@@ -667,7 +655,6 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
                   className={menuItemClass}
                   aria-label="Open search"
                   aria-pressed={route.browser === 'search'}
@@ -684,7 +671,6 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                  role="menuitem"
                   className={menuItemClass}
                   aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
                   aria-pressed={theme === 'dark'}

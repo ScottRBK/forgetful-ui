@@ -1,19 +1,11 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, getSubgraph, isAbortError } from '../../api/client'
-import type {
-  GraphNodeRecord,
-  GraphNodeType,
-  SubgraphEdge,
-  SubgraphResponse,
-} from '../../api/types'
+import { lazy, Suspense, useEffect, useRef } from 'react'
+import type { GraphNodeRecord, GraphNodeType, SubgraphEdge } from '../../api/types'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
 import type { ActivityStreamStatus } from '../../hooks/useActivityStream'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
 import { nodeNumber } from '../../lib/format'
-import { EDGE_GROUP_STYLES, edgeGroupFor } from '../../lib/graphEdges'
 import { nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
-import { clearIdTitleCache } from '../../lib/idTitles'
 import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
 import { memoriesHref, plansHref } from '../../router'
 import { PlanBoardSection } from '../plans/board'
@@ -31,10 +23,7 @@ import {
   capNoticeText,
   formatGraphCount,
   type GraphLayoutState,
-  type GraphState,
   graphRouteHref,
-  MAX_NODES,
-  maxNodesForBudget,
   memoryQueryContext,
   sentenceCase,
 } from './state'
@@ -256,6 +245,7 @@ export function InViewStatus({
   overviewNextBudget,
   capabilities,
   disabledFeatures,
+  enabledFeatures,
   retryCapabilities,
   merge,
   onClearProjectFilter,
@@ -273,6 +263,7 @@ export function InViewStatus({
   overviewNextBudget: GraphNodeBudget | null
   capabilities: CapabilityState
   disabledFeatures: string[]
+  enabledFeatures: string[]
   retryCapabilities: () => void
   merge: ReturnType<typeof useMergedGraph>
   onClearProjectFilter: () => void
@@ -397,10 +388,19 @@ export function InViewStatus({
               </button>
             </dd>
           </div>
-        ) : disabledFeatures.length > 0 ? (
+        ) : capabilities.status === 'ready' ? (
           <div className="flex gap-1">
             <dt className="shrink-0 font-medium text-ink-soft">Capabilities</dt>
-            <dd>Capabilities unavailable: {disabledFeatures.join(', ')}</dd>
+            <dd>
+              {disabledFeatures.length > 0 ? (
+                <>
+                  Capabilities unavailable: {disabledFeatures.join(', ')}. Enabled:{' '}
+                  {enabledFeatures.length > 0 ? enabledFeatures.join(', ') : 'none'}.
+                </>
+              ) : (
+                <>Capabilities enabled: {enabledFeatures.join(', ')} · none unavailable.</>
+              )}
+            </dd>
           </div>
         ) : null}
         {!isFocused && ov.hasMore && (

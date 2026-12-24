@@ -344,20 +344,14 @@ describe('canvas-first shell (overview)', () => {
     window.history.replaceState(null, '', '/#/graph?browser=memories')
     installFetchStub(shellRoutes())
     render(<App />)
-    await user.click(
-      await screen.findByRole('link', { name: 'Synthetic memory 1' }),
-    )
-    expect(
-      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
-    ).toBeInTheDocument()
+    await user.click(await screen.findByRole('link', { name: 'Synthetic memory 1' }))
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
     // The canvas strip carries no back icon; the detail surface owns
     // the return to its browser.
     expect(screen.queryByRole('button', { name: 'Back to plan' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Back to Memories' }))
     expect(await screen.findByRole('link', { name: 'Synthetic memory 1' })).toBeInTheDocument()
-    expect(
-      screen.queryByRole('heading', { name: 'Synthetic memory 1' }),
-    ).not.toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Synthetic memory 1' })).not.toBeInTheDocument()
   })
 
   it('hosts the projects panel from a project deep link', async () => {
@@ -1153,6 +1147,19 @@ describe('capability discovery row', () => {
     render(<App />)
     const panel = await screen.findByRole('region', { name: 'In this view' })
     expect(await within(panel).findByText(/Capabilities unavailable: Planning/)).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: 'Retry discovery' })).not.toBeInTheDocument()
+  })
+
+  it('always lists enabled features on a healthy instance, with no retry', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const panel = await screen.findByRole('region', { name: 'In this view' })
+    expect(
+      await within(panel).findByText(
+        /Capabilities enabled: Planning, Skills, Files, Activity stream · none unavailable/,
+      ),
+    ).toBeInTheDocument()
     expect(within(panel).queryByRole('button', { name: 'Retry discovery' })).not.toBeInTheDocument()
   })
 })

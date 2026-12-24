@@ -411,6 +411,7 @@ export function RightColumn({
   focusedToggleEdgeGroup,
   capabilities,
   disabledFeatures,
+  enabledFeatures,
   retryCapabilities,
   writesAdvertised,
 }: {
@@ -422,6 +423,7 @@ export function RightColumn({
   route: GraphRoute
   capabilities: CapabilityState
   disabledFeatures: string[]
+  enabledFeatures: string[]
   retryCapabilities: () => void
   writesAdvertised: boolean
   stream: ActivityStreamValue
@@ -592,6 +594,7 @@ export function RightColumn({
             overviewNextBudget={overviewNextBudget}
             capabilities={capabilities}
             disabledFeatures={disabledFeatures}
+            enabledFeatures={enabledFeatures}
             retryCapabilities={retryCapabilities}
             merge={merge}
             onClearProjectFilter={onClearProjectFilter}
