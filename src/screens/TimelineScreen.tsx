@@ -148,6 +148,18 @@ function eventLink(event: TimelineDisplayEvent): { href: string; label: string }
   }
 }
 
+const EVENT_TYPE_COLORS: Record<string, string> = {
+  memory: 'var(--node-memory)',
+  entity: 'var(--node-entity)',
+  project: 'var(--node-project)',
+  document: 'var(--node-document)',
+  code_artifact: 'var(--node-code_artifact)',
+  file: 'var(--node-file)',
+  skill: 'var(--node-skill)',
+  plan: 'var(--node-plan)',
+  task: 'var(--node-task)',
+}
+
 function EventRow({ event }: { event: TimelineDisplayEvent }) {
   const link = eventLink(event)
   const title =
@@ -163,6 +175,11 @@ function EventRow({ event }: { event: TimelineDisplayEvent }) {
           px-4 py-3 hover:bg-canvas/70
         `}
         >
+          <span
+            className="h-2 w-2 shrink-0 rounded-full"
+            style={{ backgroundColor: EVENT_TYPE_COLORS[event.entity_type] ?? 'var(--muted)' }}
+            aria-hidden="true"
+          />
           <span className="text-[11px] font-medium text-ink">
             {event.action} {event.entity_type} #{event.entity_id}
           </span>

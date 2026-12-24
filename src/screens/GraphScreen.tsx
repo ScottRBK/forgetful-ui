@@ -42,6 +42,7 @@ import { clearIdTitleCache } from '../lib/idTitles'
 import type { GraphFocus, GraphRoute, MemoryQuery } from '../router'
 import { graphHref, memoriesHref, navigate } from '../router'
 import { FilterCheckbox, NodeTypeDot } from './graph/clusters'
+import { PANEL_METRIC_CLASS, PANEL_ROW_CLASS, PanelShell } from './graph/panels'
 
 const GraphCanvas = lazy(() => import('../components/GraphCanvas'))
 
@@ -776,6 +777,7 @@ function GraphViewBody({
   writesAdvertised,
   crossPageEdges,
   onCrossPageEdgesChange,
+  onCloseDetail,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -791,6 +793,7 @@ function GraphViewBody({
   writesAdvertised: boolean
   crossPageEdges: boolean
   onCrossPageEdgesChange: (enabled: boolean) => void
+  onCloseDetail?: () => void
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const [lockedForId, setLockedForId] = useState<number | null>(null)
@@ -860,12 +863,11 @@ function GraphViewBody({
       </section>
 
       <aside className="min-w-0 space-y-4 lg:sticky lg:top-4">
-        <section className="overflow-hidden rounded-md border border-line bg-panel">
-          <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Node detail
-            </p>
-            {selectedNode && (
+        <PanelShell
+          title="Node detail"
+          onClose={onCloseDetail}
+          actions={
+            selectedNode ? (
               <span
                 className="rounded px-1.5 py-0.5 text-[10px] font-medium"
                 style={{
@@ -875,8 +877,10 @@ function GraphViewBody({
               >
                 {nodeTypeLabel(selectedNode.type)}
               </span>
-            )}
-          </div>
+            ) : undefined
+          }
+          bodyClassName="min-h-0"
+        >
           {selectedNode ? (
             <>
               <NodeDetailPanel
@@ -915,15 +919,13 @@ function GraphViewBody({
           ) : (
             <div className="p-4 text-[12px] text-muted">Select a node to inspect its record.</div>
           )}
-        </section>
+        </PanelShell>
 
-        <section className="overflow-hidden rounded-md border border-line bg-panel">
-          <div className="flex items-center justify-between border-b border-line px-3 py-2.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Nodes in this view
-            </p>
-            <span className="text-[10px] text-muted">{nodes.length}</span>
-          </div>
+        <PanelShell
+          title="Nodes in this view"
+          actions={<span className={PANEL_METRIC_CLASS}>{nodes.length}</span>}
+          bodyClassName="min-h-0"
+        >
           <ul className="max-h-64 overflow-y-auto p-1.5" aria-label="Nodes in this graph">
             {nodes.map((node) => {
               const selected = node.id === selectedId
@@ -934,10 +936,9 @@ function GraphViewBody({
                     type="button"
                     onClick={() => onSelect(node.id)}
                     aria-pressed={selected}
-                    className={`flex w-full items-center gap-2 rounded px-2 py-1.5
-                      text-left text-[11px] ${
-                        selected ? 'bg-teal-soft text-teal-ink' : 'text-ink-soft hover:bg-canvas'
-                      }`}
+                    className={`${PANEL_ROW_CLASS} ${
+                      selected ? 'bg-teal/25 text-teal-50' : 'text-ink-soft hover:bg-surface-raised'
+                    }`}
                   >
                     <span
                       className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -960,15 +961,13 @@ function GraphViewBody({
               outside this view.
             </p>
           )}
-        </section>
+        </PanelShell>
 
-        <section className="overflow-hidden rounded-md border border-line bg-panel">
-          <div className="flex items-center justify-between border-b border-line px-3 py-2.5">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-              Connections in this view
-            </p>
-            <span className="text-[10px] text-muted">{edges.length}</span>
-          </div>
+        <PanelShell
+          title="Connections in this view"
+          actions={<span className={PANEL_METRIC_CLASS}>{edges.length}</span>}
+          bodyClassName="min-h-0"
+        >
           {edges.length === 0 ? (
             <p className="p-3 text-[11px] text-muted">
               {hiddenEdgeGroups.length >= EDGE_GROUP_ORDER.length
@@ -1009,7 +1008,7 @@ function GraphViewBody({
               </ul>
             </div>
           )}
-        </section>
+        </PanelShell>
       </aside>
     </div>
   )
@@ -1391,6 +1390,7 @@ function OverviewGraphView({
             writesAdvertised={writesAdvertised}
             crossPageEdges={route.crossPageEdges}
             onCrossPageEdgesChange={(enabled) => updateRoute({ crossPageEdges: enabled })}
+            onCloseDetail={clearNodeSelection}
             focusHref={(node) => {
               const focus = parseGraphNodeId(node.id)
               if (focus === null) return null
@@ -1704,6 +1704,7 @@ function FocusedGraphView({
             onCrossPageEdgesChange={(enabled) =>
               navigate(graphRouteHref(route, { crossPageEdges: enabled }))
             }
+            onCloseDetail={clearNodeSelection}
           />
         </>
       )}

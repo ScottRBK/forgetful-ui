@@ -21,7 +21,6 @@ import {
   type GraphLink,
   type GraphNode,
   type GraphStore,
-  seedPositionFor,
   syncGraphStore,
 } from './graphStore'
 
