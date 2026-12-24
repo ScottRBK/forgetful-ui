@@ -282,7 +282,7 @@ function shellRoutes(): RouteStub[] {
 async function renderOverview() {
   const view = render(<App />)
   await screen.findByRole('region', { name: 'Graph canvas' })
-  await screen.findByText(/Workspace status: Memories:/)
+  await screen.findByText(/^\d[\d,]* nodes$/)
   await screen.findByRole('checkbox', { name: 'Show Memory link connections' })
   return view
 }
@@ -338,7 +338,8 @@ describe('graph edge legend and filter', () => {
     expect(within(filter).getByText('Reference')).toBeInTheDocument()
     expect(within(filter).getAllByText(/· \d+/)).toHaveLength(4)
     // The header count reflects the drawn edges only.
-    expect(screen.getByText(/6 edges · 7 nodes/)).toBeVisible()
+    expect(screen.getByText(/7 nodes/)).toBeVisible()
+    expect(screen.getByText(/6 edges/)).toBeVisible()
     // Hiding a group filters loaded data; it does not refetch the overview.
     expect(
       fetcher.requests.filter((request) => request.url.pathname === '/api/v1/graph'),
@@ -465,13 +466,15 @@ describe('graph edge legend and filter', () => {
     expect(
       await screen.findByRole('heading', { name: 'Graph around memory #1' }),
     ).toBeInTheDocument()
-    expect(await screen.findByText(/4 nodes · 3 edges/)).toBeInTheDocument()
+    expect(await screen.findByText(/4 nodes/)).toBeInTheDocument()
+    expect(screen.getByText(/3 edges/)).toBeInTheDocument()
     expect(screen.getByText('depth 2')).toBeInTheDocument()
 
     await user.click(screen.getByRole('checkbox', { name: 'Show Entity relationship connections' }))
 
     await waitFor(() => expect(window.location.hash).toContain('hideEdges=entity-relationship'))
-    expect(await screen.findByText(/4 nodes · 2 edges/)).toBeInTheDocument()
+    expect(await screen.findByText(/4 nodes/)).toBeInTheDocument()
+    expect(screen.getByText(/2 edges/)).toBeInTheDocument()
     expect(screen.queryByText(/hidden because an endpoint is outside/)).not.toBeInTheDocument()
     expect(
       fetcher.requests.filter((r) => r.url.pathname === '/api/v1/graph/subgraph'),

@@ -9,6 +9,7 @@ import {
   ResetIcon,
   SearchIcon,
   SunIcon,
+  TimelineIcon,
 } from '../../components/Icons'
 import type { ActivityStreamStatus } from '../../hooks/useActivityStream'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
@@ -42,6 +43,8 @@ export function GraphControlCluster({
   onBudgetChange,
   onCrossPageEdgesChange,
   rootClassName = 'flex flex-wrap items-center gap-x-3 gap-y-2',
+  nodeTotal,
+  edgeCount,
 }: {
   mode: 'overview' | 'focused'
   budget: GraphNodeBudget | null
@@ -50,6 +53,8 @@ export function GraphControlCluster({
   onBudgetChange: (budget: GraphNodeBudget | string | null) => void
   onCrossPageEdgesChange: (enabled: boolean) => void
   rootClassName?: string
+  nodeTotal?: number
+  edgeCount?: number
 }) {
   const helpId = useId()
   const warningId = useId()
@@ -122,6 +127,9 @@ export function GraphControlCluster({
             Restore default
           </button>
         )}
+        {nodeTotal !== undefined && (
+          <span className="text-[10px] text-muted-dark">{formatGraphCount(nodeTotal)} nodes</span>
+        )}
       </form>
       <label className="inline-flex items-center gap-1.5 text-[11px] text-ink-soft">
         <input
@@ -134,6 +142,9 @@ export function GraphControlCluster({
         />
         Cross-page
       </label>
+      {edgeCount !== undefined && (
+        <span className="text-[10px] text-muted-dark">· {formatGraphCount(edgeCount)} edges</span>
+      )}
       <button
         ref={helpButtonRef}
         type="button"
@@ -275,12 +286,14 @@ export function GraphNodeTypeFilter({
   effectiveTypes,
   onCoreVisible,
   onToggleType,
+  counts,
 }: {
   route: GraphRoute
   capabilities: CapabilityState
   effectiveTypes: GraphNodeType[]
   onCoreVisible: (type: GraphNodeType, visible: boolean) => void
   onToggleType: (type: GraphNodeType, checked: boolean) => void
+  counts?: Partial<Record<GraphNodeType, number>>
 }) {
   return (
     <fieldset className="mt-2 min-w-0">
@@ -297,6 +310,9 @@ export function GraphNodeTypeFilter({
           >
             <NodeTypeDot type={type} />
             {nodeTypeLabel(type)}
+            {(counts?.[type] ?? 0) > 0 && (
+              <span className="text-[10px] text-muted">· {counts?.[type]}</span>
+            )}
           </FilterCheckbox>
         ))}
         {OPTIONAL_GRAPH_TYPES.map((type) => {
@@ -313,6 +329,9 @@ export function GraphNodeTypeFilter({
             >
               <NodeTypeDot type={type} />
               {nodeTypeLabel(type)}
+              {(counts?.[type] ?? 0) > 0 && (
+                <span className="text-[10px] text-muted">· {counts?.[type]}</span>
+              )}
             </FilterCheckbox>
           )
         })}
@@ -348,6 +367,8 @@ export function BoardTopControls({
   refreshGraphData,
   theme = 'light',
   onToggleTheme,
+  nodeTotal,
+  edgeCount,
 }: {
   isFocused: boolean
   focus: GraphFocus | null
@@ -361,6 +382,8 @@ export function BoardTopControls({
   refreshGraphData: () => void
   theme?: 'light' | 'dark'
   onToggleTheme?: () => void
+  nodeTotal?: number
+  edgeCount?: number
 }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-x-4 gap-y-1 px-3 pt-2">
@@ -415,6 +438,8 @@ export function BoardTopControls({
           onBudgetChange={onBudgetChange}
           onCrossPageEdgesChange={onCrossPageEdgesChange}
           rootClassName="pointer-events-auto flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2"
+          nodeTotal={nodeTotal}
+          edgeCount={edgeCount}
         />
       </div>
       <div className="pointer-events-auto ml-auto flex flex-none items-center gap-0.5">
@@ -493,6 +518,7 @@ export function BoardBottomControls({
   streamStatus,
   streamPaused,
   onToggleStream,
+  onToggleStreamPanel,
 }: {
   layout: GraphLayoutState
   setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
@@ -503,6 +529,7 @@ export function BoardBottomControls({
   streamStatus: ActivityStreamStatus | null
   streamPaused: boolean
   onToggleStream: () => void
+  onToggleStreamPanel: () => void
 }) {
   return (
     <div
@@ -510,11 +537,21 @@ export function BoardBottomControls({
     >
       <ConnectionBadge
         state={connection}
-        expanded={streamOpen}
-        onClick={onToggleStream}
+        onClick={streamStatus === null || streamStatus === 'disabled' ? undefined : onToggleStream}
         streamStatus={streamStatus}
         streamPaused={streamPaused}
       />
+      <button
+        id="toggle-stream-panel"
+        type="button"
+        aria-pressed={streamOpen}
+        aria-label="Toggle activity stream panel"
+        className="inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-[11px] font-medium text-ink-soft shadow-sm hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+        onClick={onToggleStreamPanel}
+      >
+        <TimelineIcon className="h-3.5 w-3.5" />
+        Activity stream
+      </button>
       <button
         id="toggle-inview-panel"
         type="button"

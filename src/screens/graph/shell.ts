@@ -201,7 +201,7 @@ export function useGraphEscapeStack({
       if (target?.closest('[data-budget-help-root]')) return
       if (layout.streamOpen) {
         setLayout((current) => ({ ...current, streamOpen: false }))
-        document.getElementById('connection-badge-toggle')?.focus()
+        document.getElementById('toggle-stream-panel')?.focus()
         event.stopPropagation()
         event.preventDefault()
         return
@@ -382,7 +382,7 @@ export function useCloseDetail({
       document.getElementById(`sidebar-type-${browseCollection}`)?.focus()
     } else {
       setLayout((current) => ({ ...current, leftOpen: false }))
-      document.getElementById('connection-badge-toggle')?.focus()
+      document.getElementById('toggle-stream-panel')?.focus()
     }
   }, [sessionInspectorActive, route, browseCollection, clearSelection, setLeftView, setLayout])
 }

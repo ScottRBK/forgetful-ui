@@ -581,7 +581,7 @@ describe('Graph overview route', () => {
     ])
     render(<App />)
     // Bounded first load: one sampled page, the rest is deliberate.
-    expect(await screen.findByText(/Memories: 2 of 2/)).toBeInTheDocument()
+    expect(await screen.findByText(/2 nodes/)).toBeInTheDocument()
     const graphRequests = fetchStub.requests.filter(
       (request) => request.url.pathname === '/api/v1/graph',
     )
@@ -659,7 +659,7 @@ describe('Graph overview route', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 2 of 2/)).toBeInTheDocument()
+    expect(await screen.findByText(/2 nodes/)).toBeInTheDocument()
     expect(await screen.findByText(/1 edge/)).toBeInTheDocument()
   })
 
@@ -712,7 +712,7 @@ describe('Graph overview route', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 1 of 1/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 nodes/)).toBeInTheDocument()
     expect(screen.getByText(/cross-page links are off/)).toBeInTheDocument()
     expect(screen.getByRole('checkbox', { name: 'Cross-page links' })).not.toBeChecked()
     const graphRequests = fetchStub.requests.filter(
@@ -773,7 +773,7 @@ describe('Graph overview route', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 1 of 1/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 nodes/)).toBeInTheDocument()
     const toggle = screen.getByRole('checkbox', { name: 'Cross-page links' })
     expect(toggle).toBeChecked()
     const user = userEvent.setup()

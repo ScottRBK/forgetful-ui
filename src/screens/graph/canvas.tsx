@@ -28,7 +28,6 @@ import type { useMergedGraph } from './patching'
 import {
   budgetStepLabel,
   capNoticeText,
-  errorMessage,
   formatGraphCount,
   type GraphLayoutState,
   type GraphState,
@@ -256,7 +255,6 @@ export function InViewStatus({
   overviewNextBudget,
   connection,
   merge,
-  writesAdvertised,
   onClearProjectFilter,
   onShowHiddenTypes,
   skippedEdges,
@@ -272,7 +270,6 @@ export function InViewStatus({
   overviewNextBudget: GraphNodeBudget | null
   connection: ConnectionState
   merge: ReturnType<typeof useMergedGraph>
-  writesAdvertised: boolean
   onClearProjectFilter: () => void
   onShowHiddenTypes: () => void
   skippedEdges: number
@@ -281,13 +278,19 @@ export function InViewStatus({
 }) {
   return (
     <div className="shrink-0 border-t border-line-dark px-1 pt-2">
-      <p className={PANEL_METRIC_CLASS}>
-        {isFocused ? (
-          fg.graphState.status === 'ready' ? (
-            <>
-              Workspace status: {fg.nodes.length} nodes · {fg.visibleEdges.length}{' '}
-              {fg.visibleEdges.length === 1 ? 'edge' : 'edges'} · depth {route.depth} ·{' '}
-              {fg.graphState.data.meta.truncated ? (
+      {(() => {
+        // Only server-known facts stay here (sampled/truncated/budget-stop
+        // and unavailable types). Per-type totals live on the node-type
+        // options, the node total beside the budget control, the edge
+        // count beside Cross-page, and write availability is carried by
+        // the write-mode notice — the old one-line workspace status that
+        // repeated all of those is deleted.
+        const parts: Array<{ id: string; node: React.ReactNode }> = []
+        if (isFocused) {
+          if (fg.graphState.status === 'ready' && fg.graphState.data.meta.truncated) {
+            parts.push({
+              id: 'focused-truncated',
+              node: (
                 <>
                   truncated at the node limit (
                   {focusedBudget === 'all'
@@ -311,70 +314,73 @@ export function InViewStatus({
                     </>
                   )}
                 </>
-              ) : (
-                'complete (neighbourhood size not reported)'
-              )}{' '}
-              ·{' '}
-              {writesAdvertised
-                ? 'Writes are available on this instance'
-                : 'Read-only in this browser'}
-            </>
-          ) : fg.graphState.status === 'loading' ? (
-            'Workspace status: loading…'
-          ) : (
-            'Workspace status unavailable until the graph loads.'
-          )
-        ) : ov.overviewState.status === 'ready' ? (
-          <>
-            Workspace status: {ov.completenessParts.join(' · ')} · {merge.mergedEdges.length}{' '}
-            {merge.mergedEdges.length === 1 ? 'edge' : 'edges'} · {merge.mergedNodes.length} nodes ·{' '}
-            {ov.rawData?.stoppedByBudget && ov.rawData.memoryBudget !== null ? (
-              <>
-                paging stopped at the {formatGraphCount(ov.rawData.memoryBudget)} node budget
-                {overviewNextBudget !== null && (
-                  <>
-                    {' '}
-                    <a
-                      href={graphRouteHref(route, { budget: overviewNextBudget })}
-                      className="font-medium text-teal underline"
-                    >
-                      {overviewNextBudget === 'all'
-                        ? 'Load all memories'
-                        : `Raise node budget to ${budgetStepLabel(overviewNextBudget)}`}
-                    </a>
-                  </>
-                )}
-              </>
-            ) : ov.rawData?.collectionTotals === null &&
-              ov.effectiveTypes.some((type) => type !== 'memory') ? (
-              'per-collection totals unknown'
-            ) : (
-              'complete'
-            )}
-            {!route.crossPageEdges && ' · cross-page links are off'} ·{' '}
-            {writesAdvertised
-              ? 'Writes are available on this instance'
-              : 'Read-only in this browser'}
-          </>
-        ) : ov.overviewState.status === 'loading' ? (
-          <>
-            Workspace status: loading — {ov.overviewState.loadedMemories} of{' '}
-            {ov.overviewState.totalMemories ?? '…'} memories
-          </>
-        ) : (
-          'Workspace status unavailable until the graph loads.'
-        )}
-        {!isFocused && ov.unavailableSelectedTypes.length > 0 && (
-          <> · Some selected node types are unavailable or need Plans and were not requested</>
-        )}
-        {!isFocused && ov.shownTruncatedCollections.length > 0 && (
-          <> · {capNoticeText(ov.shownTruncatedCollections)}</>
-        )}
-      </p>
-      <p className={`mt-1 ${PANEL_METRIC_CLASS}`}>
-        Memory and Project are shown by default. The project filter applies to memories in the API;
-        other types scope by returned links. Tasks require Plans when filtering by project.
-      </p>
+              ),
+            })
+          }
+        } else if (ov.overviewState.status === 'ready') {
+          if (ov.sampled) {
+            parts.push({
+              id: 'sampled',
+              node: `not complete — sampled view (showing ${merge.mergedNodes.length} nodes; use Load more below to widen the cap)`,
+            })
+          }
+          if (ov.rawData?.stoppedByBudget && ov.rawData.memoryBudget !== null) {
+            parts.push({
+              id: 'budget-stopped',
+              node: (
+                <>
+                  paging stopped at the {formatGraphCount(ov.rawData.memoryBudget)} node budget
+                  {overviewNextBudget !== null && (
+                    <>
+                      {' '}
+                      <a
+                        href={graphRouteHref(route, { budget: overviewNextBudget })}
+                        className="font-medium text-teal underline"
+                      >
+                        {overviewNextBudget === 'all'
+                          ? 'Load all memories'
+                          : `Raise node budget to ${budgetStepLabel(overviewNextBudget)}`}
+                      </a>
+                    </>
+                  )}
+                </>
+              ),
+            })
+          }
+          if (
+            ov.rawData?.collectionTotals === null &&
+            ov.effectiveTypes.some((t) => t !== 'memory')
+          ) {
+            parts.push({ id: 'totals-unknown', node: 'per-collection totals unknown' })
+          }
+          if (ov.shownTruncatedCollections.length > 0) {
+            parts.push({
+              id: 'capped-collections',
+              node: capNoticeText(ov.shownTruncatedCollections),
+            })
+          }
+          if (ov.unavailableSelectedTypes.length > 0) {
+            parts.push({
+              id: 'unavailable-types',
+              node: 'Some selected node types are unavailable or need Plans and were not requested',
+            })
+          }
+          if (!route.crossPageEdges) {
+            parts.push({ id: 'cross-page-off', node: 'cross-page links are off' })
+          }
+        }
+        if (parts.length === 0) return null
+        return (
+          <p className={PANEL_METRIC_CLASS}>
+            {parts.map((part, i) => (
+              <span key={part.id}>
+                {i > 0 && ' · '}
+                {part.node}
+              </span>
+            ))}
+          </p>
+        )
+      })()}
       <dl className="mt-1 space-y-0.5 text-[10px] leading-relaxed text-muted-dark">
         <div className="flex gap-1">
           <dt className="shrink-0 font-medium text-ink-soft">Connection</dt>
@@ -494,6 +500,7 @@ export function GraphBoardSection({
   sheetLayout,
   connection,
   onToggleStream,
+  onToggleStreamPanel,
   streamStatus,
   streamPaused,
   capabilities,
@@ -530,6 +537,7 @@ export function GraphBoardSection({
   sheetLayout: boolean
   connection: ConnectionState
   onToggleStream: () => void
+  onToggleStreamPanel: () => void
   streamStatus: ActivityStreamStatus | null
   streamPaused: boolean
   capabilities: CapabilityState
@@ -557,6 +565,24 @@ export function GraphBoardSection({
         refreshGraphData={refreshGraphData}
         theme={theme}
         onToggleTheme={onToggleTheme}
+        nodeTotal={
+          isFocused
+            ? fg.graphState.status === 'ready'
+              ? fg.nodes.length
+              : undefined
+            : ov.overviewState.status === 'ready'
+              ? merge.mergedNodes.length
+              : undefined
+        }
+        edgeCount={
+          isFocused
+            ? fg.graphState.status === 'ready'
+              ? fg.visibleEdges.length
+              : undefined
+            : ov.overviewState.status === 'ready'
+              ? merge.mergedEdges.length
+              : undefined
+        }
       />
       {showCanvas ? (
         <GraphCanvasPanel
@@ -589,6 +615,7 @@ export function GraphBoardSection({
         connection={connection}
         streamOpen={layout.streamOpen}
         onToggleStream={onToggleStream}
+        onToggleStreamPanel={onToggleStreamPanel}
         streamStatus={streamStatus}
         streamPaused={streamPaused}
       />

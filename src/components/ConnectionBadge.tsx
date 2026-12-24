@@ -14,13 +14,12 @@ export function connectionLabel(state: ConnectionState): string {
 export function ConnectionBadge({
   state,
   onClick,
-  expanded,
   streamStatus = null,
   streamPaused = false,
 }: {
   state: ConnectionState
+  /** Stream control only (pause/resume/reconnect); panel toggling lives on the separate stream button. */
   onClick?: () => void
-  expanded?: boolean
   streamStatus?: ActivityStreamStatus | null
   streamPaused?: boolean
 }) {
@@ -39,12 +38,10 @@ export function ConnectionBadge({
   const label = streamLabel ?? connectionLabel(state)
   const actionHint =
     streamStatus === 'closed'
-      ? 'Retry live stream'
-      : expanded
-        ? streamPaused
-          ? 'Resume live stream'
-          : 'Pause live stream'
-        : 'Open activity stream'
+      ? 'Reconnect live stream'
+      : streamPaused || streamStatus === 'paused'
+        ? 'Resume live stream'
+        : 'Pause live stream'
   const tone =
     streamLabel === 'Error'
       ? 'bg-copper-soft text-copper'
@@ -89,9 +86,8 @@ export function ConnectionBadge({
         id="connection-badge-toggle"
         type="button"
         className={`${className} focus-visible:outline-2 focus-visible:outline-teal-300`}
-        aria-label={`Connection state: ${label}. ${actionHint}`}
-        aria-expanded={expanded}
-        title="Backend connection state — open activity stream and pause or resume it"
+        aria-label={`Stream state: ${label}. ${actionHint}`}
+        title="Live activity stream — pause, resume or reconnect it"
         onClick={onClick}
       >
         {inner}

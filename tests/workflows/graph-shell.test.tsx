@@ -321,13 +321,11 @@ describe('canvas-first shell (overview)', () => {
     expect(await screen.findByRole('link', { name: /Synthetic plan/ })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Toggle Plans panel' }))
     // Closing Plans emptied the column; reopen it via Memories so the
-    // in-panel status line is back in the document.
+    // in-panel node-type totals are back in the document.
     await user.click(screen.getByRole('button', { name: 'Toggle Memories panel' }))
-    expect(
-      await within(await screen.findByRole('region', { name: 'In this view' })).findByText(
-        /Memories: 1 of 1/,
-      ),
-    ).toBeInTheDocument()
+    const inView = await screen.findByRole('region', { name: 'In this view' })
+    expect(await within(inView).findByLabelText('Memory')).toBeInTheDocument()
+    expect(within(inView).getByLabelText('Memory').closest('label')?.textContent).toContain('· 1')
   })
 
   it('opens a memory deep link on the graph with the panel pre-filtered', async () => {
@@ -466,7 +464,10 @@ describe('status strip honesty', () => {
     window.history.replaceState(null, '', '/#/graph')
     installFetchStub([...commonRoutes(), { match: '/api/v1/graph', handler: () => gate.promise }])
     render(<App />)
-    expect(await screen.findByText(/Workspace status: loading/)).toBeInTheDocument()
+    // No zero counts while loading: no node total beside the budget
+    // and no workspace status line at all.
+    await waitFor(() => expect(screen.queryByText(/Workspace status/)).not.toBeInTheDocument())
+    expect(screen.queryByText(/0 nodes/)).not.toBeInTheDocument()
     expect(screen.queryByText(/0 memories/)).not.toBeInTheDocument()
     gate.resolve(
       jsonResponse({
@@ -492,7 +493,8 @@ describe('status strip honesty', () => {
         },
       }),
     )
-    expect(await screen.findByText(/Workspace status: Memories: 1 of 1/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 nodes/)).toBeInTheDocument()
+    expect(screen.queryByText(/Workspace status/)).not.toBeInTheDocument()
   })
 })
 
@@ -535,7 +537,7 @@ describe('timeline overlay', () => {
     await screen.findByRole('region', { name: 'Graph canvas' })
     await waitFor(() => expect(eventSource.instances).toHaveLength(1))
 
-    const activityButton = screen.getByRole('button', { name: /Open activity stream/ })
+    const activityButton = screen.getByRole('button', { name: 'Toggle activity stream panel' })
     await user.click(activityButton)
     expect(await screen.findByText('No activity events')).toBeInTheDocument()
     // Opening the panel must not open a second socket.
@@ -912,7 +914,7 @@ describe('panel architecture', () => {
         leftOpen?: boolean
         streamOpen?: boolean
       }
-    await user.click(screen.getByRole('button', { name: /Open activity stream/ }))
+    await user.click(screen.getByRole('button', { name: 'Toggle activity stream panel' }))
     expect(await screen.findByText('No activity events')).toBeInTheDocument()
     expect(stored().streamOpen).toBe(true)
 
@@ -952,7 +954,7 @@ describe('top line surface', () => {
       screen.getByRole('button', { name: 'Toggle in this view panel' }),
       screen.getByRole('button', { name: 'Reset layout' }),
       screen.getByRole('button', { name: /Refresh overview/ }),
-      screen.getByRole('button', { name: /Connection state/ }),
+      screen.getByRole('button', { name: /Stream state/ }),
     ]
     const canvasSection = screen.getByRole('region', { name: 'Graph canvas' })
     for (const control of controls) {
@@ -999,7 +1001,7 @@ describe('sheet layout below the breakpoint', () => {
     )
     expect(await screen.findByText('Synthetic memory 9')).toBeInTheDocument()
     // Opening the stream sheet keeps the left sheet closed.
-    await user.click(screen.getByRole('button', { name: /Connection state/ }))
+    await user.click(screen.getByRole('button', { name: 'Toggle activity stream panel' }))
     expect(await screen.findByText('No activity events')).toBeInTheDocument()
     expect(
       screen.queryByRole('complementary', { name: 'Collections dock' }),
@@ -1064,8 +1066,9 @@ describe('in-view status panel', () => {
     expect(within(panel).queryByText('Node budget')).not.toBeInTheDocument()
     expect(within(panel).queryByText('Hidden node types')).not.toBeInTheDocument()
     expect(within(panel).queryByText('Hidden connection groups')).not.toBeInTheDocument()
-    expect(screen.getAllByText(/Workspace status:/)).toHaveLength(1)
-    expect(within(panel).getByText(/Workspace status:/)).toBeInTheDocument()
+    // The one-line workspace status is deleted: totals live on the
+    // controls, so the panel carries no status sentence at all here.
+    expect(screen.queryByText(/Workspace status:/)).not.toBeInTheDocument()
   }, 15000)
 })
 

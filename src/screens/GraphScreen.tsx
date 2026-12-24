@@ -400,17 +400,15 @@ function GraphShellOverview({
       return { ...current, streamOpen: opening }
     })
   }, [sheetLayout])
-  const handleBadgeClick = useCallback(() => {
-    if (!layout.streamOpen) {
-      toggleStreamPanel()
-      return
-    }
+  // The badge is the stream-state control only: pause/resume/reconnect.
+  // Opening the panel moved to its own button beside In this view.
+  const handleStreamControlClick = useCallback(() => {
     if (stream.status === 'closed') {
       stream.retry()
       return
     }
     stream.togglePaused()
-  }, [layout.streamOpen, stream, toggleStreamPanel])
+  }, [stream])
 
   const focusedBudget = (route.budget ?? 'all') as GraphNodeBudget
   const focusedNextBudget = nextGraphBudget(focusedBudget)
@@ -565,7 +563,8 @@ function GraphShellOverview({
             setLayout={setLayout}
             sheetLayout={sheetLayout}
             connection={connection}
-            onToggleStream={handleBadgeClick}
+            onToggleStream={handleStreamControlClick}
+            onToggleStreamPanel={toggleStreamPanel}
             streamStatus={stream.status}
             streamPaused={stream.paused}
             capabilities={capabilities}

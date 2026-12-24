@@ -168,7 +168,7 @@ describe('graph control cluster in the overview', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 1 of 1/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 nodes/)).toBeInTheDocument()
 
     // No budget parameter: the previous load-all paging is the default,
     // not an explicit Unlimited choice, and the loud unlimited warning
@@ -210,7 +210,11 @@ describe('graph control cluster in the overview', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 100 of 250/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByLabelText('Node budget').closest('form')?.textContent).toContain(
+        '100 nodes',
+      ),
+    )
     expect(screen.getByLabelText('Node budget')).toHaveValue('100')
     // The second page exists on the stub but the budget stopped the loader.
     expect(graphRequests(stub, '/api/v1/graph')).toHaveLength(1)
@@ -236,7 +240,7 @@ describe('graph control cluster in the overview', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 1 of 1/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 nodes/)).toBeInTheDocument()
 
     const budgetInput = screen.getByLabelText('Node budget')
     await user.type(budgetInput, '250')
@@ -274,7 +278,7 @@ describe('graph control cluster in the overview', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 1 of 1/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 nodes/)).toBeInTheDocument()
     expect(screen.getByText(/Unlimited requested/)).toBeInTheDocument()
   })
 })
@@ -340,7 +344,9 @@ describe('graph completeness line', () => {
     installFetchStub(focusedStubRoutes(() => jsonResponse(subgraph())))
     render(<App />)
     expect(await screen.findByText(/4 nodes/)).toBeInTheDocument()
-    expect(screen.getByText(/complete \(neighbourhood size not reported\)/)).toBeInTheDocument()
+    // No completeness sentence is synthesised when the server does not
+    // report a denominator; the budget total still reads 4 nodes.
+    expect(screen.queryByText(/neighbourhood size not reported/)).not.toBeInTheDocument()
     expect(screen.queryByRole('link', { name: /Raise node budget/ })).not.toBeInTheDocument()
   })
 
@@ -389,7 +395,14 @@ describe('graph completeness line', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 1 of 1 · Entities: 1 of 57/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByLabelText('Memory').closest('label')?.textContent).toContain('· 1'),
+    )
+    await waitFor(() =>
+      expect(screen.getByLabelText('Include Entity').closest('label')?.textContent).toContain(
+        '· 1',
+      ),
+    )
     expect(
       screen.getByText(/Entity results are capped by the API; some entities may be missing/),
     ).toBeInTheDocument()
@@ -426,7 +439,11 @@ describe('graph completeness line', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Entities: 1 of unknown/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByLabelText('Include Entity').closest('label')?.textContent).toContain(
+        '· 1',
+      ),
+    )
     expect(screen.getByText(/per-collection totals unknown/)).toBeInTheDocument()
   })
 
@@ -453,7 +470,11 @@ describe('graph completeness line', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 100 of 250/)).toBeInTheDocument()
+    await waitFor(() =>
+      expect(screen.getByLabelText('Node budget').closest('form')?.textContent).toContain(
+        '100 nodes',
+      ),
+    )
     expect(screen.getByText(/paging stopped at the 100 node budget/)).toBeInTheDocument()
     const raise = screen.getByRole('link', { name: 'Raise node budget to 250' })
     expect(raise.getAttribute('href')).toContain('budget=250')
@@ -598,7 +619,7 @@ describe('typed node budget', () => {
       },
     ])
     render(<App />)
-    expect(await screen.findByText(/Memories: 1 of 1/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 nodes/)).toBeInTheDocument()
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent(/999999.*out of range/)
     expect(alert).toHaveTextContent(/1 to 10,000/)

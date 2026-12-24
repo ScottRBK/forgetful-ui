@@ -451,7 +451,7 @@ export function RightColumn({
           bodyClassName="min-h-0 flex-1 overflow-hidden"
           onClose={() => {
             setLayout((current) => ({ ...current, streamOpen: false }))
-            document.getElementById('connection-badge-toggle')?.focus()
+            document.getElementById('toggle-stream-panel')?.focus()
           }}
         >
           <div ref={fitRef} className="h-full min-h-0">
@@ -514,6 +514,11 @@ export function RightColumn({
               onToggle={isFocused ? focusedToggleEdgeGroup : ov.toggleEdgeGroup}
               counts={edgeSummary.counts}
             />
+            <p className="mt-2 text-[10px] leading-relaxed text-muted-dark">
+              Memory and Project are shown by default. The project filter applies to memories in the
+              API; other types scope by returned links. Tasks require Plans when filtering by
+              project.
+            </p>
             <GraphNodeTypeFilter
               route={route}
               capabilities={capabilities}
@@ -522,6 +527,21 @@ export function RightColumn({
               }
               onCoreVisible={isFocused ? focusedHandlers.onCoreVisible : ov.setCoreVisible}
               onToggleType={isFocused ? focusedHandlers.onToggleType : ov.toggleType}
+              counts={
+                isFocused
+                  ? Object.fromEntries(
+                      [...new Set(fg.nodes.map((n) => n.type))].map((t) => [
+                        t,
+                        fg.nodes.filter((n) => n.type === t).length,
+                      ]),
+                    )
+                  : Object.fromEntries(
+                      [...new Set(merge.mergedNodes.map((n) => n.type))].map((t) => [
+                        t,
+                        merge.mergedNodes.filter((n) => n.type === t).length,
+                      ]),
+                    )
+              }
             />
             {merge.mergedEdges.length === 0 && (
               <p className="mt-1 text-[11px] text-muted-dark">
@@ -542,7 +562,6 @@ export function RightColumn({
             overviewNextBudget={overviewNextBudget}
             connection={connection}
             merge={merge}
-            writesAdvertised={writesAdvertised}
             onClearProjectFilter={onClearProjectFilter}
             onShowHiddenTypes={onShowHiddenTypes}
             skippedEdges={skippedEdges}
