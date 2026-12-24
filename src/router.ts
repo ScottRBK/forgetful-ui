@@ -47,10 +47,16 @@ export interface GraphRoute extends MemoryQuery {
   nodeTypes: GraphNodeType[]
   hiddenNodeTypes: GraphNodeType[]
   hiddenEdgeGroups: EdgeGroupId[]
+  crossPageEdges: boolean
 }
 
 export interface DashboardRoute {
   kind: 'dashboard'
+}
+
+export interface SearchRoute {
+  kind: 'search'
+  q: string | null
 }
 
 export interface ProjectsRoute {
@@ -61,6 +67,8 @@ export interface ProjectsRoute {
   repoName: string | null
 }
 
+export type PlansView = 'board' | 'deps'
+
 export interface PlansRoute {
   page: number
   kind: 'plans'
@@ -68,6 +76,7 @@ export interface PlansRoute {
   taskId: number | null
   projectId: number | null
   status: string | null
+  view: PlansView
 }
 
 export interface DocumentsRoute {
@@ -107,6 +116,13 @@ export interface EntitiesRoute {
   entityId: number | null
   page: number
   entityType: EntityTypeName | null
+  q: string | null
+}
+
+export interface SessionsRoute {
+  kind: 'sessions'
+  sessionId: number | null
+  page: number
 }
 
 export interface TimelineRoute {
@@ -124,6 +140,7 @@ export type AppRoute =
   | MemoryRoute
   | GraphRoute
   | DashboardRoute
+  | SearchRoute
   | ProjectsRoute
   | PlansRoute
   | DocumentsRoute
@@ -131,6 +148,7 @@ export type AppRoute =
   | FilesRoute
   | SkillsRoute
   | EntitiesRoute
+  | SessionsRoute
   | TimelineRoute
   | UnknownRoute
 
@@ -317,6 +335,9 @@ export function parseRoute(hash: string): AppRoute {
       hiddenNodeTypes: normalizeHiddenGraphNodeTypes(
         (params.get('hide') ?? '').split(',').filter(Boolean),
       ),
+      // Cross-page memory links are on unless the shared link turned them
+      // off: the overview requested them before the toggle existed.
+      crossPageEdges: params.get('cross') !== '0',
       hiddenEdgeGroups: normalizeHiddenEdgeGroups(
         (params.get('hideEdges') ?? '').split(',').filter(Boolean),
       ),
@@ -337,6 +358,12 @@ export function parseRoute(hash: string): AppRoute {
     return { kind: 'dashboard' }
   }
 
+  if (first === 'search' && segments.length === 1) {
+    const params = paramsOf(query)
+    const q = params.get('q')
+    return { kind: 'search', q: q === null || q === '' ? null : q }
+  }
+
   if (first === 'projects' && segments.length <= 2) {
     const params = paramsOf(query)
     return {
@@ -350,6 +377,7 @@ export function parseRoute(hash: string): AppRoute {
 
   if (first === 'plans' && segments.length <= 2) {
     const params = paramsOf(query)
+    const viewParam = params.get('view')
     return {
       kind: 'plans',
       page: positiveInt(params.get('page'), 1),
@@ -357,6 +385,7 @@ export function parseRoute(hash: string): AppRoute {
       taskId: optionalPositiveInt(params.get('task')),
       projectId: optionalPositiveInt(params.get('project')),
       status: textParam(params, 'status'),
+      view: viewParam === 'deps' ? 'deps' : 'board',
     }
   }
 
@@ -406,11 +435,22 @@ export function parseRoute(hash: string): AppRoute {
 
   if (first === 'entities' && segments.length <= 2) {
     const params = paramsOf(query)
+    const q = params.get('q')
     return {
       kind: 'entities',
       entityId: segments[1] ? optionalPositiveInt(segments[1]) : null,
       page: positiveInt(params.get('page'), 1),
       entityType: parseEntityTypeName(textParam(params, 'type')),
+      q: q === null || q === '' ? null : q,
+    }
+  }
+
+  if (first === 'sessions' && segments.length <= 2) {
+    const params = paramsOf(query)
+    return {
+      kind: 'sessions',
+      sessionId: segments[1] ? optionalPositiveInt(segments[1]) : null,
+      page: positiveInt(params.get('page'), 1),
     }
   }
 
@@ -462,6 +502,7 @@ export function graphHref(params: {
   nodeTypes?: readonly GraphNodeType[]
   hiddenNodeTypes?: readonly GraphNodeType[]
   hiddenEdgeGroups?: readonly EdgeGroupId[]
+  crossPageEdges?: boolean
   sortBy?: MemorySortBy
   sortOrder?: MemorySortOrder
   importanceMin?: number | null
@@ -483,12 +524,17 @@ export function graphHref(params: {
     types: defaultTypes ? null : nodeTypes.join(','),
     hide: normalizeHiddenGraphNodeTypes(params.hiddenNodeTypes ?? []).join(','),
     hideEdges: normalizeHiddenEdgeGroups(params.hiddenEdgeGroups ?? []).join(','),
+    cross: params.crossPageEdges === false ? '0' : null,
   })
   return `#/graph${query}`
 }
 
 export function dashboardHref(): string {
   return '#/dashboard'
+}
+
+export function searchHref(params: { q?: string | null } = {}): string {
+  return `#/search${queryString({ q: params.q ?? null })}`
 }
 
 export function projectsHref(params: {
@@ -513,14 +559,17 @@ export function plansHref(params: {
   page?: number
   projectId?: number | null
   status?: string | null
+  view?: PlansView
 }): string {
   const planId = params.planId ?? null
   const page = params.page ?? 1
+  const view = params.view ?? 'board'
   const query = queryString({
     task: planId !== null ? (params.taskId ?? null) : null,
     page: page > 1 ? page : null,
     project: params.projectId ?? null,
     status: params.status ?? null,
+    view: view === 'deps' ? 'deps' : null,
   })
   return planId === null ? `#/plans${query}` : `#/plans/${planId}${query}`
 }
@@ -593,12 +642,14 @@ export function entitiesHref(params: {
   entityId?: number | null
   page?: number
   entityType?: EntityTypeName | null
+  q?: string | null
 }): string {
   const entityId = params.entityId ?? null
   const page = params.page ?? 1
   const query = queryString({
-    page: page > 1 ? page : null,
+    q: params.q ?? null,
     type: params.entityType ?? null,
+    page: page > 1 ? page : null,
   })
   return entityId === null ? `#/entities${query}` : `#/entities/${entityId}${query}`
 }
@@ -617,6 +668,13 @@ export function timelineHref(params: {
   return `#/timeline${query}`
 }
 
+export function sessionsHref(params: { sessionId?: number | null; page?: number } = {}): string {
+  const sessionId = params.sessionId ?? null
+  const page = params.page ?? 1
+  const query = queryString({ page: page > 1 ? page : null })
+  return sessionId === null ? `#/sessions${query}` : `#/sessions/${sessionId}${query}`
+}
+
 export function navigate(href: string): void {
   if (window.location.hash === href) return
   window.location.hash = href.startsWith('#') ? href.slice(1) : href
@@ -630,6 +688,73 @@ export function replaceNavigate(href: string): void {
   if (window.location.hash === href) return
   window.history.replaceState(null, '', href)
   window.dispatchEvent(new HashChangeEvent('hashchange'))
+}
+
+/** List URL when Escape closes a resource detail pane; null when not on a detail route. */
+export function detailEscapeHref(route: AppRoute): string | null {
+  switch (route.kind) {
+    case 'memories':
+      if (route.memoryId === null) return null
+      return memoriesHref({
+        memoryId: null,
+        page: route.page,
+        projectId: route.projectId,
+        sortBy: route.sortBy,
+        sortOrder: route.sortOrder,
+        importanceMin: route.importanceMin,
+        importanceMax: route.importanceMax,
+        q: route.q,
+        updatedFrom: route.updatedFrom,
+        updatedTo: route.updatedTo,
+      })
+    case 'entities':
+      if (route.entityId === null) return null
+      return entitiesHref({ page: route.page, entityType: route.entityType })
+    case 'plans':
+      if (route.planId === null) return null
+      if (route.taskId !== null) {
+        return plansHref({
+          page: route.page,
+          projectId: route.projectId,
+          status: route.status,
+          planId: route.planId,
+        })
+      }
+      return plansHref({ page: route.page, projectId: route.projectId, status: route.status })
+    case 'projects':
+      if (route.projectId === null) return null
+      return projectsHref({ page: route.page, status: route.status, repoName: route.repoName })
+    case 'documents':
+      if (route.documentId === null) return null
+      return documentsHref({
+        page: route.page,
+        projectId: route.projectId,
+        documentType: route.documentType,
+      })
+    case 'code':
+      if (route.artifactId === null) return null
+      return codeHref({
+        page: route.page,
+        projectId: route.projectId,
+        language: route.language,
+      })
+    case 'files':
+      if (route.fileId === null) return null
+      return filesHref({
+        page: route.page,
+        projectId: route.projectId,
+        mimeType: route.mimeType,
+      })
+    case 'skills':
+      if (route.skillId === null) return null
+      return skillsHref({
+        page: route.page,
+        projectId: route.projectId,
+        importanceMin: route.importanceMin,
+      })
+    default:
+      return null
+  }
 }
 
 function subscribe(callback: () => void): () => void {
