@@ -169,7 +169,7 @@ describe('Write mode', () => {
     expect(screen.queryByLabelText('Link memory ids')).not.toBeInTheDocument()
     expect(screen.queryByText(/Write mode is on/)).not.toBeInTheDocument()
     // No toggle is offered, only a label: the browser cannot raise this ceiling.
-    expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn off write mode' })).not.toBeInTheDocument()
     expect(screen.getByText(/Read-only preview/)).toBeInTheDocument()
     expect(screen.getByText(/Nothing is written/)).toBeInTheDocument()
   })
@@ -192,7 +192,7 @@ describe('Write mode', () => {
     await screen.findByRole('heading', { name: detail.title })
 
     expect(screen.queryByRole('button', { name: 'Edit memory' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn off write mode' })).not.toBeInTheDocument()
     expect(screen.getByText(/Read-only preview/)).toBeInTheDocument()
   })
 
@@ -206,7 +206,7 @@ describe('Write mode', () => {
 
     expect(screen.queryByRole('button', { name: 'Edit memory' })).not.toBeInTheDocument()
     expect(screen.queryByText(/Write mode is on/)).not.toBeInTheDocument()
-    const toggle = screen.getByRole('button', { name: 'Turn on' })
+    const toggle = screen.getByRole('button', { name: 'Turn on write mode' })
     expect(toggle).toBeInTheDocument()
 
     const user = userEvent.setup()
@@ -225,7 +225,7 @@ describe('Write mode', () => {
     expect(screen.getByRole('button', { name: 'Edit memory' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Mark obsolete' })).toBeInTheDocument()
     expect(screen.getByText(/Write mode is on/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Turn off' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Turn off write mode' })).toBeInTheDocument()
     // Nothing on screen may still claim the UI is read-only.
     expect(screen.queryByText(/Nothing is written/)).not.toBeInTheDocument()
     expect(screen.getByText(/Edits, archives and links are sent/)).toBeInTheDocument()
@@ -1462,7 +1462,7 @@ describe('Write mode', () => {
     })
     expect(screen.queryByText(/Access denied/)).not.toBeInTheDocument()
     expect(screen.getByLabelText('Content')).toHaveValue('Draft that must survive a lock.')
-    expect(screen.queryByRole('button', { name: 'Turn off' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn off write mode' })).not.toBeInTheDocument()
     expect(screen.getByText(/Read-only preview/)).toBeInTheDocument()
   })
 
@@ -1754,12 +1754,12 @@ describe('Write mode', () => {
     expect(screen.getByText(/Write mode is on/)).toBeInTheDocument()
 
     const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Turn off' }))
+    await user.click(screen.getByRole('button', { name: 'Turn off write mode' }))
 
     await waitFor(() => {
       expect(screen.queryByText(/Write mode is on/)).not.toBeInTheDocument()
     })
-    expect(screen.getByRole('button', { name: 'Turn on' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Turn on write mode' })).toBeInTheDocument()
   })
 
   it('keeps the write indicator on screens without their own write controls', async () => {
@@ -1778,7 +1778,7 @@ describe('Write mode', () => {
     window.history.replaceState(null, '', '/#/projects')
     render(<App />)
     expect(await screen.findByText(/Write mode is on/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Turn off' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Turn off write mode' })).toBeInTheDocument()
   })
 
   it('says the link is still there when an unlink fails', async () => {

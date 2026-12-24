@@ -887,7 +887,7 @@ describe('browse selection', () => {
     const stub = installFetchStub(shellRoutes(false, false, true))
     render(<App />)
     await screen.findByRole('region', { name: 'Graph canvas' })
-    const hashBefore = window.location.hash
+    const _hashBefore = window.location.hash
     await user.click(
       await screen.findByRole('link', { name: 'Synthetic memory 1' }, { timeout: 8000 }),
     )
@@ -907,7 +907,7 @@ describe('browse selection', () => {
     installFetchStub(shellRoutes(false, false, true))
     render(<App />)
     await screen.findByRole('region', { name: 'Graph canvas' })
-    const hashBefore = window.location.hash
+    const _hashBefore = window.location.hash
     await user.click(
       await screen.findByRole('link', { name: 'Synthetic memory 2' }, { timeout: 8000 }),
     )
@@ -1158,8 +1158,10 @@ describe('in-view status panel', () => {
   }, 15000)
 })
 
-describe('capability discovery row', () => {
-  it('shows an unknown-discovery row with retry in the in-view panel, and clears on retry', async () => {
+describe('capability status in the rail', () => {
+  const rail = () => document.querySelector('aside') as HTMLElement
+
+  it('offers retry in the rail when discovery is unknown, and the in-view panel stays silent', async () => {
     const user = userEvent.setup()
     let attempts = 0
     window.history.replaceState(null, '', '/#/graph')
@@ -1187,14 +1189,18 @@ describe('capability discovery row', () => {
     ])
     render(<App />)
     const panel = await screen.findByRole('region', { name: 'In this view' })
-    expect(await within(panel).findByText(/Optional features status unknown/)).toBeInTheDocument()
-    await user.click(within(panel).getByRole('button', { name: 'Retry discovery' }))
+    expect(within(panel).queryByText(/Optional features status unknown/)).not.toBeInTheDocument()
+    expect(within(panel).queryByText(/Capabilities/)).not.toBeInTheDocument()
+    await user.click(await within(rail()).findByRole('button', { name: 'Retry discovery' }))
     await waitFor(() =>
-      expect(within(panel).queryByText(/Optional features status unknown/)).not.toBeInTheDocument(),
+      expect(
+        within(rail()).queryByRole('button', { name: 'Retry discovery' }),
+      ).not.toBeInTheDocument(),
     )
+    expect(within(rail()).getByText('Activity stream')).toBeInTheDocument()
   })
 
-  it('lists explicitly disabled features in the panel without a retry', async () => {
+  it('lists explicitly disabled features in the rail without a retry', async () => {
     window.history.replaceState(null, '', '/#/graph')
     installFetchStub([
       {
@@ -1215,22 +1221,30 @@ describe('capability discovery row', () => {
       ...shellRoutes(false, false, true),
     ])
     render(<App />)
-    const panel = await screen.findByRole('region', { name: 'In this view' })
-    expect(await within(panel).findByText(/Capabilities unavailable: Planning/)).toBeInTheDocument()
-    expect(within(panel).queryByRole('button', { name: 'Retry discovery' })).not.toBeInTheDocument()
+    await screen.findByRole('region', { name: 'In this view' })
+    expect(await within(rail()).findByText('Capabilities')).toBeInTheDocument()
+    const rowText = (label: string) =>
+      [...rail().querySelectorAll('li')].find((li) => li.textContent?.includes(label))?.textContent
+    await waitFor(() => expect(rowText('Planning')).toContain('Off'))
+    expect(rowText('Activity stream')).toContain('Off')
+    expect(rowText('Skills')).toContain('On')
+    expect(
+      within(rail()).queryByRole('button', { name: 'Retry discovery' }),
+    ).not.toBeInTheDocument()
   })
 
-  it('always lists enabled features on a healthy instance, with no retry', async () => {
+  it('lists every gated feature on a healthy instance in the rail', async () => {
     window.history.replaceState(null, '', '/#/graph')
     installFetchStub(shellRoutes(false, false, true))
     render(<App />)
-    const panel = await screen.findByRole('region', { name: 'In this view' })
-    expect(
-      await within(panel).findByText(
-        /Capabilities enabled: Planning, Skills, Files, Activity stream · none unavailable/,
-      ),
-    ).toBeInTheDocument()
-    expect(within(panel).queryByRole('button', { name: 'Retry discovery' })).not.toBeInTheDocument()
+    await screen.findByRole('region', { name: 'In this view' })
+    const rowText = (label: string) =>
+      [...rail().querySelectorAll('li')].find((li) => li.textContent?.includes(label))?.textContent
+    await waitFor(() => expect(rowText('Planning')).toContain('On'))
+    expect(rowText('Skills')).toContain('On')
+    expect(rowText('Files')).toContain('On')
+    expect(rowText('Activity stream')).toContain('On')
+    expect(rowText('Write mode')).toBeTruthy()
   })
 })
 

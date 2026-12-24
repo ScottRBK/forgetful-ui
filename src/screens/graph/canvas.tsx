@@ -244,10 +244,6 @@ export function InViewStatus({
   focusedBudget,
   focusedNextBudget,
   overviewNextBudget,
-  capabilities,
-  disabledFeatures,
-  enabledFeatures,
-  retryCapabilities,
   merge,
   onClearProjectFilter,
   onShowHiddenTypes,
@@ -262,10 +258,6 @@ export function InViewStatus({
   focusedBudget: GraphNodeBudget
   focusedNextBudget: GraphNodeBudget | null
   overviewNextBudget: GraphNodeBudget | null
-  capabilities: CapabilityState
-  disabledFeatures: string[]
-  enabledFeatures: string[]
-  retryCapabilities: () => void
   merge: ReturnType<typeof useMergedGraph>
   onClearProjectFilter: () => void
   onShowHiddenTypes: () => void
@@ -379,31 +371,6 @@ export function InViewStatus({
         )
       })()}
       <dl className="mt-1 space-y-0.5 text-[10px] leading-relaxed text-muted-dark">
-        {capabilities.status === 'unknown' ? (
-          <div className="flex gap-1">
-            <dt className="shrink-0 font-medium text-ink-soft">Capabilities</dt>
-            <dd>
-              Optional features status unknown.{' '}
-              <button type="button" className="font-medium underline" onClick={retryCapabilities}>
-                Retry discovery
-              </button>
-            </dd>
-          </div>
-        ) : capabilities.status === 'ready' ? (
-          <div className="flex gap-1">
-            <dt className="shrink-0 font-medium text-ink-soft">Capabilities</dt>
-            <dd>
-              {disabledFeatures.length > 0 ? (
-                <>
-                  Capabilities unavailable: {disabledFeatures.join(', ')}. Enabled:{' '}
-                  {enabledFeatures.length > 0 ? enabledFeatures.join(', ') : 'none'}.
-                </>
-              ) : (
-                <>Capabilities enabled: {enabledFeatures.join(', ')} · none unavailable.</>
-              )}
-            </dd>
-          </div>
-        ) : null}
         {!isFocused && ov.hasMore && (
           <div className="flex gap-1">
             <dt className="shrink-0 font-medium text-ink-soft">More memories</dt>

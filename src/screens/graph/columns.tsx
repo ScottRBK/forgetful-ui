@@ -426,9 +426,6 @@ export function RightColumn({
   browseNotice,
   focusedToggleEdgeGroup,
   capabilities,
-  disabledFeatures,
-  enabledFeatures,
-  retryCapabilities,
   writesAdvertised,
 }: {
   mirrored?: boolean
@@ -438,9 +435,6 @@ export function RightColumn({
   streamOpenEffective?: boolean
   route: GraphRoute
   capabilities: CapabilityState
-  disabledFeatures: string[]
-  enabledFeatures: string[]
-  retryCapabilities: () => void
   writesAdvertised: boolean
   stream: ActivityStreamValue
   merge: ReturnType<typeof useMergedGraph>
@@ -608,10 +602,6 @@ export function RightColumn({
             focusedBudget={focusedBudget}
             focusedNextBudget={focusedNextBudget}
             overviewNextBudget={overviewNextBudget}
-            capabilities={capabilities}
-            disabledFeatures={disabledFeatures}
-            enabledFeatures={enabledFeatures}
-            retryCapabilities={retryCapabilities}
             merge={merge}
             onClearProjectFilter={onClearProjectFilter}
             onShowHiddenTypes={onShowHiddenTypes}

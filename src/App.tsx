@@ -203,6 +203,8 @@ export default function App() {
   const sidebar = (
     <Sidebar
       route={route}
+      capabilities={capabilities.state}
+      onRetryCapabilities={capabilities.retry}
       writesAdvertised={writesAdvertised}
       sessionsEnabled={featureState(capabilities.state, 'sessions') === 'enabled'}
       railSide={railSide}

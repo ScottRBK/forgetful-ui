@@ -1,8 +1,8 @@
 import { type ReactElement, useEffect, useState } from 'react'
+import { type CapabilityState, featureState } from '../hooks/useCapabilities'
 import { useWriteGate } from '../hooks/useWriteMode'
 import type { AppRoute } from '../router'
 import {
-  AlertIcon,
   ArrowLeftIcon,
   ArrowRightIcon,
   CodeIcon,
@@ -33,6 +33,8 @@ interface SidebarProps {
   route: AppRoute
   writesAdvertised: boolean
   sessionsEnabled: boolean
+  capabilities: CapabilityState
+  onRetryCapabilities: () => void
   onToggleType: (type: SidebarPanelType) => void
   railSide: 'left' | 'right'
   onToggleRailSide: () => void
@@ -106,11 +108,40 @@ export function Sidebar({
   route,
   writesAdvertised,
   sessionsEnabled,
+  capabilities,
+  onRetryCapabilities,
   onToggleType,
   railSide,
   onToggleRailSide,
 }: SidebarProps) {
   const gate = useWriteGate(writesAdvertised)
+  const capabilityRows: { label: string; state: string; tone: string }[] = (
+    [
+      ['Planning', 'planning'],
+      ['Skills', 'skills'],
+      ['Files', 'files'],
+      ['Activity stream', 'activity'],
+    ] as const
+  ).map(([label, key]) => {
+    const state = featureState(capabilities, key)
+    return {
+      label,
+      state:
+        state === 'enabled'
+          ? 'On'
+          : state === 'disabled'
+            ? 'Off'
+            : state === 'unknown'
+              ? 'Unknown'
+              : '…',
+      tone:
+        state === 'enabled'
+          ? 'bg-teal-300'
+          : state === 'disabled'
+            ? 'bg-slate-500'
+            : 'bg-amber-300',
+    }
+  })
   // Collapsed navigation is an icon rail at a remembered width: the choice
   // is kept in this browser so the next visit reopens at the same width.
   const [collapsed, setCollapsed] = useState(readNavCollapsed)
@@ -255,75 +286,84 @@ export function Sidebar({
         }`}
       >
         {collapsed ? (
-          gate.allowed ? (
-            <button
-              type="button"
-              className="notice-warn w-full justify-center"
-              onClick={() => gate.setAllowed(false)}
-              aria-label="Turn off write mode"
-              title="Write mode is on — turn off"
-            >
-              <AlertIcon className="h-3.5 w-3.5" />
-              <span className="sr-only">Write mode is on. Turn off write mode</span>
-            </button>
-          ) : gate.serverAllows ? (
-            <button
-              type="button"
-              className="btn-compact w-full"
-              onClick={() => gate.setAllowed(true)}
-              aria-label="Turn on write mode"
-              title="Read-only in this browser — turn on"
-            >
-              Off
-            </button>
-          ) : (
-            <p
-              className="text-center text-[9px] uppercase tracking-wide text-sidebar-muted"
-              title="Read-only preview. Nothing is written."
-            >
-              Preview
-            </p>
-          )
+          <div
+            className="flex flex-col items-center gap-2"
+            aria-label={`Capabilities: ${capabilityRows.map((r) => `${r.label} ${r.state}`).join(', ')}, Write mode ${gate.serverAllows ? (gate.allowed ? 'on' : 'off') : 'unavailable'}`}
+          >
+            {capabilityRows.map((row) => (
+              <span
+                key={row.label}
+                className={`h-2 w-2 rounded-full ${row.tone}`}
+                title={`${row.label}: ${row.state}`}
+              />
+            ))}
+            {gate.serverAllows ? (
+              <button
+                type="button"
+                className={`h-2.5 w-2.5 rounded-full ${gate.allowed ? 'bg-amber-300' : 'bg-slate-500'}`}
+                onClick={() => gate.setAllowed(!gate.allowed)}
+                aria-label={gate.allowed ? 'Turn off write mode' : 'Turn on write mode'}
+                aria-pressed={gate.allowed}
+                title={gate.allowed ? 'Write mode is on — turn off' : 'Write mode is off — turn on'}
+              />
+            ) : (
+              <span className="h-2 w-2 rounded-full bg-slate-600" title="Write mode unavailable" />
+            )}
+          </div>
         ) : (
-          <div className="mt-3">
-            {gate.allowed ? (
-              <div className="notice-warn" role="status">
-                <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <div className="flex-1">
-                  <p className="text-[11px] leading-relaxed">
-                    Write mode is on. Saving changes alters the connected knowledge base. Edits,
-                    archives and links are sent to the connected instance.
-                  </p>
+          <div>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-sidebar-muted">
+              Capabilities
+            </p>
+            <ul className="mt-2 space-y-1.5">
+              {capabilityRows.map((row) => (
+                <li key={row.label} className="flex items-center gap-2 text-[11px]">
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${row.tone}`} />
+                  <span className="flex-1 text-slate-300">{row.label}</span>
+                  <span className="text-sidebar-muted">{row.state}</span>
+                </li>
+              ))}
+              <li className="flex items-center gap-2 text-[11px]">
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                    !gate.serverAllows
+                      ? 'bg-slate-600'
+                      : gate.allowed
+                        ? 'bg-amber-300'
+                        : 'bg-slate-500'
+                  }`}
+                />
+                <span className="flex-1 text-slate-300">Write mode</span>
+                {gate.serverAllows ? (
                   <button
                     type="button"
-                    className="btn-compact mt-2"
-                    onClick={() => gate.setAllowed(false)}
+                    className="btn-compact"
+                    onClick={() => gate.setAllowed(!gate.allowed)}
+                    aria-pressed={gate.allowed}
+                    aria-label={gate.allowed ? 'Turn off write mode' : 'Turn on write mode'}
                   >
-                    Turn off
+                    {gate.allowed ? 'Turn off' : 'Turn on'}
                   </button>
-                </div>
-              </div>
-            ) : gate.serverAllows ? (
-              <>
-                <p className="text-[11px] font-medium text-slate-300">Read-only in this browser</p>
-                <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
-                  This instance allows writes, and this browser has them switched off.
-                </p>
-                <button
-                  type="button"
-                  className="btn-compact mt-2"
-                  onClick={() => gate.setAllowed(true)}
-                >
-                  Turn on
-                </button>
-              </>
-            ) : (
-              <>
-                <p className="text-[11px] font-medium text-slate-300">Read-only preview</p>
-                <p className="mt-1 text-[10px] leading-relaxed text-sidebar-muted">
-                  Browse and inspect records. Nothing is written.
-                </p>
-              </>
+                ) : (
+                  <span className="text-sidebar-muted">Unavailable</span>
+                )}
+              </li>
+            </ul>
+            {gate.allowed && (
+              <p className="sr-only">
+                Write mode is on. Saving changes alters the connected knowledge base. Edits,
+                archives and links are sent to the connected instance.
+              </p>
+            )}
+            {!gate.serverAllows && capabilities.status === 'ready' && (
+              <p className="mt-2 text-[10px] leading-relaxed text-sidebar-muted">
+                Read-only preview. Nothing is written.
+              </p>
+            )}
+            {capabilities.status === 'unknown' && (
+              <button type="button" className="btn-compact mt-2" onClick={onRetryCapabilities}>
+                Retry discovery
+              </button>
             )}
           </div>
         )}

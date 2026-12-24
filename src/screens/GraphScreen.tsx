@@ -356,9 +356,6 @@ function GraphShellOverview({
   const disabledFeatures = gatedFeatureLabels
     .filter(([, key]) => featureState(capabilities, key) === 'disabled')
     .map(([label]) => label)
-  const enabledFeatures = gatedFeatureLabels
-    .filter(([, key]) => featureState(capabilities, key) === 'enabled')
-    .map(([label]) => label)
   const clearProjectFilter = useCallback(() => {
     if (isFocused) {
       navigate(graphRouteHref(route, { projectId: null }))
@@ -715,9 +712,6 @@ function GraphShellOverview({
             setLayout={setLayout}
             route={route}
             capabilities={capabilities}
-            disabledFeatures={disabledFeatures}
-            enabledFeatures={enabledFeatures}
-            retryCapabilities={retryCapabilities}
             writesAdvertised={writesAdvertised}
             stream={stream}
             merge={merge}
