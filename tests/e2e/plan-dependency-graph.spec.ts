@@ -143,11 +143,13 @@ test('plan dependency graph toggles, renders DAG edges, and stays GET-only', asy
   await installPlanningRoutes(page)
 
   await page.goto('/#/plans/55?view=deps')
+  await page.getByRole('button', { name: 'Open task board' }).click()
   await expect(page.locator('[data-plan-deps-graph]')).toBeVisible()
   await expect(page.getByRole('region', { name: 'Plan task dependency graph' })).toBeVisible()
   await expect(page.locator('[data-edge-from="65"][data-edge-to="66"]')).toHaveCount(1)
   await expect(page.locator('[data-edge-from="66"][data-edge-to="67"]')).toHaveCount(1)
 
+  console.log('STEP4')
   await clickDepsNode(page, 66)
   await expect(page.getByRole('heading', { name: 'Middle task' })).toBeVisible()
 
@@ -168,8 +170,11 @@ test('narrow viewport reveals dependency graph after toggle from task detail', a
   await expect(page.locator('[data-plan-deps-graph]')).toBeHidden()
 
   await page.getByRole('button', { name: 'Back to plan' }).click()
+  // The deps view is chosen from the plan detail header while focussed;
+  // the board then opens on the canvas already in that view.
   await page.getByRole('link', { name: 'Dependencies' }).click()
   await expect(page).toHaveURL(/planView=deps/)
+  await page.getByRole('button', { name: 'Open task board' }).click()
   await expect(page.locator('[data-plan-deps-graph]')).toBeVisible()
 
   await clickDepsNode(page, 66)
@@ -178,8 +183,7 @@ test('narrow viewport reveals dependency graph after toggle from task detail', a
 })
 
 async function detailBackToDeps(page: import('@playwright/test').Page) {
-  const detail = page.locator('[data-task-detail]')
-  await detail.getByRole('button', { name: 'Back to plan' }).click()
+  await page.getByRole('button', { name: 'Back to plan' }).click()
   await expect(page.locator('[data-plan-deps-graph]')).toBeVisible()
 }
 
@@ -187,6 +191,7 @@ test('dependency node links are exposed to assistive tech with aria-current', as
   await installPlanningRoutes(page)
   await page.goto('/#/plans/55?view=deps&task=66')
   await page.getByRole('button', { name: 'Back to plan' }).click()
+  await page.getByRole('button', { name: 'Open task board' }).click()
   const selected = page.locator('[data-task-graph-id="66"]')
   await expect(selected).toHaveAttribute('aria-current', 'location')
   await expect(

@@ -402,7 +402,7 @@ test('reveals a selected memory detail on a narrow screen and keeps back usable'
   await detailHeading.scrollIntoViewIfNeeded()
   await expect(detailHeading).toBeInViewport({ ratio: 1 })
 
-  await page.getByRole('button', { name: 'Close Node detail panel' }).click()
+  await page.getByRole('button', { name: /^(Back to|Close detail)/ }).click()
   // Closing the detail restores the remembered memories browser.
   await expect(page.getByRole('link', { name: rows[0]?.title })).toBeVisible()
   await expect(detailHeading).toHaveCount(0)
@@ -454,7 +454,7 @@ test('focuses a successful detail after a previous missing record', async ({ pag
   await expect(page.getByText('Node not found')).toBeVisible()
   await expect(page.getByText(/selected record is unavailable/)).toBeVisible()
 
-  await page.getByRole('button', { name: 'Close Node detail panel' }).click()
+  await page.getByRole('button', { name: /^(Back to|Close detail)/ }).click()
   // Closing the detail restores the browser; select the good record.
   await page.getByRole('link', { name: target.title, exact: true }).click()
   const targetHeading = page.getByRole('heading', { name: target.title, exact: true })
@@ -484,7 +484,7 @@ test('restores the selected row after browser Back from a lower row', async ({ p
   await targetRow.click()
   await expect(page.getByRole('heading', { name: target.title })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Close Node detail panel' }).click()
+  await page.getByRole('button', { name: /^(Back to|Close detail)/ }).click()
   const restored = page.getByRole('link', { name: target.title })
   await expect(restored).toBeVisible()
   await expect
@@ -881,7 +881,7 @@ test('keeps sortable headers readable at the minimum list width', async ({ page 
   await page.goto('/#/memories')
   await page.getByRole('link', { name: 'Synthetic header row 1', exact: true }).click()
   await expect(page.getByRole('complementary', { name: 'Collections dock' })).toBeVisible()
-  await page.getByRole('button', { name: 'Close Node detail panel' }).click()
+  await page.getByRole('button', { name: /^(Back to|Close detail)/ }).click()
   // Stacked panel layout: there is no resize handle to drive the list
   // to its minimum — the list already sits at panel width.
   await expect(page.locator('[data-resize-handle]')).toBeHidden()
