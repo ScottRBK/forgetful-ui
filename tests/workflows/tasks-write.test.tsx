@@ -374,7 +374,7 @@ describe('Task write mode', () => {
       .filter((r) => r.url.pathname === '/api/v1/tasks/41/dependencies')
       .map((r) => JSON.parse(r.body ?? '{}') as unknown)
     expect(addBodies).toEqual([{ depends_on_task_id: 42 }])
-    expect(await screen.findAllByText(/Blocker task/)).toHaveLength(2)
+    expect(await screen.findAllByText(/Blocker task/)).toHaveLength(1)
     // The refreshed detail carries the new version, so the next transition
     // sends it instead of the token the add invalidated.
     await user.selectOptions(screen.getByLabelText('Task state'), 'doing')

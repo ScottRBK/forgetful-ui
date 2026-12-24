@@ -916,7 +916,8 @@ describe('Write mode', () => {
     await openDetail(fetcher)
 
     expect((await screen.findAllByText(/Linked memory title 12/)).length).toBeGreaterThanOrEqual(1)
-    expect(screen.getByText('#12')).toBeInTheDocument()
+    // Both the read-only linked field and the write link panel render #12.
+    expect(screen.getAllByText('#12')).toHaveLength(2)
     expect(screen.queryByText('Memory #12')).not.toBeInTheDocument()
     expect(
       fetcher.requests.filter((r) => r.url.pathname === '/api/v1/memories/resolve'),
