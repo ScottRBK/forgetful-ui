@@ -286,10 +286,7 @@ export function Sidebar({
         }`}
       >
         {collapsed ? (
-          <div
-            className="flex flex-col items-center gap-2"
-            aria-label={`Capabilities: ${capabilityRows.map((r) => `${r.label} ${r.state}`).join(', ')}, Write mode ${gate.serverAllows ? (gate.allowed ? 'on' : 'off') : 'unavailable'}`}
-          >
+          <div className="flex flex-col items-center gap-2">
             {capabilityRows.map((row) => (
               <span
                 key={row.label}

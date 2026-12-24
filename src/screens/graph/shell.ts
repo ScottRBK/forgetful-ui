@@ -362,7 +362,7 @@ export function useUrlDetailSelection({
       // only when nothing focussed is showing.
       if (route.browser !== null && route.focus === null) setLeftView('browser')
     }
-  }, [resolved.nodeId, route.browser, setSelectedNodeId, clearSelection, setLeftView])
+  }, [resolved.nodeId, route.browser, route.focus, setSelectedNodeId, clearSelection, setLeftView])
   return resolved
 }
 
