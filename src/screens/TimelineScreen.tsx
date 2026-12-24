@@ -99,6 +99,11 @@ function liveRowsAheadOfHistory(
 }
 
 function eventLink(event: TimelineDisplayEvent): { href: string; label: string } | null {
+  // Collection-wide read/query events name no single record (entity_id 0
+  // with a result count in the snapshot): there is nothing to open.
+  if (event.entity_id === 0 && (event.action === 'queried' || event.action === 'read')) {
+    return null
+  }
   switch (event.entity_type) {
     case 'memory':
       return {
@@ -166,6 +171,20 @@ function EventRow({ event }: { event: TimelineDisplayEvent }) {
     asString(event.snapshot?.title) ??
     asString(event.snapshot?.name) ??
     asString(event.snapshot?.filename)
+  // Say what happened for collection-wide read/query events instead of
+  // printing the placeholder id: "queried project list, 87 results".
+  const collectionSummary =
+    event.entity_id === 0 && (event.action === 'queried' || event.action === 'read')
+      ? (() => {
+          const ids = event.snapshot?.result_ids
+          const count =
+            asNumber(event.snapshot?.total_count) ?? (Array.isArray(ids) ? ids.length : null)
+          const collection = event.entity_type.replace(/_/g, ' ')
+          return count === null
+            ? `${event.action} ${collection} list`
+            : `${event.action} ${collection} list, ${count} result${count === 1 ? '' : 's'}`
+        })()
+      : null
   return (
     <li className="border-b border-line last:border-0">
       <details className="group">
@@ -181,7 +200,7 @@ function EventRow({ event }: { event: TimelineDisplayEvent }) {
             aria-hidden="true"
           />
           <span className="text-[11px] font-medium text-ink">
-            {event.action} {event.entity_type} #{event.entity_id}
+            {collectionSummary ?? `${event.action} ${event.entity_type} #${event.entity_id}`}
           </span>
           {title && <span className="min-w-0 flex-1 truncate text-[11px] text-muted">{title}</span>}
           <span className="text-[10px] text-muted">{event.actor ?? 'unknown actor'}</span>
@@ -389,7 +408,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
       <section className="panel-raised overflow-hidden">
         <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5 sm:px-4">
           <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Activity history
+            Activity Stream
           </h2>
           <label htmlFor="timeline-entity-filter" className="sr-only">
             Entity type filter

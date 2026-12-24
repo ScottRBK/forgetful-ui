@@ -198,6 +198,39 @@ describe('Timeline live activity stream', () => {
     await waitFor(() => expect(screen.queryByText(/new live event/)).not.toBeInTheDocument())
   })
 
+  it('renders a collection query event from its snapshot count, not the placeholder id', async () => {
+    window.history.replaceState(null, '', '/#/timeline')
+    installEventSourceMock()
+    installFetchStub([
+      ...connectionRoutes,
+      capabilitiesRoute(true),
+      {
+        match: '/api/v1/activity',
+        handler: () =>
+          jsonResponse({
+            events: [
+              {
+                ...historicalEvent,
+                id: 910,
+                entity_type: 'project',
+                entity_id: 0,
+                action: 'queried',
+                snapshot: { result_ids: [1, 2, 3], total_count: 87 },
+              },
+            ],
+            total: 1,
+            limit: 20,
+            offset: 0,
+          }),
+      },
+    ])
+
+    render(<App />)
+    expect(await screen.findByText('queried project list, 87 results')).toBeInTheDocument()
+    expect(screen.queryByText(/project #0/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open project #0' })).not.toBeInTheDocument()
+  })
+
   it('triggers catch-up GET when a sequence gap is detected on page 1', async () => {
     window.history.replaceState(null, '', '/#/timeline')
     const eventSource = installEventSourceMock()

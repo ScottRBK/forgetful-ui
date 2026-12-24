@@ -2398,7 +2398,7 @@ test('remaining pages remain usable across 390, 1024 and 1440 widths', async ({ 
     { hash: '#/files', heading: 'Files', listTitle: 'Files' },
     { hash: '#/skills', heading: 'Skills', listTitle: 'Skills' },
     { hash: '#/entities', heading: 'Entities', listTitle: 'Entities' },
-    { hash: '#/timeline', heading: 'Timeline', listTitle: 'Activity history' },
+    { hash: '#/timeline', heading: 'Timeline', listTitle: 'Activity Stream' },
   ]
 
   for (const viewport of [
@@ -3313,7 +3313,7 @@ test('timeline displays and filters all five stored action types', async ({ page
   })
   await page.goto('/#/timeline')
   const initialRequest = await initialRequestPromise
-  await expect(page.getByRole('heading', { name: 'Activity history', level: 2 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Activity Stream', level: 2 })).toBeVisible()
   const initialUrl = new URL(initialRequest.url())
   expect(initialUrl.searchParams.get('limit')).toBe('20')
   expect(initialUrl.searchParams.get('offset')).toBe('0')

@@ -269,7 +269,7 @@ test('reads the available remaining pages without mutations', async ({ page }) =
   await expect(page.getByRole('heading', { name: 'Timeline', level: 1 })).toBeVisible({
     timeout: 15_000,
   })
-  await expect(page.getByRole('heading', { name: 'Activity history', level: 2 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Activity Stream', level: 2 })).toBeVisible()
   await expect(
     page
       .getByRole('list', { name: 'Activity events' })
