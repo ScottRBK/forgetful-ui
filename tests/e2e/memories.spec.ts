@@ -252,7 +252,7 @@ test('loads the graph shell from a memories entry instead of a standalone page',
   // The graph is the entry point now: the shell (and its graph code) loads
   // immediately, with the memories panel hosted in the dock.
   await expect(page.getByRole('region', { name: 'Graph canvas' })).toBeVisible()
-  expect(requests.some((url) => url.includes('/api/v1/graph'))).toBe(true)
+  await expect.poll(() => requests.some((url) => url.includes('/api/v1/graph'))).toBe(true)
   const memoriesToggle = page.getByRole('button', { name: 'Toggle Memories panel' })
   if ((await memoriesToggle.getAttribute('aria-pressed')) !== 'true') {
     await memoriesToggle.click()
@@ -739,7 +739,7 @@ test('preserves sort and filter context through Graph and back', async ({ page }
   expect(hashQuery().has('memory')).toBe(false)
   await expectFilterContext()
   // The overview must render from a real fixture, not an error state.
-  await expect(page.getByText(/Memories: 1 of 1/)).toBeVisible()
+  await expect(page.getByText(/^[\d,]+ nodes$/)).toBeVisible()
 
   const listsBeforeSecondReturn = listRequestCount()
   await page.getByRole('button', { name: 'Toggle Memories panel' }).click()

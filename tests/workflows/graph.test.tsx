@@ -585,7 +585,9 @@ describe('Graph overview route', () => {
     const graphRequests = fetchStub.requests.filter(
       (request) => request.url.pathname === '/api/v1/graph',
     )
+    // Compact probe (limit=1) first, then the paginated walk on this stub.
     expect(graphRequests.map((request) => request.url.searchParams.get('offset'))).toEqual([
+      '0',
       '0',
       '1',
     ])

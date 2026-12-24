@@ -478,7 +478,37 @@ describe('status strip honesty', () => {
   it('shows loading instead of zero counts before the first load lands', async () => {
     const gate = deferred<Response>()
     window.history.replaceState(null, '', '/#/graph')
-    installFetchStub([...commonRoutes(), { match: '/api/v1/graph', handler: () => gate.promise }])
+    installFetchStub([
+      ...commonRoutes(),
+      {
+        match: '/api/v1/graph',
+        handler: async () => {
+          await gate.promise
+          return jsonResponse({
+            nodes: [
+              { id: 'memory_1', type: 'memory', label: 'Memory 1', data: { id: 1, importance: 5 } },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          })
+        },
+      },
+    ])
     render(<App />)
     // No zero counts while loading: no node total beside the budget
     // and no workspace status line at all.

@@ -110,8 +110,8 @@ test('timeline live stream is GET-only and updates the UI', async ({ page }) => 
   const { nonGet } = await installTimelineLiveApi(page)
 
   await page.goto('/#/timeline')
-  await expect(page.getByRole('heading', { name: 'Activity history' })).toBeVisible()
-  const streamBadge = page.getByRole('button', { name: /Connection state:/ })
+  await expect(page.getByRole('heading', { name: 'Activity Stream' })).toBeVisible()
+  const streamBadge = page.getByRole('button', { name: /Stream state:/ })
   await expect(streamBadge).toHaveText(/Connected|Connecting|Reconnecting/, { timeout: 10_000 })
   await expect(page.getByText('created memory #902')).toBeVisible({ timeout: 10_000 })
   await expect(page.getByText('updated memory #901')).toBeVisible()
