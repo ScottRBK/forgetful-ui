@@ -21,7 +21,6 @@ import { useFocusedGraph, useOverviewGraph } from './graph/data'
 import { ActivityStreamProvider, useMergedGraph, useNodeDetail } from './graph/patching'
 import {
   selectedPlanTaskFor,
-  useBackAffordance,
   useBrowserSelect,
   useCanvasSelection,
   useCloseDetail,
@@ -440,16 +439,6 @@ function GraphShellOverview({
   }, [handleBackToPlan, stagedPlanId])
   exitStageRef.current = exitStage
 
-  const backAffordance = useBackAffordance({
-    effectiveNode,
-    route,
-    browseCollection,
-    leftView,
-    detailVisible,
-    planContextTask,
-    onBackToPlan: handleBackToPlan,
-    onCloseDetail: closeDetail,
-  })
   const scopedProjectId = route.projectId ?? (focus?.type === 'project' ? focus.id : null)
   const selectedPlanTask = selectedPlanTaskFor(route, effectiveNode)
   const toggleStreamPanel = useCallback(() => {
@@ -644,7 +633,6 @@ function GraphShellOverview({
             connection={connection}
             onToggleStream={handleStreamControlClick}
             onToggleStreamPanel={toggleStreamPanel}
-            backAffordance={backAffordance}
             effectiveStreamOpen={effectiveStreamOpen}
             effectiveInViewOpen={showInView}
             sheetCovering={isMobile && (leftSurfaceVisible || effectiveStreamOpen || showInView)}

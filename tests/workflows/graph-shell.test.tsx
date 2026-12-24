@@ -339,6 +339,27 @@ describe('canvas-first shell (overview)', () => {
     expect(await screen.findByTestId('graph-canvas')).toBeInTheDocument()
   })
 
+  it('returns from a memory detail to the memories browser via its header back control', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/#/graph?browser=memories')
+    installFetchStub(shellRoutes())
+    render(<App />)
+    await user.click(
+      await screen.findByRole('link', { name: 'Synthetic memory 1' }),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
+    ).toBeInTheDocument()
+    // The canvas strip carries no back icon; the detail surface owns
+    // the return to its browser.
+    expect(screen.queryByRole('button', { name: 'Back to plan' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back to Memories' }))
+    expect(await screen.findByRole('link', { name: 'Synthetic memory 1' })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('heading', { name: 'Synthetic memory 1' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('hosts the projects panel from a project deep link', async () => {
     window.history.replaceState(null, '', '/#/graph?node=project_3&browser=projects')
     installFetchStub(shellRoutes())

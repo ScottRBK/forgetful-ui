@@ -222,17 +222,9 @@ export function PlanDetailPanel({
                 Enter stage
               </button>
             ) : null}
-            {sheetLayout && (
-              <button
-                type="button"
-                className="btn-secondary"
-                aria-label="Back to plans browser"
-                title="Back to plans browser"
-                onClick={onClose}
-              >
-                <ArrowLeftIcon className="h-3.5 w-3.5" />
-              </button>
-            )}
+            <button type="button" className="btn-secondary" onClick={onClose}>
+              <ArrowLeftIcon className="h-3.5 w-3.5" /> Back to plans browser
+            </button>
           </div>
           {plan.state.status === 'error' && (
             <ErrorPanel
@@ -326,7 +318,6 @@ export function TaskDetailPanel({
   onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
   focusHref?: string | null
 }) {
-  const sheetLayout = useSheetLayout()
   const task = useApiData(`task-detail-${taskId}-0`, (signal) => getTask(taskId, signal), canRead)
   const loadedPlanId = task.state.status === 'ready' ? task.state.data.plan_id : null
   // "Open this task in its plan" re-hints the panel to the task's own
@@ -378,15 +369,13 @@ export function TaskDetailPanel({
         >
           Task
         </span>
-        {sheetLayout && planId !== null && (
+        {planId !== null && (
           <button
             type="button"
             className="btn-compact"
-            aria-label="Back to plan"
-            title="Back to plan"
             onClick={() => onBackToPlan(planId, taskId)}
           >
-            <ArrowLeftIcon className="h-3.5 w-3.5" />
+            <ArrowLeftIcon className="h-3.5 w-3.5" /> Back to plan
           </button>
         )}
         <button type="button" className="btn-compact" onClick={retry}>

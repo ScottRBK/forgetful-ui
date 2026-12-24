@@ -39,7 +39,6 @@ import {
   graphRouteHref,
   OPTIONAL_GRAPH_TYPES,
   useMobileLayout,
-  useSheetLayout,
 } from './state'
 
 export function GraphControlCluster({
@@ -418,7 +417,6 @@ export function BoardTopControls({
   onToggleTheme,
   nodeTotal,
   edgeCount,
-  backAffordance,
 }: {
   isFocused: boolean
   focus: GraphFocus | null
@@ -434,9 +432,7 @@ export function BoardTopControls({
   onToggleTheme?: () => void
   nodeTotal?: number
   edgeCount?: number
-  backAffordance?: { label: string; onBack: () => void } | null
 }) {
-  const sheetLayout = useSheetLayout()
   const narrow = useMobileLayout()
   const belowWide = useViewportBelow(1600)
   const depthInRow1 = !narrow && !sheetLayout && !belowWide
@@ -481,7 +477,7 @@ export function BoardTopControls({
     'flex items-center gap-2 rounded px-2 py-1.5 text-left text-[11px] font-medium whitespace-nowrap text-ink-soft hover:bg-surface-raised/60 hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300'
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 top-0 ${backAffordance && !sheetLayout ? 'z-20 ' : 'z-10 '}flex flex-wrap items-start gap-x-3 gap-y-1 px-3 pt-2`}
+      className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-x-3 gap-y-1 px-3 pt-2"
     >
       <div className="flex min-w-0 basis-full flex-nowrap items-center gap-x-3 min-[1280px]:basis-auto">
         {isFocused && focus !== null ? (
@@ -531,17 +527,6 @@ export function BoardTopControls({
             >
               <ResetIcon className="h-3.5 w-3.5" />
             </button>
-            {backAffordance && !sheetLayout ? (
-              <button
-                type="button"
-                className={BOARD_ICON_BTN}
-                aria-label={backAffordance.label}
-                title={backAffordance.label}
-                onClick={backAffordance.onBack}
-              >
-                <ArrowLeftIcon className="h-3.5 w-3.5" />
-              </button>
-            ) : null}
             <button
               type="button"
               className={BOARD_ICON_BTN}
@@ -655,20 +640,6 @@ export function BoardTopControls({
                 >
                   <ResetIcon className="h-3.5 w-3.5" /> Reset layout
                 </button>
-                {backAffordance && !sheetLayout ? (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className={menuItemClass}
-                    aria-label={backAffordance.label}
-                    onClick={() => {
-                      backAffordance.onBack()
-                      setMenuOpen(false)
-                    }}
-                  >
-                    <ArrowLeftIcon className="h-3.5 w-3.5" /> {backAffordance.label}
-                  </button>
-                ) : null}
                 <button
                   type="button"
                   role="menuitem"

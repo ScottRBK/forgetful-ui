@@ -212,6 +212,17 @@ export function LeftColumn({
           title={detailTitle}
           heading
           onClose={onCloseDetail}
+          actions={
+            richTaskId === null && richPlanId === null && browseCollection !== '' ? (
+              <button
+                type="button"
+                className="text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
+                onClick={onCloseDetail}
+              >
+                Back to {BROWSER_COLLECTION_LABELS[browseCollection]}
+              </button>
+            ) : undefined
+          }
           className="min-h-0 flex-1"
         >
           {sessionDetailActive && route.browserId !== null ? (

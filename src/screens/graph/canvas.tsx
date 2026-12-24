@@ -612,7 +612,6 @@ export function GraphBoardSection({
   connection,
   onToggleStream,
   onToggleStreamPanel,
-  backAffordance,
   effectiveStreamOpen,
   effectiveInViewOpen,
   sheetCovering,
@@ -658,7 +657,6 @@ export function GraphBoardSection({
   connection: ConnectionState
   onToggleStream: () => void
   onToggleStreamPanel: () => void
-  backAffordance?: { label: string; onBack: () => void } | null
   effectiveStreamOpen?: boolean
   effectiveInViewOpen?: boolean
   sheetCovering?: boolean
@@ -695,7 +693,6 @@ export function GraphBoardSection({
           refreshGraphData={refreshGraphData}
           theme={theme}
           onToggleTheme={onToggleTheme}
-          backAffordance={backAffordance}
           nodeTotal={
             isFocused
               ? fg.graphState.status === 'ready'

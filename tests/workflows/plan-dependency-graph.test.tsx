@@ -615,6 +615,18 @@ describe('a task can always reach its plan (B4 item one)', () => {
     expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
   })
 
+  it('from the plan detail: back returns to the plans browser', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=plans&types=memory,project,plan,task')
+    installGraphPlanningStub()
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('link', { name: /Dependency plan/ }))
+    expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Back to plans browser' }))
+    expect(await screen.findByRole('link', { name: /Dependency plan/ })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Dependency plan' })).not.toBeInTheDocument()
+  })
+
   it('from the canvas list selection: a task reaches its plan via the record plan_id', async () => {
     window.history.replaceState(null, '', '/#/graph?types=memory,project,plan,task')
     installGraphPlanningStub()
@@ -661,6 +673,7 @@ describe('a task can always reach its plan (B4 item one)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Exit stage' }))
     expect(stageEl()).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
     expect(nodesBefore).toBeInTheDocument()
     expect(document.querySelector('div[class*="invisible"]')).toBeNull()
   })
