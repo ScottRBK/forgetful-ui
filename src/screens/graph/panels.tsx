@@ -31,7 +31,7 @@ import PlansScreen from '../PlansScreen'
 import ProjectsScreen from '../ProjectsScreen'
 import SessionsScreen from '../SessionsScreen'
 import SkillsScreen from '../SkillsScreen'
-import { FilterCheckbox } from './clusters'
+import { FILTER_COUNT_CLASS, FilterCheckbox } from './clusters'
 import type { BrowserCollection } from './columns'
 import { SearchPanel } from './searchPanel'
 import {
@@ -215,21 +215,22 @@ export function EdgeGroupFilter({
       <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
         Connection groups
       </legend>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div className="mt-1 grid gap-y-1.5">
         {EDGE_GROUP_ORDER.map((id) => {
           const group = EDGE_GROUP_STYLES[id]
           const count = counts?.get(id) ?? 0
           return (
             <FilterCheckbox
               key={id}
+              grid
               checked={!hidden.includes(id)}
               title={group.summary}
               onChange={(checked) => onToggle(id, checked)}
               ariaLabel={`Show ${group.label} connections`}
             >
               <EdgeGroupSwatch group={group} />
-              {group.label}
-              {count > 0 && <span className="text-[10px] text-muted">· {count}</span>}
+              <span className="truncate">{group.label}</span>
+              {count > 0 && <span className={FILTER_COUNT_CLASS}>· {count}</span>}
             </FilterCheckbox>
           )
         })}

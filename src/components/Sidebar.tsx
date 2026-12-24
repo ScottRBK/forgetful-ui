@@ -10,6 +10,8 @@ import {
   EntitiesIcon,
   FilesIcon,
   MemoriesIcon,
+  PanelLeftIcon,
+  PanelRightIcon,
   PlansIcon,
   ProjectsIcon,
   SessionsIcon,
@@ -149,7 +151,7 @@ export function Sidebar({
     <aside
       className={`
         shrink-0 bg-sidebar md:flex md:h-full md:min-h-0 md:flex-col
-        ${atRight ? 'md:border-l' : 'md:border-r'}
+        ${atRight ? 'order-first md:order-none md:border-l' : 'md:border-r'}
         md:border-sidebar-line ${collapsed ? 'md:w-[68px]' : 'md:w-[232px]'}
       `}
     >
@@ -204,9 +206,9 @@ export function Sidebar({
             `}
           >
             {atRight ? (
-              <ArrowLeftIcon className="h-4 w-4" />
+              <PanelLeftIcon className="h-4 w-4" />
             ) : (
-              <ArrowRightIcon className="h-4 w-4" />
+              <PanelRightIcon className="h-4 w-4" />
             )}
           </button>
         </div>

@@ -375,6 +375,7 @@ export function RightColumn({
   layout,
   setLayout,
   showInView,
+  streamOpenEffective,
   route,
   stream,
   merge,
@@ -395,14 +396,19 @@ export function RightColumn({
   browseNotice,
   focusedToggleEdgeGroup,
   capabilities,
+  disabledFeatures,
+  retryCapabilities,
   writesAdvertised,
 }: {
   mirrored?: boolean
   layout: GraphLayoutState
   setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
   showInView: boolean
+  streamOpenEffective?: boolean
   route: GraphRoute
   capabilities: CapabilityState
+  disabledFeatures: string[]
+  retryCapabilities: () => void
   writesAdvertised: boolean
   stream: ActivityStreamValue
   merge: ReturnType<typeof useMergedGraph>
@@ -443,7 +449,7 @@ export function RightColumn({
     const observer = new ResizeObserver(measure)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [layout.streamOpen])
+  }, [layout.streamOpen, streamOpenEffective])
   return (
     <aside
       id="status-column"
@@ -451,7 +457,7 @@ export function RightColumn({
       className={`absolute inset-y-0 z-30 flex min-h-0 shrink-0 flex-col border-line-dark bg-surface min-[1280px]:relative min-[1280px]:inset-y-auto ${mirrored ? 'left-0 border-r min-[1280px]:left-auto' : 'right-0 border-l min-[1280px]:right-auto'}`}
       style={{ width: isMobile ? '100vw' : `min(${layout.rightWidth}px, 88vw)` }}
     >
-      {layout.streamOpen && (
+      {(streamOpenEffective ?? layout.streamOpen) && (
         <PanelShell
           id="activity-stream-panel"
           title="Activity Stream"
@@ -570,7 +576,9 @@ export function RightColumn({
             focusedBudget={focusedBudget}
             focusedNextBudget={focusedNextBudget}
             overviewNextBudget={overviewNextBudget}
-            connection={connection}
+            capabilities={capabilities}
+            disabledFeatures={disabledFeatures}
+            retryCapabilities={retryCapabilities}
             merge={merge}
             onClearProjectFilter={onClearProjectFilter}
             onShowHiddenTypes={onShowHiddenTypes}

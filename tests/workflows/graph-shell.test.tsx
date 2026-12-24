@@ -1059,8 +1059,9 @@ describe('in-view status panel', () => {
     render(<App />)
     await screen.findByRole('region', { name: 'Graph canvas' })
     const panel = await screen.findByRole('region', { name: 'In this view' })
-    expect(within(panel).getByText('Connection')).toBeInTheDocument()
-    expect(within(panel).getByText('Connected')).toBeInTheDocument()
+    // Connection state lives only on the stream badge, not as a panel row.
+    expect(within(panel).queryByText('Connection', { exact: true })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Stream state:/ })).toBeInTheDocument()
     // Budget and hidden-type/group state are read off their controls,
     // so the panel no longer repeats them as default/none rows.
     expect(within(panel).queryByText('Node budget')).not.toBeInTheDocument()
@@ -1070,6 +1071,69 @@ describe('in-view status panel', () => {
     // controls, so the panel carries no status sentence at all here.
     expect(screen.queryByText(/Workspace status:/)).not.toBeInTheDocument()
   }, 15000)
+})
+
+describe('capability discovery row', () => {
+  it('shows an unknown-discovery row with retry in the in-view panel, and clears on retry', async () => {
+    const user = userEvent.setup()
+    let attempts = 0
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub([
+      {
+        match: '/.well-known',
+        handler: () => {
+          attempts += 1
+          return attempts === 1
+            ? jsonResponse({ error: 'discovery down' }, 500)
+            : jsonResponse({
+                schema_version: 1,
+                capabilities: {
+                  planning: true,
+                  skills: true,
+                  files: true,
+                  activity_stream: false,
+                  rest_writes: false,
+                  sessions: false,
+                },
+              })
+        },
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    const panel = await screen.findByRole('region', { name: 'In this view' })
+    expect(await within(panel).findByText(/Optional features status unknown/)).toBeInTheDocument()
+    await user.click(within(panel).getByRole('button', { name: 'Retry status' }))
+    await waitFor(() =>
+      expect(within(panel).queryByText(/Optional features status unknown/)).not.toBeInTheDocument(),
+    )
+  })
+
+  it('lists explicitly disabled features in the panel without a retry', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub([
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: {
+              planning: false,
+              skills: true,
+              files: true,
+              activity_stream: false,
+              rest_writes: false,
+              sessions: false,
+            },
+          }),
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    const panel = await screen.findByRole('region', { name: 'In this view' })
+    expect(await within(panel).findByText(/Unavailable here: Planning/)).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: 'Retry status' })).not.toBeInTheDocument()
+  })
 })
 
 describe('reset does not strand selection', () => {
@@ -1098,4 +1162,20 @@ describe('reset does not strand selection', () => {
       await screen.findByRole('complementary', { name: 'Collections dock' }),
     ).toBeInTheDocument()
   }, 15000)
+})
+
+describe('rail pin control', () => {
+  it('uses panel placement iconography distinct from the collapse chevrons', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(shellRoutes())
+    render(<App />)
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    const pin = screen.getByRole('button', { name: 'Pin navigation to right edge' })
+    const collapse = screen.getByRole('button', { name: 'Collapse navigation' })
+    // Pinning reads as side placement (a panel rectangle), collapsing
+    // reads as direction of travel (a chevron): the glyphs must differ.
+    expect(pin.querySelector('rect')).not.toBeNull()
+    expect(collapse.querySelector('rect')).toBeNull()
+    expect(pin.getAttribute('title')).toContain('right edge')
+  })
 })

@@ -41,6 +41,7 @@ import {
   serializeGraphLayout,
   useActivityStreamValue,
   useInspectorFocusReturn,
+  useMobileLayout,
   useSheetLayout,
 } from './graph/state'
 
@@ -92,6 +93,32 @@ function GraphShellOverview({
   // open at a time) so the canvas keeps the full width minus the
   // rail; at desktop widths they push as before.
   const sheetLayout = useSheetLayout()
+  const isMobile = useMobileLayout()
+  // Phone widths paint the graph first: sheets persisted open from a
+  // desktop session stay closed until the user opens them in this
+  // session (render-level only; persisted state is untouched, and a
+  // deep link carrying browser/focus/stream intent still opens).
+  const [mobileOpened, setMobileOpened] = useState({ inView: false, left: false, stream: false })
+  const prevPanelStateRef = useRef({
+    inView: layout.inViewOpen,
+    left: layout.leftOpen,
+    stream: layout.streamOpen,
+  })
+  useEffect(() => {
+    const prev = prevPanelStateRef.current
+    const opened: { inView?: boolean; left?: boolean; stream?: boolean } = {}
+    if (!prev.inView && layout.inViewOpen) opened.inView = true
+    if (!prev.left && layout.leftOpen) opened.left = true
+    if (!prev.stream && layout.streamOpen) opened.stream = true
+    if (opened.inView !== undefined || opened.left !== undefined || opened.stream !== undefined) {
+      setMobileOpened((current) => ({ ...current, ...opened }))
+    }
+    prevPanelStateRef.current = {
+      inView: layout.inViewOpen,
+      left: layout.leftOpen,
+      stream: layout.streamOpen,
+    }
+  }, [layout.inViewOpen, layout.leftOpen, layout.streamOpen])
   const inspectorDismissedRef = useRef(false)
   const captureRef = useRef<() => void>(() => undefined)
   const { selectedNodeId, setSelectedNodeId, clearSelection, selectNode } = useCanvasSelection({
@@ -102,6 +129,11 @@ function GraphShellOverview({
     setLeftView,
     setLayout,
   })
+  useEffect(() => {
+    if (isMobile && selectedNodeId !== null) {
+      setMobileOpened((current) => (current.left ? current : { ...current, left: true }))
+    }
+  }, [isMobile, selectedNodeId])
   const closeRightSheet = useCallback(() => {
     setLayout((current) => ({ ...current, streamOpen: false }))
   }, [])
@@ -227,12 +259,18 @@ function GraphShellOverview({
   }, [effectiveNode, route.focus])
   const inspectorVisible = effectiveNode !== null || focusFallbackNode !== null
   const detailVisible = sessionInspectorActive || inspectorVisible
+  const mobileLeftAllowed =
+    !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
   const leftSurfaceVisible =
     layout.leftOpen &&
+    mobileLeftAllowed &&
     ((leftView === 'browser' && browseCollection !== '') ||
       (leftView === 'detail' && detailVisible) ||
       (leftView === 'detail' && !detailVisible && browseCollection !== ''))
-  const showInView = layout.inViewOpen && !(sheetLayout && leftSurfaceVisible)
+  const showInView =
+    layout.inViewOpen && (!isMobile || mobileOpened.inView) && !(sheetLayout && leftSurfaceVisible)
+  const effectiveStreamOpen =
+    layout.streamOpen && (!isMobile || mobileOpened.stream || route.streamOpen)
   const detailTitle = sessionInspectorActive
     ? 'Session detail'
     : effectiveNode?.type === 'task' || (effectiveNode === null && route.focus?.type === 'task')
@@ -393,14 +431,15 @@ function GraphShellOverview({
   const scopedProjectId = route.projectId ?? (focus?.type === 'project' ? focus.id : null)
   const selectedPlanTask = selectedPlanTaskFor(route, effectiveNode)
   const toggleStreamPanel = useCallback(() => {
+    const opening = !effectiveStreamOpen
+    if (opening) setMobileOpened((current) => ({ ...current, stream: true }))
     setLayout((current) => {
-      const opening = !current.streamOpen
       if (opening && sheetLayout) {
         return { ...current, streamOpen: true, leftOpen: false }
       }
       return { ...current, streamOpen: opening }
     })
-  }, [sheetLayout])
+  }, [sheetLayout, effectiveStreamOpen])
   // The badge is the stream-state control only: pause/resume/reconnect.
   // Opening the panel moved to its own button beside In this view.
   const handleStreamControlClick = useCallback(() => {
@@ -415,7 +454,12 @@ function GraphShellOverview({
   const focusedNextBudget = nextGraphBudget(focusedBudget)
   const toggleTypePanel = useCallback(
     (id: BrowserCollection) => {
-      if (browseCollection === id && layout.leftOpen && leftView === 'browser') {
+      if (
+        browseCollection === id &&
+        layout.leftOpen &&
+        mobileLeftAllowed &&
+        leftView === 'browser'
+      ) {
         // Close the browser surface; the column closes with it
         // (the detail surface is not open behind it).
         setBrowseCollection('')
@@ -424,6 +468,7 @@ function GraphShellOverview({
         return
       }
       // Opening a browser closes any open detail.
+      setMobileOpened((current) => ({ ...current, left: true }))
       clearSelection()
       setBrowseCollection(id)
       setLeftView('browser')
@@ -434,6 +479,7 @@ function GraphShellOverview({
     [
       browseCollection,
       layout.leftOpen,
+      mobileLeftAllowed,
       leftView,
       sheetLayout,
       closeRightSheet,
@@ -443,6 +489,15 @@ function GraphShellOverview({
       setLeftView,
     ],
   )
+  const toggleInViewPanel = useCallback(() => {
+    const opening = !showInView
+    if (opening) setMobileOpened((current) => ({ ...current, inView: true }))
+    setLayout((current) => ({
+      ...current,
+      inViewOpen: opening,
+      ...(sheetLayout && opening ? { leftOpen: false } : {}),
+    }))
+  }, [showInView, sheetLayout])
   const overviewNextBudget = ov.overviewNextBudget
   useEffect(() => {
     const onFocusSearch = () => {
@@ -567,6 +622,10 @@ function GraphShellOverview({
             onToggleStream={handleStreamControlClick}
             onToggleStreamPanel={toggleStreamPanel}
             backAffordance={backAffordance}
+            effectiveStreamOpen={effectiveStreamOpen}
+            effectiveInViewOpen={showInView}
+            sheetCovering={isMobile && (leftSurfaceVisible || effectiveStreamOpen || showInView)}
+            onToggleInView={toggleInViewPanel}
             streamStatus={stream.status}
             streamPaused={stream.paused}
             capabilities={capabilities}
@@ -581,14 +640,17 @@ function GraphShellOverview({
           />
         </div>
 
-        {(layout.streamOpen || showInView) && (
+        {(effectiveStreamOpen || showInView) && (
           <RightColumn
             showInView={showInView}
+            streamOpenEffective={effectiveStreamOpen}
             mirrored={mirrored}
             layout={layout}
             setLayout={setLayout}
             route={route}
             capabilities={capabilities}
+            disabledFeatures={disabledFeatures}
+            retryCapabilities={retryCapabilities}
             writesAdvertised={writesAdvertised}
             stream={stream}
             merge={merge}

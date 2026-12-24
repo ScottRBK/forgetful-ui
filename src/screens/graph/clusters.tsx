@@ -34,7 +34,7 @@ import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
 import { GRAPH_BUDGET_MAX, GRAPH_BUDGET_MIN, navigate } from '../../router'
 import type { useFocusedGraph, useOverviewGraph } from './data'
 import type { GraphLayoutState } from './state'
-import { formatGraphCount, graphRouteHref, OPTIONAL_GRAPH_TYPES } from './state'
+import { formatGraphCount, graphRouteHref, OPTIONAL_GRAPH_TYPES, useSheetLayout } from './state'
 
 export function GraphControlCluster({
   mode,
@@ -46,6 +46,7 @@ export function GraphControlCluster({
   rootClassName = 'flex flex-wrap items-center gap-x-3 gap-y-2',
   nodeTotal,
   edgeCount,
+  afterBudget,
 }: {
   mode: 'overview' | 'focused'
   budget: GraphNodeBudget | null
@@ -56,6 +57,7 @@ export function GraphControlCluster({
   rootClassName?: string
   nodeTotal?: number
   edgeCount?: number
+  afterBudget?: React.ReactNode
 }) {
   const helpId = useId()
   const warningId = useId()
@@ -103,7 +105,7 @@ export function GraphControlCluster({
             inputMode="numeric"
             autoComplete="off"
             spellCheck={false}
-            className="h-8 w-16 rounded border border-line-dark bg-transparent px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+            className="h-8 w-12 rounded border border-line-dark bg-transparent px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300 min-[640px]:w-16"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             placeholder={mode === 'focused' ? '100' : 'All'}
@@ -132,6 +134,7 @@ export function GraphControlCluster({
           <span className="text-[10px] text-muted-dark">{formatGraphCount(nodeTotal)} nodes</span>
         )}
       </form>
+      {afterBudget}
       <label className="inline-flex items-center gap-1.5 text-[11px] text-ink-soft">
         <input
           type="checkbox"
@@ -225,6 +228,10 @@ export function NodeTypeDot({ type }: { type: GraphNodeType }) {
  * and node types render identical rows (accent checkbox, swatch
  * or dot, label, optional count) varying only by content.
  */
+export const FILTER_ROW_GRID_CLASS =
+  'grid grid-cols-[auto_auto_minmax(0,1fr)_2.5rem] items-center gap-x-2 text-[11px]'
+export const FILTER_COUNT_CLASS = 'text-right text-[10px] tabular-nums text-muted'
+
 export function FilterCheckbox({
   checked,
   disabled = false,
@@ -232,6 +239,7 @@ export function FilterCheckbox({
   ariaLabel,
   onChange,
   children,
+  grid = false,
 }: {
   checked: boolean
   disabled?: boolean
@@ -239,10 +247,11 @@ export function FilterCheckbox({
   ariaLabel: string
   onChange: (checked: boolean) => void
   children: React.ReactNode
+  grid?: boolean
 }) {
   return (
     <label
-      className={`inline-flex items-center gap-1.5 text-[11px] ${
+      className={`${grid ? FILTER_ROW_GRID_CLASS : 'inline-flex items-center gap-1.5 text-[11px]'} ${
         disabled ? 'text-muted' : 'text-ink-soft'
       }`}
       title={title}
@@ -301,18 +310,19 @@ export function GraphNodeTypeFilter({
       <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
         Node types
       </legend>
-      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <div className="mt-1 grid gap-y-1.5">
         {CORE_GRAPH_NODE_TYPES.map((type) => (
           <FilterCheckbox
             key={type}
+            grid
             checked={!route.hiddenNodeTypes.includes(type)}
             onChange={(checked) => onCoreVisible(type, checked)}
             ariaLabel={nodeTypeLabel(type)}
           >
             <NodeTypeDot type={type} />
-            {nodeTypeLabel(type)}
+            <span className="truncate">{nodeTypeLabel(type)}</span>
             {(counts?.[type] ?? 0) > 0 && (
-              <span className="text-[10px] text-muted">· {counts?.[type]}</span>
+              <span className={FILTER_COUNT_CLASS}>· {counts?.[type]}</span>
             )}
           </FilterCheckbox>
         ))}
@@ -322,6 +332,7 @@ export function GraphNodeTypeFilter({
           return (
             <FilterCheckbox
               key={type}
+              grid
               checked={checked}
               disabled={reason !== null}
               title={reason ?? undefined}
@@ -329,9 +340,9 @@ export function GraphNodeTypeFilter({
               ariaLabel={`Include ${nodeTypeLabel(type)}`}
             >
               <NodeTypeDot type={type} />
-              {nodeTypeLabel(type)}
+              <span className="truncate">{nodeTypeLabel(type)}</span>
               {(counts?.[type] ?? 0) > 0 && (
-                <span className="text-[10px] text-muted">· {counts?.[type]}</span>
+                <span className={FILTER_COUNT_CLASS}>· {counts?.[type]}</span>
               )}
             </FilterCheckbox>
           )
@@ -388,52 +399,20 @@ export function BoardTopControls({
   edgeCount?: number
   backAffordance?: { label: string; onBack: () => void } | null
 }) {
+  const sheetLayout = useSheetLayout()
   return (
     <div
       className={`pointer-events-none absolute inset-x-0 top-0 ${backAffordance ? 'z-20 ' : 'z-10 '}flex flex-wrap items-start gap-x-4 gap-y-1 px-3 pt-2`}
     >
-      <div className="flex min-w-0 items-center gap-x-4">
-        {isFocused && focus !== null && (
-          <>
-            <h2 className="max-w-56 flex-none truncate text-[13px] font-semibold whitespace-nowrap text-ink">
-              Graph around {nodeFocusLabel(focus.type, focus.id)}
-            </h2>
-            <p className="shrink-0 text-[10px] whitespace-nowrap text-ink-soft">
-              {fg.graphState.status === 'ready' ? `depth ${route.depth}` : 'Bounded neighbourhood'}
-            </p>
-            <span className="flex-none text-[10px] font-medium whitespace-nowrap uppercase tracking-[0.1em] text-ink-soft">
-              Depth
-            </span>
-            <nav
-              aria-label="Graph depth"
-              className="pointer-events-auto flex shrink-0 items-center gap-0.5"
-            >
-              {[1, 2, 3].map((depth) => {
-                const active = route.depth === depth
-                return (
-                  <a
-                    key={depth}
-                    href={graphRouteHref(route, { focus, depth })}
-                    aria-current={active ? 'page' : undefined}
-                    aria-label={`Depth ${depth}`}
-                    className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
-                      active
-                        ? 'bg-teal/25 text-teal-ink'
-                        : 'text-ink-soft hover:bg-surface-raised/60 hover:text-ink'
-                    }`}
-                  >
-                    {depth}
-                  </a>
-                )
-              })}
-            </nav>
-            <a
-              href={overviewHref}
-              className="pointer-events-auto shrink-0 text-[11px] font-medium whitespace-nowrap text-teal-ink underline underline-offset-2 hover:text-ink"
-            >
-              Return to graph
-            </a>
-          </>
+      <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-4 gap-y-1 min-[1280px]:basis-auto">
+        {isFocused && focus !== null ? (
+          <h2 className="max-w-[9rem] flex-none truncate text-[13px] font-semibold whitespace-nowrap text-ink min-[768px]:max-w-56">
+            Graph around {nodeFocusLabel(focus.type, focus.id)}
+          </h2>
+        ) : (
+          <span className="max-w-[9rem] flex-none truncate text-[13px] font-semibold whitespace-nowrap text-ink min-[768px]:max-w-56">
+            Graph overview
+          </span>
         )}
         <GraphControlCluster
           mode={isFocused ? 'focused' : 'overview'}
@@ -442,12 +421,53 @@ export function BoardTopControls({
           crossPageEdges={route.crossPageEdges}
           onBudgetChange={onBudgetChange}
           onCrossPageEdgesChange={onCrossPageEdgesChange}
-          rootClassName="pointer-events-auto flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-2"
+          rootClassName="pointer-events-auto flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2"
           nodeTotal={nodeTotal}
           edgeCount={edgeCount}
+          afterBudget={
+            isFocused && focus !== null ? (
+              <>
+                <span className="flex-none text-[10px] font-medium whitespace-nowrap uppercase tracking-[0.1em] text-ink-soft">
+                  Depth
+                </span>
+                <nav
+                  aria-label="Graph depth"
+                  className="pointer-events-auto flex shrink-0 items-center gap-0.5"
+                >
+                  {[1, 2, 3].map((depth) => {
+                    const active = route.depth === depth
+                    return (
+                      <a
+                        key={depth}
+                        href={graphRouteHref(route, { focus, depth })}
+                        aria-current={active ? 'page' : undefined}
+                        aria-label={`Depth ${depth}`}
+                        className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
+                          active
+                            ? 'bg-teal/25 text-teal-ink'
+                            : 'text-ink-soft hover:bg-surface-raised/60 hover:text-ink'
+                        }`}
+                      >
+                        {depth}
+                      </a>
+                    )
+                  })}
+                </nav>
+              </>
+            ) : undefined
+          }
         />
       </div>
       <div className="pointer-events-auto ml-auto flex flex-none items-center gap-0.5">
+        {isFocused && (
+          <a
+            href={overviewHref}
+            className="inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-ink-soft shadow-sm hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+          >
+            <ArrowLeftIcon className="h-3.5 w-3.5" />
+            Return to graph
+          </a>
+        )}
         <button
           type="button"
           className={BOARD_ICON_BTN}
@@ -457,10 +477,10 @@ export function BoardTopControls({
         >
           <ResetIcon className="h-3.5 w-3.5" />
         </button>
-        {backAffordance ? (
+        {backAffordance && !sheetLayout ? (
           <button
             type="button"
-            className={`${BOARD_ICON_BTN} max-[1279px]:hidden`}
+            className={BOARD_ICON_BTN}
             aria-label={backAffordance.label}
             title={backAffordance.label}
             onClick={backAffordance.onBack}
@@ -535,6 +555,8 @@ export function BoardBottomControls({
   streamPaused,
   onToggleStream,
   onToggleStreamPanel,
+  inViewOpen,
+  onToggleInView,
 }: {
   layout: GraphLayoutState
   setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
@@ -546,6 +568,8 @@ export function BoardBottomControls({
   streamPaused: boolean
   onToggleStream: () => void
   onToggleStreamPanel: () => void
+  inViewOpen?: boolean
+  onToggleInView?: () => void
 }) {
   return (
     <div
@@ -574,12 +598,14 @@ export function BoardBottomControls({
         aria-pressed={layout.inViewOpen}
         aria-label="Toggle in this view panel"
         className="inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-[11px] font-medium text-ink-soft shadow-sm hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
-        onClick={() =>
-          setLayout((current) => ({
-            ...current,
-            inViewOpen: !current.inViewOpen,
-            ...(sheetLayout && !current.inViewOpen ? { leftOpen: false } : {}),
-          }))
+        onClick={
+          onToggleInView ??
+          (() =>
+            setLayout((current) => ({
+              ...current,
+              inViewOpen: !current.inViewOpen,
+              ...(sheetLayout && !current.inViewOpen ? { leftOpen: false } : {}),
+            })))
         }
       >
         <ListIcon className="h-3.5 w-3.5" />

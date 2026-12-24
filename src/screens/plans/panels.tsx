@@ -13,6 +13,7 @@ import { collectResourcePages } from '../../lib/resourcePages'
 import type { PlansRoute } from '../../router'
 import { memoriesHref, plansHref, projectsHref } from '../../router'
 import type { RecordCreatedHandler } from '../graph/state'
+import { useSheetLayout } from '../graph/state'
 import { PlanBoardSection } from './board'
 import { PlanningUnknownNotice } from './columns'
 import { TaskDetailContent } from './detail'
@@ -39,6 +40,7 @@ export function PlanDetailPanel({
   focusHref?: string | null
 }) {
   const writeMode = useWriteMode(writesAdvertised)
+  const sheetLayout = useSheetLayout()
   const planning = featureState(capabilities, 'planning')
   const canRead = planning === 'enabled' || planning === 'unknown'
   const unknownPlanning = planning === 'unknown'
@@ -208,15 +210,17 @@ export function PlanDetailPanel({
                 Focus neighbourhood
               </a>
             ) : null}
-            <button
-              type="button"
-              className="btn-secondary min-[1280px]:hidden"
-              aria-label="Back to plans browser"
-              title="Back to plans browser"
-              onClick={onClose}
-            >
-              <ArrowLeftIcon className="h-3.5 w-3.5" />
-            </button>
+            {sheetLayout && (
+              <button
+                type="button"
+                className="btn-secondary"
+                aria-label="Back to plans browser"
+                title="Back to plans browser"
+                onClick={onClose}
+              >
+                <ArrowLeftIcon className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
           {plan.state.status === 'error' && (
             <ErrorPanel
@@ -310,6 +314,7 @@ export function TaskDetailPanel({
   onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
   focusHref?: string | null
 }) {
+  const sheetLayout = useSheetLayout()
   const task = useApiData(`task-detail-${taskId}-0`, (signal) => getTask(taskId, signal), canRead)
   const loadedPlanId = task.state.status === 'ready' ? task.state.data.plan_id : null
   // "Open this task in its plan" re-hints the panel to the task's own
@@ -361,10 +366,10 @@ export function TaskDetailPanel({
         >
           Task
         </span>
-        {planId !== null && (
+        {sheetLayout && planId !== null && (
           <button
             type="button"
-            className="btn-compact min-[1280px]:hidden"
+            className="btn-compact"
             aria-label="Back to plan"
             title="Back to plan"
             onClick={() => onBackToPlan(planId, taskId)}

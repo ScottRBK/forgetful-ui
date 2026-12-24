@@ -6,7 +6,6 @@ import type {
   SubgraphEdge,
   SubgraphResponse,
 } from '../../api/types'
-import { connectionLabel } from '../../components/ConnectionBadge'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
 import type { ActivityStreamStatus } from '../../hooks/useActivityStream'
 import type { CapabilityState } from '../../hooks/useCapabilities'
@@ -253,7 +252,9 @@ export function InViewStatus({
   focusedBudget,
   focusedNextBudget,
   overviewNextBudget,
-  connection,
+  capabilities,
+  disabledFeatures,
+  retryCapabilities,
   merge,
   onClearProjectFilter,
   onShowHiddenTypes,
@@ -268,7 +269,9 @@ export function InViewStatus({
   focusedBudget: GraphNodeBudget
   focusedNextBudget: GraphNodeBudget | null
   overviewNextBudget: GraphNodeBudget | null
-  connection: ConnectionState
+  capabilities: CapabilityState
+  disabledFeatures: string[]
+  retryCapabilities: () => void
   merge: ReturnType<typeof useMergedGraph>
   onClearProjectFilter: () => void
   onShowHiddenTypes: () => void
@@ -382,10 +385,22 @@ export function InViewStatus({
         )
       })()}
       <dl className="mt-1 space-y-0.5 text-[10px] leading-relaxed text-muted-dark">
-        <div className="flex gap-1">
-          <dt className="shrink-0 font-medium text-ink-soft">Connection</dt>
-          <dd>{connectionLabel(connection)}</dd>
-        </div>
+        {capabilities.status === 'unknown' ? (
+          <div className="flex gap-1">
+            <dt className="shrink-0 font-medium text-ink-soft">Capabilities</dt>
+            <dd>
+              Optional features status unknown.{' '}
+              <button type="button" className="font-medium underline" onClick={retryCapabilities}>
+                Retry status
+              </button>
+            </dd>
+          </div>
+        ) : disabledFeatures.length > 0 ? (
+          <div className="flex gap-1">
+            <dt className="shrink-0 font-medium text-ink-soft">Capabilities</dt>
+            <dd>Unavailable here: {disabledFeatures.join(', ')}</dd>
+          </div>
+        ) : null}
         {!isFocused && ov.hasMore && (
           <div className="flex gap-1">
             <dt className="shrink-0 font-medium text-ink-soft">More memories</dt>
@@ -502,6 +517,10 @@ export function GraphBoardSection({
   onToggleStream,
   onToggleStreamPanel,
   backAffordance,
+  effectiveStreamOpen,
+  effectiveInViewOpen,
+  sheetCovering,
+  onToggleInView,
   streamStatus,
   streamPaused,
   capabilities,
@@ -540,6 +559,10 @@ export function GraphBoardSection({
   onToggleStream: () => void
   onToggleStreamPanel: () => void
   backAffordance?: { label: string; onBack: () => void } | null
+  effectiveStreamOpen?: boolean
+  effectiveInViewOpen?: boolean
+  sheetCovering?: boolean
+  onToggleInView?: () => void
   streamStatus: ActivityStreamStatus | null
   streamPaused: boolean
   capabilities: CapabilityState
@@ -554,39 +577,41 @@ export function GraphBoardSection({
 }) {
   return (
     <section aria-label="Graph canvas" className="relative min-h-0 flex-1">
-      <BoardTopControls
-        isFocused={isFocused}
-        focus={focus}
-        fg={fg}
-        route={route}
-        gate={gate}
-        overviewHref={overviewHref}
-        onBudgetChange={onBudgetChange}
-        onCrossPageEdgesChange={onCrossPageEdgesChange}
-        resetLayout={resetLayout}
-        refreshGraphData={refreshGraphData}
-        theme={theme}
-        onToggleTheme={onToggleTheme}
-        backAffordance={backAffordance}
-        nodeTotal={
-          isFocused
-            ? fg.graphState.status === 'ready'
-              ? fg.nodes.length
-              : undefined
-            : ov.overviewState.status === 'ready'
-              ? merge.mergedNodes.length
-              : undefined
-        }
-        edgeCount={
-          isFocused
-            ? fg.graphState.status === 'ready'
-              ? fg.visibleEdges.length
-              : undefined
-            : ov.overviewState.status === 'ready'
-              ? merge.mergedEdges.length
-              : undefined
-        }
-      />
+      {!sheetCovering && (
+        <BoardTopControls
+          isFocused={isFocused}
+          focus={focus}
+          fg={fg}
+          route={route}
+          gate={gate}
+          overviewHref={overviewHref}
+          onBudgetChange={onBudgetChange}
+          onCrossPageEdgesChange={onCrossPageEdgesChange}
+          resetLayout={resetLayout}
+          refreshGraphData={refreshGraphData}
+          theme={theme}
+          onToggleTheme={onToggleTheme}
+          backAffordance={backAffordance}
+          nodeTotal={
+            isFocused
+              ? fg.graphState.status === 'ready'
+                ? fg.nodes.length
+                : undefined
+              : ov.overviewState.status === 'ready'
+                ? merge.mergedNodes.length
+                : undefined
+          }
+          edgeCount={
+            isFocused
+              ? fg.graphState.status === 'ready'
+                ? fg.visibleEdges.length
+                : undefined
+              : ov.overviewState.status === 'ready'
+                ? merge.mergedEdges.length
+                : undefined
+          }
+        />
+      )}
       {showCanvas ? (
         <GraphCanvasPanel
           nodes={merge.mergedNodes}
@@ -616,7 +641,9 @@ export function GraphBoardSection({
         sheetLayout={sheetLayout}
         mirrored={mirrored}
         connection={connection}
-        streamOpen={layout.streamOpen}
+        streamOpen={effectiveStreamOpen ?? layout.streamOpen}
+        inViewOpen={effectiveInViewOpen}
+        onToggleInView={onToggleInView}
         onToggleStream={onToggleStream}
         onToggleStreamPanel={onToggleStreamPanel}
         streamStatus={streamStatus}

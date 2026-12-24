@@ -468,7 +468,7 @@ describe('graph edge legend and filter', () => {
     ).toBeInTheDocument()
     expect(await screen.findByText(/4 nodes/)).toBeInTheDocument()
     expect(screen.getByText(/3 edges/)).toBeInTheDocument()
-    expect(screen.getByText('depth 2')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Depth 2' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('checkbox', { name: 'Show Entity relationship connections' }))
 
