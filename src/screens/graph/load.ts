@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { getGraphOverview, isAbortError } from '../../api/client'
+import { ApiError, getGraphOverview, isAbortError } from '../../api/client'
 import type {
   GraphNodeRecord,
   GraphNodeType,
@@ -187,6 +187,9 @@ function overviewDataFromPage(
     hasMore: page.hasMore && loadedMemories < page.totalMemories && !stoppedByBudget,
     sampled: loadedMemories < page.totalMemories,
     pageLimit: options.pageLimit,
+    projection: null,
+    nodesTotal: null,
+    edgesTotal: null,
   }
 }
 
@@ -252,6 +255,113 @@ export function loadGraphOverview(
   return entry.promise
 }
 
+/**
+ * Compact projection transport: one bounded whole-graph request
+ * instead of the paginated walk. Detection is reactive — a server
+ * that predates the projection answers paginated (or 400s), and we
+ * fall back to the walk for the rest of the session rather than
+ * assuming a capability flag that may not exist.
+ */
+let compactUnsupported = false
+
+/** Test hygiene: the unsupported latch is session state. */
+export function resetCompactSupportProbe(): void {
+  compactUnsupported = false
+}
+
+const COMPACT_MAX_NODES_CAP = 100_000
+
+function parseCompactTotals(meta: GraphOverviewMeta): Record<string, number> | null {
+  const reported =
+    (meta.totals as Record<string, unknown> | undefined) ?? meta.collection_limits?.totals
+  if (!reported || typeof reported !== 'object') return null
+  const valid: Record<string, number> = {}
+  for (const [type, total] of Object.entries(reported)) {
+    if (typeof total === 'number' && Number.isFinite(total) && total >= 0) valid[type] = total
+  }
+  return Object.keys(valid).length > 0 ? valid : null
+}
+
+async function fetchCompactOverview(
+  nodeTypes: GraphNodeType[],
+  projectId: number | null,
+  maxNodes: number | undefined,
+  signal: AbortSignal,
+): Promise<OverviewData | null> {
+  if (compactUnsupported) return null
+  let response: Awaited<ReturnType<typeof getGraphOverview>>
+  try {
+    response = await getGraphOverview(
+      {
+        nodeTypes,
+        projectId,
+        // limit=1 keeps the discarded probe response tiny on
+        // servers that ignore the projection params entirely.
+        limit: 1,
+        offset: 0,
+        crossPageEdges: true,
+        projection: 'compact',
+        maxNodes,
+      },
+      signal,
+    )
+  } catch (error) {
+    if (isAbortError(error) || signal.aborted) throw error
+    if (error instanceof ApiError && error.status === 400) compactUnsupported = true
+    return null
+  }
+  const meta = response.meta as GraphOverviewMeta & Record<string, unknown>
+  if (
+    meta.projection !== 'compact' ||
+    !Array.isArray(response.nodes) ||
+    !Array.isArray(response.edges)
+  ) {
+    compactUnsupported = true
+    return null
+  }
+  const nodes: GraphNodeRecord[] = []
+  const seen = new Set<string>()
+  for (const candidate of response.nodes) {
+    if (!isOverviewNode(candidate)) throw new Error('The graph overview contained an invalid node.')
+    if (!seen.has(candidate.id)) {
+      seen.add(candidate.id)
+      nodes.push(candidate)
+    }
+  }
+  const edges: SubgraphEdge[] = []
+  const seenEdges = new Set<string>()
+  for (const candidate of response.edges) {
+    if (!isOverviewEdge(candidate)) {
+      throw new Error('The graph overview contained an invalid connection.')
+    }
+    if (!seenEdges.has(candidate.id)) {
+      seenEdges.add(candidate.id)
+      edges.push(candidate)
+    }
+  }
+  const sampled = meta.sampled === true
+  const loadedMemories = nodes.filter((node) => node.type === 'memory').length
+  return {
+    nodes,
+    edges,
+    totalMemories: graphNumber(meta.total_memory_count) ?? loadedMemories,
+    loadedMemories,
+    pages: 1,
+    maxEntityCount: graphNumber(meta.entity_count) ?? 0,
+    truncatedCollections: truncatedCollectionsFromMeta(meta),
+    memoryBudget: maxNodes ?? null,
+    stoppedByBudget: sampled,
+    crossPageEdges: true,
+    collectionTotals: parseCompactTotals(meta),
+    hasMore: sampled,
+    sampled,
+    pageLimit: maxNodes ?? 10_000,
+    projection: 'compact',
+    nodesTotal: graphNumber(meta.nodes_total),
+    edgesTotal: graphNumber(meta.edges_total),
+  }
+}
+
 async function loadGraphOverviewOnce(
   nodeTypes: GraphNodeType[],
   projectId: number | null,
@@ -263,6 +373,28 @@ async function loadGraphOverviewOnce(
     onPartial?: (data: OverviewData) => void
   },
 ): Promise<OverviewData> {
+  // Compact first: one bounded whole-graph response when the
+  // server supports it (cross-page edges are always included by
+  // the projection, so an explicit cross-page opt-out stays on
+  // the paginated walk below). Unsupported servers fall back to
+  // the walk for the rest of the session.
+  if (options.crossPageEdges !== false) {
+    const compact = await fetchCompactOverview(
+      nodeTypes,
+      projectId,
+      options.memoryBudget ?? undefined,
+      signal,
+    )
+    if (compact !== null) {
+      onProgress({
+        loadedMemories: compact.loadedMemories,
+        totalMemories: compact.totalMemories,
+        pages: 1,
+      })
+      options.onPartial?.(compact)
+      return compact
+    }
+  }
   // Whole-corpus load by default: bounded concurrent paging (six
   // pages in flight) over the existing paginated API, appending
   // into the live graph as pages land. A finite budget stops at
@@ -323,6 +455,9 @@ async function loadGraphOverviewOnce(
       hasMore: loadedMemories < total,
       sampled: loadedMemories < total,
       pageLimit: OVERVIEW_SAMPLE_CAP,
+      projection: null,
+      nodesTotal: null,
+      edgesTotal: null,
     }
   }
   // Publish paints at a frame cadence: assembly stays synchronous
@@ -442,6 +577,25 @@ export async function loadMoreOverviewPage(
   projectId: number | null,
   signal: AbortSignal,
 ): Promise<OverviewData> {
+  if (current.projection === 'compact') {
+    // Widen the cap deliberately: refetch the projection bounded
+    // larger and merge additively (same ids keep positions).
+    const nextMax = Math.min(COMPACT_MAX_NODES_CAP, Math.max(current.nodes.length * 2, 2000))
+    if (nextMax <= current.nodes.length) return current
+    const bigger = await fetchCompactOverview(nodeTypes, projectId, nextMax, signal)
+    if (bigger === null) return current
+    const knownNodeIds = new Set(current.nodes.map((node) => node.id))
+    const knownEdgeIds = new Set(current.edges.map((edge) => edge.id))
+    const nodes = [...current.nodes, ...bigger.nodes.filter((node) => !knownNodeIds.has(node.id))]
+    const edges = [...current.edges, ...bigger.edges.filter((edge) => !knownEdgeIds.has(edge.id))]
+    return {
+      ...bigger,
+      nodes,
+      edges,
+      loadedMemories: nodes.filter((node) => node.type === 'memory').length,
+      pages: current.pages + 1,
+    }
+  }
   const remainingBudget =
     current.memoryBudget === null
       ? current.pageLimit

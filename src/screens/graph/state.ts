@@ -209,6 +209,13 @@ export interface OverviewData {
   sampled: boolean
   /** Page size used for the bounded first load and each load-more step. */
   pageLimit: number
+  /** Transport that produced this data: 'compact' when the server
+   *  answered the compact projection, null for the paginated walk. */
+  projection: 'compact' | null
+  /** Server-reported whole-graph node total (compact meta), when known. */
+  nodesTotal: number | null
+  /** Server-reported whole-graph edge total (compact meta), when known. */
+  edgesTotal: number | null
 }
 
 export interface OverviewProgress {

@@ -245,8 +245,12 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
     completenessParts.push(
       `Memories: ${formatGraphCount(rawData.loadedMemories)} of ${formatGraphCount(rawData.totalMemories)}`,
     )
-    if (rawData.sampled && !rawData.stoppedByBudget) {
-      completenessParts.push('sampled')
+    if (rawData.sampled) {
+      completenessParts.push(
+        `sample: ${formatGraphCount(display.nodes.length)} of ${
+          rawData.nodesTotal !== null ? formatGraphCount(rawData.nodesTotal) : 'unknown'
+        } nodes`,
+      )
     }
     for (const type of effectiveTypes) {
       if (type === 'memory') continue
@@ -313,13 +317,13 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
     setLoadMorePending(true)
     setLoadMoreError(null)
     const controller = new AbortController()
-    loadMoreOverviewPage(current, effectiveTypes, route.projectId, controller.signal)
+    loadMoreOverviewPage(current, fetchTypes, route.projectId, controller.signal)
       .then((data) => setOverviewState({ status: 'ready', data }))
       .catch((error: unknown) => {
         if (!isAbortError(error)) setLoadMoreError(errorMessage(error))
       })
       .finally(() => setLoadMorePending(false))
-  }, [rawData, loadMorePending, effectiveTypes, route.projectId])
+  }, [rawData, loadMorePending, fetchTypes, route.projectId])
 
   function toggleType(type: GraphNodeType, checked: boolean): void {
     let next = checked

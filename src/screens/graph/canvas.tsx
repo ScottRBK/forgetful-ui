@@ -316,7 +316,7 @@ export function InViewStatus({
           if (ov.sampled) {
             parts.push({
               id: 'sampled',
-              node: `not complete — sampled view (showing ${merge.mergedNodes.length} nodes; use Load more below to widen the cap)`,
+              node: `not complete — sampled view (showing ${merge.mergedNodes.length} of ${ov.rawData?.nodesTotal !== null && ov.rawData?.nodesTotal !== undefined ? formatGraphCount(ov.rawData.nodesTotal) : 'unknown'} nodes; use Load more below to widen the cap)`,
             })
           }
           if (ov.rawData?.stoppedByBudget && ov.rawData.memoryBudget !== null) {

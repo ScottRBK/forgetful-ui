@@ -705,12 +705,21 @@ export function RightColumn({
                         fg.nodes.filter((n) => n.type === t).length,
                       ]),
                     )
-                  : Object.fromEntries(
-                      [...new Set(merge.mergedNodes.map((n) => n.type))].map((t) => [
-                        t,
-                        merge.mergedNodes.filter((n) => n.type === t).length,
-                      ]),
-                    )
+                  : ov.rawData?.collectionTotals !== null &&
+                      ov.rawData?.collectionTotals !== undefined
+                    ? Object.fromEntries(
+                        ov.effectiveTypes.map((t) => [
+                          t,
+                          ov.rawData?.collectionTotals?.[t] ??
+                            merge.mergedNodes.filter((n) => n.type === t).length,
+                        ]),
+                      )
+                    : Object.fromEntries(
+                        [...new Set(merge.mergedNodes.map((n) => n.type))].map((t) => [
+                          t,
+                          merge.mergedNodes.filter((n) => n.type === t).length,
+                        ]),
+                      )
               }
             />
             {merge.mergedEdges.length === 0 && (
