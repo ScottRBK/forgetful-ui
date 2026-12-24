@@ -5,7 +5,13 @@ import type { CapabilityState } from '../../hooks/useCapabilities'
 import { featureState } from '../../hooks/useCapabilities'
 import { asNumber, nodeNumber } from '../../lib/format'
 import { nodeTypeLabel, parseGraphNodeId } from '../../lib/graphStyle'
-import { type GraphRoute, graphRouteHref, navigate, pushNavigate } from '../../router'
+import {
+  type GraphRoute,
+  graphRouteHref,
+  navigate,
+  pushNavigate,
+  replaceNavigate,
+} from '../../router'
 import type { BrowserCollection } from './columns'
 import { browserCollectionFromParam } from './columns'
 import type { useMergedGraph } from './patching'
@@ -30,6 +36,12 @@ export function useBrowserSelect({
 } {
   const handleBrowserSelect = useCallback(
     async (type: GraphNodeType, id: number, rowLabel?: string) => {
+      const selectPlanInPlace = (nodeId: string) => {
+        selectNode(nodeId)
+        // Selection state, not focus: record which plan the browser
+        // is anchored to so its tasks resolve their back affordance.
+        replaceNavigate(graphRouteHref(route, { browser: 'plans', browserId: id }))
+      }
       const nodeId = `${type}_${id}`
       // Hopping between focused projects: a different project than
       // the current focus changes the neighbourhood (focus), it is
@@ -44,7 +56,7 @@ export function useBrowserSelect({
         return
       }
       if (merge.mergedNodes.some((node) => node.id === nodeId)) {
-        selectNode(nodeId)
+        type === 'plan' ? selectPlanInPlace(nodeId) : selectNode(nodeId)
         return
       }
       let label = rowLabel ?? `${nodeTypeLabel(type)} #${id}`
@@ -52,7 +64,7 @@ export function useBrowserSelect({
         const incoming = await getSubgraph({ nodeId, depth: 1, maxNodes: 25 })
         label = incoming.nodes.find((node) => node.id === nodeId)?.label ?? label
         if (merge.addGraphNodes(incoming.nodes, incoming.edges, nodeId)) {
-          selectNode(nodeId)
+          type === 'plan' ? selectPlanInPlace(nodeId) : selectNode(nodeId)
           return
         }
       } catch {
@@ -63,7 +75,7 @@ export function useBrowserSelect({
       // row, so the inspector can still open it in place.
       const fallbackNode: GraphNodeRecord = { id: nodeId, type, label, data: {} }
       if (merge.addGraphNodes([fallbackNode], [], nodeId)) {
-        selectNode(nodeId)
+        type === 'plan' ? selectPlanInPlace(nodeId) : selectNode(nodeId)
         return
       }
       setBrowseNotice(label)
@@ -82,12 +94,10 @@ export function useBrowserSelect({
     const params = new URLSearchParams(href.slice('#/graph?'.length))
     // Panel-internal links carry their collection; graph navigation
     // links (Open graph, focus) do not and must navigate normally.
-    // Plans links navigate: the focused plan/task drives the board
-    // section and the right-column detail; in-place selection would
-    // leave the board keyed to a stale route focus. The exception is
-    // re-clicking the already-focused task's card after returning to
-    // the plan detail in place: the hash is already correct, so the
-    // selection is restored in place instead of navigating nowhere.
+    // Plan and task links alike select in place: selection shows the
+    // detail without writing a focus parameter or re-anchoring the
+    // camera (the board keys off the in-place selection). Focus is
+    // the explicit Focus neighbourhood control on the detail itself.
     if (params.get('browser') === null) return
     const parsed = parseGraphNodeId(params.get('node') ?? '')
     if (parsed === null) return
@@ -95,9 +105,6 @@ export function useBrowserSelect({
     // surface ('Open in Entities' and kin) navigates normally
     // instead of toggling its own selection off.
     if (selectedRef?.current?.id === `${parsed.type}_${parsed.id}`) return
-    // Plan links navigate: the focused plan drives the board section
-    // even after its detail is closed. Task links select in place.
-    if (parsed.type === 'plan' && href !== window.location.hash) return
     event.preventDefault()
     const rowLabel = anchor.textContent?.replace(/\s+/g, ' ').trim().slice(0, 80)
     void handleBrowserSelect(
@@ -207,12 +214,17 @@ export function useGraphEscapeStack({
         return
       }
       const escapeNode = effectiveNodeRef.current
+      // Task-to-plan only while the task detail is actually open; after
+      // it closes, the route focus may still name the task (selection is
+      // in-place now) and must not re-open the plan on the next Escape.
       const escapePlanId =
-        escapeNode?.type === 'task'
-          ? (asNumber(escapeNode.data.plan_id) ?? route.browserId)
-          : escapeNode === null && route.focus?.type === 'task'
-            ? route.browserId
-            : null
+        leftView === 'detail' && detailVisible
+          ? escapeNode?.type === 'task'
+            ? (asNumber(escapeNode.data.plan_id) ?? route.browserId)
+            : escapeNode === null && route.focus?.type === 'task'
+              ? route.browserId
+              : null
+          : null
       if (escapePlanId !== null) {
         backToPlanRef.current(escapePlanId)
         event.stopPropagation()
@@ -482,4 +494,41 @@ export function useCanvasSelection({
     ],
   )
   return { selectedNodeId, setSelectedNodeId, clearSelection, selectNode }
+}
+
+/** The board-level back affordance: shown only when there is somewhere
+ *  to return to — from a task detail back to its plan, or from a plan
+ *  detail opened out of the plans browser back to that browser. */
+export function useBackAffordance({
+  effectiveNode,
+  route,
+  browseCollection,
+  leftView,
+  detailVisible,
+  onBackToPlan,
+  onCloseDetail,
+}: {
+  effectiveNode: GraphNodeRecord | null
+  route: GraphRoute
+  browseCollection: string
+  leftView: 'browser' | 'detail'
+  detailVisible: boolean
+  onBackToPlan: (planId: number) => void
+  onCloseDetail: () => void
+}): { label: string; onBack: () => void } | null {
+  if (leftView !== 'detail' || !detailVisible) return null
+  if (effectiveNode?.type === 'task' || route.focus?.type === 'task') {
+    const planId =
+      effectiveNode?.type === 'task'
+        ? (asNumber(effectiveNode.data.plan_id) ?? route.browserId)
+        : route.browserId
+    if (planId !== null) {
+      return { label: 'Back to plan', onBack: () => onBackToPlan(planId) }
+    }
+    return null
+  }
+  if (effectiveNode?.type === 'plan' && browseCollection === 'plans') {
+    return { label: 'Back to plans browser', onBack: onCloseDetail }
+  }
+  return null
 }

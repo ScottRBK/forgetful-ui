@@ -239,7 +239,7 @@ describe('graph node cross-links and Escape', () => {
 
     const user = userEvent.setup()
     await user.keyboard('{Escape}')
-    expect(window.location.hash).toBe('#/graph?node=plan_4&browser=plans&browserId=4')
+    expect(window.location.hash).not.toContain('node=plan_4')
     const board = await screen.findByLabelText('Task board')
     expect(await within(board).findByRole('button', { name: /Synthetic task/ })).toBeInTheDocument()
 

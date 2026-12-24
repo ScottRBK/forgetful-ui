@@ -541,6 +541,9 @@ export default function GraphCanvas({
     const graph = graphRef.current
     const node = storeRef.current.nodeById.get(selectedId)
     if (!graph || !node || typeof node.x !== 'number' || typeof node.y !== 'number') return
+    // Plan/task selection never moves the camera: those details open
+    // in place, and focussing them is the explicit detail control.
+    if (node.type === 'plan' || node.type === 'task') return
     try {
       const screen = graph.graph2ScreenCoords(node.x, node.y)
       const margin = 48

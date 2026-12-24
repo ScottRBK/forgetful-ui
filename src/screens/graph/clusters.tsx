@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { GraphNodeRecord, GraphNodeType, SubgraphEdge } from '../../api/types'
 import { ConnectionBadge } from '../../components/ConnectionBadge'
 import {
+  ArrowLeftIcon,
   FrameIcon,
   ListIcon,
   MoonIcon,
@@ -369,6 +370,7 @@ export function BoardTopControls({
   onToggleTheme,
   nodeTotal,
   edgeCount,
+  backAffordance,
 }: {
   isFocused: boolean
   focus: GraphFocus | null
@@ -384,9 +386,12 @@ export function BoardTopControls({
   onToggleTheme?: () => void
   nodeTotal?: number
   edgeCount?: number
+  backAffordance?: { label: string; onBack: () => void } | null
 }) {
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start gap-x-4 gap-y-1 px-3 pt-2">
+    <div
+      className={`pointer-events-none absolute inset-x-0 top-0 ${backAffordance ? 'z-20 ' : 'z-10 '}flex flex-wrap items-start gap-x-4 gap-y-1 px-3 pt-2`}
+    >
       <div className="flex min-w-0 items-center gap-x-4">
         {isFocused && focus !== null && (
           <>
@@ -452,6 +457,17 @@ export function BoardTopControls({
         >
           <ResetIcon className="h-3.5 w-3.5" />
         </button>
+        {backAffordance ? (
+          <button
+            type="button"
+            className={`${BOARD_ICON_BTN} max-[1279px]:hidden`}
+            aria-label={backAffordance.label}
+            title={backAffordance.label}
+            onClick={backAffordance.onBack}
+          >
+            <ArrowLeftIcon className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
         <button
           type="button"
           className={BOARD_ICON_BTN}

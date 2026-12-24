@@ -3,6 +3,7 @@ import { getPlan, getProject, getTask, listTasks } from '../../api/client'
 import type { GraphNodeType, PlanRecord, TaskSummaryRecord } from '../../api/types'
 import { DetailField } from '../../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
+import { ArrowLeftIcon } from '../../components/Icons'
 import { PlanDelete, PlanEditor } from '../../components/PlanWrite'
 import { useApiData } from '../../hooks/useApiData'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
@@ -25,6 +26,7 @@ export function PlanDetailPanel({
   onRecordCreated,
   onSelectNodeRequest,
   onClose,
+  focusHref,
 }: {
   planId: number
   route: PlansRoute
@@ -34,6 +36,7 @@ export function PlanDetailPanel({
   onRecordCreated?: RecordCreatedHandler
   onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
   onClose: () => void
+  focusHref?: string | null
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const planning = featureState(capabilities, 'planning')
@@ -200,6 +203,20 @@ export function PlanDetailPanel({
             <button type="button" onClick={refresh} className="btn-secondary">
               Refresh plan
             </button>
+            {focusHref ? (
+              <a href={focusHref} className="btn-secondary">
+                Focus neighbourhood
+              </a>
+            ) : null}
+            <button
+              type="button"
+              className="btn-secondary min-[1280px]:hidden"
+              aria-label="Back to plans browser"
+              title="Back to plans browser"
+              onClick={onClose}
+            >
+              <ArrowLeftIcon className="h-3.5 w-3.5" />
+            </button>
           </div>
           {plan.state.status === 'error' && (
             <ErrorPanel
@@ -282,6 +299,7 @@ export function TaskDetailPanel({
   writesAdvertised = false,
   onBackToPlan,
   onSelectNodeRequest,
+  focusHref,
 }: {
   taskId: number
   planIdHint: number | null
@@ -290,6 +308,7 @@ export function TaskDetailPanel({
   writesAdvertised?: boolean
   onBackToPlan: (planId: number, fromTaskId?: number) => void
   onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
+  focusHref?: string | null
 }) {
   const task = useApiData(`task-detail-${taskId}-0`, (signal) => getTask(taskId, signal), canRead)
   const loadedPlanId = task.state.status === 'ready' ? task.state.data.plan_id : null
@@ -342,18 +361,25 @@ export function TaskDetailPanel({
         >
           Task
         </span>
-        <button type="button" className="btn-compact" onClick={retry}>
-          Refresh task
-        </button>
         {planId !== null && (
           <button
             type="button"
-            className="btn-compact"
+            className="btn-compact min-[1280px]:hidden"
+            aria-label="Back to plan"
+            title="Back to plan"
             onClick={() => onBackToPlan(planId, taskId)}
           >
-            Back to plan
+            <ArrowLeftIcon className="h-3.5 w-3.5" />
           </button>
         )}
+        <button type="button" className="btn-compact" onClick={retry}>
+          Refresh task
+        </button>
+        {focusHref ? (
+          <a href={focusHref} className="btn-compact">
+            Focus neighbourhood
+          </a>
+        ) : null}
       </div>
       <TaskDetailContent
         onSelectTask={

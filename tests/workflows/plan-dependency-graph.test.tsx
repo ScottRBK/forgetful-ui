@@ -363,7 +363,7 @@ describe('Plans dependency workflow', () => {
 
     navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     const detailOnLeaf = screen.getByLabelText('Task detail')
-    await user.click(within(detailOnLeaf).getByRole('button', { name: 'Back to plan' }))
+    await user.click(screen.getByRole('button', { name: 'Back to plan' }))
     // Returning to the plan is in place: the plan detail replaces the
     // task detail in the right column and the address keeps the task
     // focus until the next navigation.

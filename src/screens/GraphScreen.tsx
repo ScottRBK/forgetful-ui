@@ -7,7 +7,7 @@ import { nodeNumber } from '../lib/format'
 import type { EdgeGroupId } from '../lib/graphEdges'
 import { nodeFocusLabel, nodeTypeLabel, parseGraphNodeId } from '../lib/graphStyle'
 import type { GraphNodeBudget, GraphRoute } from '../router'
-import { navigate, pushNavigate } from '../router'
+import { navigate } from '../router'
 import { GraphBoardSection } from './graph/canvas'
 import { focusGate, summarizeGraphEdges } from './graph/clusters'
 import {
@@ -21,6 +21,7 @@ import { useFocusedGraph, useOverviewGraph } from './graph/data'
 import { ActivityStreamProvider, useMergedGraph, useNodeDetail } from './graph/patching'
 import {
   selectedPlanTaskFor,
+  useBackAffordance,
   useBrowserSelect,
   useCanvasSelection,
   useCloseDetail,
@@ -364,19 +365,10 @@ function GraphShellOverview({
       const nodeId = `plan_${planId}`
       if (merge.mergedNodes.some((node) => node.id === nodeId)) {
         selectNode(nodeId)
-      } else if (route.focus?.type === 'plan' && route.focus.id === planId) {
-        // Already focused on this plan but the node is not merged
-        // (failed/empty neighbourhood): fetch-level select instead
-        // of navigating to the identical address.
-        void selectRecord('plan', planId)
       } else {
-        pushNavigate(
-          graphRouteHref(route, {
-            focus: { type: 'plan', id: planId },
-            browser: 'plans',
-            browserId: planId,
-          }),
-        )
+        // Back to the plan is selection, not focus: fetch-level select
+        // in place so the camera and the address stay put.
+        void selectRecord('plan', planId)
       }
       // Returning to the plan shows the plan detail surface (the
       // board the task came from) in the same left column.
@@ -385,10 +377,19 @@ function GraphShellOverview({
         setLayout((current) => ({ ...current, leftOpen: true, streamOpen: false }))
       }
     },
-    [merge.mergedNodes, route, selectNode, selectRecord, sheetLayout, setLeftView],
+    [merge.mergedNodes, selectNode, selectRecord, sheetLayout, setLeftView],
   )
   backToPlanRef.current = handleBackToPlan
 
+  const backAffordance = useBackAffordance({
+    effectiveNode,
+    route,
+    browseCollection,
+    leftView,
+    detailVisible,
+    onBackToPlan: handleBackToPlan,
+    onCloseDetail: closeDetail,
+  })
   const scopedProjectId = route.projectId ?? (focus?.type === 'project' ? focus.id : null)
   const selectedPlanTask = selectedPlanTaskFor(route, effectiveNode)
   const toggleStreamPanel = useCallback(() => {
@@ -514,6 +515,7 @@ function GraphShellOverview({
               }
             }}
             onCloseDetail={closeDetail}
+            onBackToPlan={handleBackToPlan}
             detailTitle={detailTitle}
             entitySummaries={entitySummaries}
             onEntitySummaries={onListSummaries}
@@ -526,7 +528,6 @@ function GraphShellOverview({
             focusFallbackNode={focusFallbackNode}
             detail={detail}
             refreshGraphData={refreshGraphData}
-            onBackToPlan={handleBackToPlan}
             planContextTask={planContextTask}
             onSelectNodeRequest={selectRecord}
             onRecordCreated={handleRecordCreated}
@@ -565,6 +566,7 @@ function GraphShellOverview({
             connection={connection}
             onToggleStream={handleStreamControlClick}
             onToggleStreamPanel={toggleStreamPanel}
+            backAffordance={backAffordance}
             streamStatus={stream.status}
             streamPaused={stream.paused}
             capabilities={capabilities}

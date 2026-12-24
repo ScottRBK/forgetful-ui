@@ -125,6 +125,7 @@ export function LeftColumn({
   browseCollection,
   onCloseBrowseCollection,
   onCloseDetail,
+  onBackToPlan,
   detailTitle,
   entitySummaries,
   sessionDetailActive,
@@ -136,7 +137,6 @@ export function LeftColumn({
   focusFallbackNode,
   detail,
   refreshGraphData,
-  onBackToPlan,
   planContextTask,
   onSelectNodeRequest,
   onRecordCreated,
@@ -154,6 +154,7 @@ export function LeftColumn({
   browseCollection: BrowserCollection | ''
   onCloseBrowseCollection: () => void
   onCloseDetail: () => void
+  onBackToPlan: (planId: number, fromTaskId?: number) => void
   detailTitle: string
   entitySummaries: Map<number, import('../../api/types').EntitySummary>
   sessionDetailActive: boolean
@@ -165,7 +166,6 @@ export function LeftColumn({
   focusFallbackNode: GraphNodeRecord | null
   detail: ReturnType<typeof useNodeDetail>
   refreshGraphData: () => void
-  onBackToPlan: (planId: number, fromTaskId?: number) => void
   planContextTask?: { planId: number; taskId: number } | null
   onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
   onRecordCreated?: RecordCreatedHandler
@@ -237,6 +237,11 @@ export function LeftColumn({
               writesAdvertised={writesAdvertised}
               onBackToPlan={onBackToPlan}
               onSelectNodeRequest={onSelectNodeRequest}
+              focusHref={
+                richTaskId !== null
+                  ? focusHrefFor({ id: `task_${richTaskId}`, type: 'task', label: '', data: {} })
+                  : null
+              }
             />
           ) : richPlanId !== null ? (
             <PlanDetailPanel
@@ -263,6 +268,11 @@ export function LeftColumn({
               onRecordCreated={onRecordCreated}
               onSelectNodeRequest={onSelectNodeRequest}
               onClose={onCloseDetail}
+              focusHref={
+                richPlanId !== null
+                  ? focusHrefFor({ id: `plan_${richPlanId}`, type: 'plan', label: '', data: {} })
+                  : null
+              }
             />
           ) : richEntityId !== null ? (
             <>
