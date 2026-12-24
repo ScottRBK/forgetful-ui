@@ -28,6 +28,7 @@ export function PlanDetailPanel({
   onSelectNodeRequest,
   onClose,
   focusHref,
+  onEnterStage,
 }: {
   planId: number
   route: PlansRoute
@@ -38,6 +39,7 @@ export function PlanDetailPanel({
   onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
   onClose: () => void
   focusHref?: string | null
+  onEnterStage?: (planId: number) => void
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const sheetLayout = useSheetLayout()
@@ -209,6 +211,16 @@ export function PlanDetailPanel({
               <a href={focusHref} className="btn-secondary">
                 Focus neighbourhood
               </a>
+            ) : null}
+            {!sheetLayout && onEnterStage ? (
+              <button
+                type="button"
+                className="btn-secondary"
+                data-enter-stage
+                onClick={() => onEnterStage(planId)}
+              >
+                Enter stage
+              </button>
             ) : null}
             {sheetLayout && (
               <button

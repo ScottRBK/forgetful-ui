@@ -527,6 +527,29 @@ export default function GraphCanvas({
   }, [size.width, size.height])
 
   // Pan-on-select: a newly selected node is centred smoothly (zoom
+  // A view-mode change is a new framing context: frame once on each
+  // transition into a view (overview <-> focussed), never again within
+  // it. The focussed side already arms the settled-fit below; the
+  // overview side must refit too or the snapshot captured in the
+  // focussed view is restored over the whole corpus on Back. The
+  // snapshot is dropped on transition so no batch can resurrect the
+  // previous view's camera; declared after the restore effect so the
+  // fit wins within the commit.
+  const prevCenterIdRef = useRef(centerId)
+  useEffect(() => {
+    const prev = prevCenterIdRef.current
+    if (prev === centerId) return
+    prevCenterIdRef.current = centerId
+    cameraSnapshot.current = null
+    loadingFitDoneRef.current = false
+    // Arm the one-time settled fit for the new view (overview return
+    // included): onEngineStop fits once the new view's layout has
+    // settled, instead of fitting the bounds the previous view left
+    // the nodes in. User pan/zoom inside the view still wins because
+    // the fit fires once and the snapshot takes over from there.
+    autoFitPending.current = true
+  }, [centerId])
+
   // unchanged unless it was off-screen and too small to read).
   // Declared after the snapshot-restore effect so it wins within a
   // commit; the next batch snapshot then preserves the panned camera.

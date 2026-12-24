@@ -8,13 +8,15 @@ import type {
 } from '../../api/types'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
 import type { ActivityStreamStatus } from '../../hooks/useActivityStream'
-import type { CapabilityState } from '../../hooks/useCapabilities'
+import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
+import { nodeNumber } from '../../lib/format'
 import { EDGE_GROUP_STYLES, edgeGroupFor } from '../../lib/graphEdges'
 import { nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
 import { clearIdTitleCache } from '../../lib/idTitles'
 import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
-import { memoriesHref } from '../../router'
+import { memoriesHref, plansHref } from '../../router'
+import { PlanBoardSection } from '../plans/board'
 import {
   BoardBottomControls,
   BoardTopControls,
@@ -391,14 +393,14 @@ export function InViewStatus({
             <dd>
               Optional features status unknown.{' '}
               <button type="button" className="font-medium underline" onClick={retryCapabilities}>
-                Retry status
+                Retry discovery
               </button>
             </dd>
           </div>
         ) : disabledFeatures.length > 0 ? (
           <div className="flex gap-1">
             <dt className="shrink-0 font-medium text-ink-soft">Capabilities</dt>
-            <dd>Unavailable here: {disabledFeatures.join(', ')}</dd>
+            <dd>Capabilities unavailable: {disabledFeatures.join(', ')}</dd>
           </div>
         ) : null}
         {!isFocused && ov.hasMore && (
@@ -490,6 +492,100 @@ export function InViewStatus({
  * centre overlay, the capability chip at bottom-left, and the
  * out-of-scope notice. No bar container anywhere.
  */
+
+function PlanStageBoard({
+  planId,
+  route,
+  capabilities,
+  writesAdvertised,
+  selectedTaskId,
+  onExitStage,
+  onSelectTask,
+}: {
+  planId: number
+  route: GraphRoute
+  capabilities: CapabilityState
+  writesAdvertised: boolean
+  selectedTaskId: number | null
+  onExitStage?: () => void
+  onSelectTask?: (taskId: number) => void
+}) {
+  const stageRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    stageRef.current?.focus({ preventScroll: true })
+  }, [])
+  const stageRoute = {
+    kind: 'plans' as const,
+    page: route.page,
+    planId,
+    taskId: selectedTaskId,
+    projectId: route.projectId,
+    status: route.planStatus,
+    view: route.planView,
+  }
+  const viewHref = (view: 'board' | 'deps') =>
+    plansHref({
+      planId,
+      taskId: null,
+      page: route.page,
+      projectId: route.projectId,
+      status: route.planStatus,
+      view,
+    })
+  return (
+    <div
+      ref={stageRef}
+      tabIndex={-1}
+      data-plan-stage
+      className="absolute inset-0 overflow-auto bg-canvas p-4 pt-16 outline-none"
+    >
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-dark">
+          Plan stage
+        </span>
+        <fieldset className="inline-flex overflow-hidden rounded border border-line-dark p-0">
+          <legend className="sr-only">Plan view</legend>
+          <a
+            href={viewHref('board')}
+            data-plan-view="board"
+            aria-current={route.planView === 'board' ? 'true' : undefined}
+            className={`px-3 py-1.5 text-[11px] font-medium ${
+              route.planView === 'board'
+                ? 'bg-teal-soft text-teal-ink'
+                : 'text-ink-soft hover:text-ink'
+            }`}
+          >
+            Board
+          </a>
+          <a
+            href={viewHref('deps')}
+            data-plan-view="deps"
+            aria-current={route.planView === 'deps' ? 'true' : undefined}
+            className={`border-l border-line-dark px-3 py-1.5 text-[11px] font-medium ${
+              route.planView === 'deps'
+                ? 'bg-teal-soft text-teal-ink'
+                : 'text-ink-soft hover:text-ink'
+            }`}
+          >
+            Dependencies
+          </a>
+        </fieldset>
+        <span className="text-[10px] text-muted-dark">Esc to exit</span>
+        <button type="button" className="btn-secondary ml-auto" onClick={() => onExitStage?.()}>
+          Exit stage
+        </button>
+      </div>
+      <PlanBoardSection
+        route={stageRoute}
+        planId={planId}
+        canRead={featureState(capabilities, 'planning') !== 'disabled'}
+        writesAdvertised={writesAdvertised}
+        onSelectTask={onSelectTask}
+      />
+    </div>
+  )
+}
+
 export function GraphBoardSection({
   isFocused,
   focus,
@@ -520,6 +616,10 @@ export function GraphBoardSection({
   effectiveStreamOpen,
   effectiveInViewOpen,
   sheetCovering,
+  stagedPlanId,
+  onStageSelectTask,
+  writesAdvertised,
+  onExitStage,
   onToggleInView,
   streamStatus,
   streamPaused,
@@ -562,6 +662,10 @@ export function GraphBoardSection({
   effectiveStreamOpen?: boolean
   effectiveInViewOpen?: boolean
   sheetCovering?: boolean
+  stagedPlanId?: number | null
+  onStageSelectTask?: (taskId: number) => void
+  writesAdvertised?: boolean
+  onExitStage?: () => void
   onToggleInView?: () => void
   streamStatus: ActivityStreamStatus | null
   streamPaused: boolean
@@ -613,16 +717,24 @@ export function GraphBoardSection({
         />
       )}
       {showCanvas ? (
-        <GraphCanvasPanel
-          nodes={merge.mergedNodes}
-          edges={merge.mergedEdges}
-          selectedId={effectiveId}
-          onSelect={selectNode}
-          centerId={isFocused ? fg.centerId : undefined}
-          onSkippedEdges={onSkippedEdges}
-          theme={theme}
-          loading={graphLoading}
-        />
+        <div
+          className={
+            stagedPlanId !== null && stagedPlanId !== undefined
+              ? 'invisible absolute inset-0 pointer-events-none'
+              : 'absolute inset-0'
+          }
+        >
+          <GraphCanvasPanel
+            nodes={merge.mergedNodes}
+            edges={merge.mergedEdges}
+            selectedId={effectiveId}
+            onSelect={selectNode}
+            centerId={isFocused ? fg.centerId : undefined}
+            onSkippedEdges={onSkippedEdges}
+            theme={theme}
+            loading={graphLoading}
+          />
+        </div>
       ) : (
         <GraphCentreOverlay
           isFocused={isFocused}
@@ -633,6 +745,17 @@ export function GraphBoardSection({
           route={route}
           retryCapabilities={retryCapabilities}
           refreshGraphData={refreshGraphData}
+        />
+      )}
+      {stagedPlanId !== null && stagedPlanId !== undefined && (
+        <PlanStageBoard
+          planId={stagedPlanId}
+          route={route}
+          capabilities={capabilities}
+          writesAdvertised={writesAdvertised ?? false}
+          selectedTaskId={effectiveNode?.type === 'task' ? nodeNumber(effectiveNode.id) : null}
+          onExitStage={onExitStage}
+          onSelectTask={onStageSelectTask}
         />
       )}
       <BoardBottomControls

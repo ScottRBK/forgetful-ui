@@ -1103,7 +1103,7 @@ describe('capability discovery row', () => {
     render(<App />)
     const panel = await screen.findByRole('region', { name: 'In this view' })
     expect(await within(panel).findByText(/Optional features status unknown/)).toBeInTheDocument()
-    await user.click(within(panel).getByRole('button', { name: 'Retry status' }))
+    await user.click(within(panel).getByRole('button', { name: 'Retry discovery' }))
     await waitFor(() =>
       expect(within(panel).queryByText(/Optional features status unknown/)).not.toBeInTheDocument(),
     )
@@ -1131,8 +1131,8 @@ describe('capability discovery row', () => {
     ])
     render(<App />)
     const panel = await screen.findByRole('region', { name: 'In this view' })
-    expect(await within(panel).findByText(/Unavailable here: Planning/)).toBeInTheDocument()
-    expect(within(panel).queryByRole('button', { name: 'Retry status' })).not.toBeInTheDocument()
+    expect(await within(panel).findByText(/Capabilities unavailable: Planning/)).toBeInTheDocument()
+    expect(within(panel).queryByRole('button', { name: 'Retry discovery' })).not.toBeInTheDocument()
   })
 })
 

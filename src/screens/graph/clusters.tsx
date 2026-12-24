@@ -402,7 +402,7 @@ export function BoardTopControls({
   const sheetLayout = useSheetLayout()
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 top-0 ${backAffordance ? 'z-20 ' : 'z-10 '}flex flex-wrap items-start gap-x-4 gap-y-1 px-3 pt-2`}
+      className={`pointer-events-none absolute inset-x-0 top-0 ${backAffordance && !sheetLayout ? 'z-20 ' : 'z-10 '}flex flex-wrap items-start gap-x-4 gap-y-1 px-3 pt-2`}
     >
       <div className="flex min-w-0 basis-full flex-wrap items-center gap-x-4 gap-y-1 min-[1280px]:basis-auto">
         {isFocused && focus !== null ? (

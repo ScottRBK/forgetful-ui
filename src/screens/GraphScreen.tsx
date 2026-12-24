@@ -92,6 +92,7 @@ function GraphShellOverview({
   // Below 1280px the columns are sheets over the canvas (only one
   // open at a time) so the canvas keeps the full width minus the
   // rail; at desktop widths they push as before.
+  const [stagedPlanId, setStagedPlanId] = useState<number | null>(null)
   const sheetLayout = useSheetLayout()
   const isMobile = useMobileLayout()
   // Phone widths paint the graph first: sheets persisted open from a
@@ -262,6 +263,7 @@ function GraphShellOverview({
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
   const leftSurfaceVisible =
+    (stagedPlanId === null || effectiveNode?.type === 'task') &&
     layout.leftOpen &&
     mobileLeftAllowed &&
     ((leftView === 'browser' && browseCollection !== '') ||
@@ -303,6 +305,8 @@ function GraphShellOverview({
     route,
     backToPlanRef,
     onCloseDetail: closeDetail,
+    stagedPlanId,
+    onExitStage: () => setStagedPlanId(null),
   })
   const captureInspectorTrigger = useInspectorFocusReturn(effectiveId)
   captureRef.current = captureInspectorTrigger
@@ -425,6 +429,7 @@ function GraphShellOverview({
     browseCollection,
     leftView,
     detailVisible,
+    planContextTask,
     onBackToPlan: handleBackToPlan,
     onCloseDetail: closeDetail,
   })
@@ -571,6 +576,7 @@ function GraphShellOverview({
             }}
             onCloseDetail={closeDetail}
             onBackToPlan={handleBackToPlan}
+            onEnterStagePlan={setStagedPlanId}
             detailTitle={detailTitle}
             entitySummaries={entitySummaries}
             onEntitySummaries={onListSummaries}
@@ -626,6 +632,14 @@ function GraphShellOverview({
             effectiveInViewOpen={showInView}
             sheetCovering={isMobile && (leftSurfaceVisible || effectiveStreamOpen || showInView)}
             onToggleInView={toggleInViewPanel}
+            stagedPlanId={stagedPlanId}
+            onStageSelectTask={(taskId) => selectRecord('task', taskId)}
+            onExitStage={() => {
+              setStagedPlanId(null)
+              queueMicrotask(() =>
+                document.querySelector<HTMLElement>('[data-enter-stage]')?.focus(),
+              )
+            }}
             streamStatus={stream.status}
             streamPaused={stream.paused}
             capabilities={capabilities}

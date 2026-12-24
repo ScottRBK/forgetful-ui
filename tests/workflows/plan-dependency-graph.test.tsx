@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../../src/App'
@@ -460,5 +460,236 @@ describe('Plans dependency workflow', () => {
       screen.getByText('No in-plan task dependencies (1 external reference)'),
     ).toBeInTheDocument()
     expect(screen.queryByText('No task dependencies defined yet')).toBeNull()
+  })
+})
+
+describe('a task can always reach its plan (B4 item one)', () => {
+  const planNode = {
+    id: 'plan_55',
+    type: 'plan',
+    label: 'Dependency plan',
+    data: { id: 55, title: 'Dependency plan', status: 'active', project_id: 7 },
+  }
+  const taskNode = {
+    id: 'task_66',
+    type: 'task',
+    label: 'Mid task',
+    data: { id: 66, title: 'Mid task', plan_id: 55, state: 'doing' },
+  }
+  const meta = {
+    memory_count: 0,
+    total_memory_count: 0,
+    offset: 0,
+    limit: 100,
+    has_more: false,
+    entity_count: 0,
+    project_count: 1,
+    document_count: 0,
+    code_artifact_count: 0,
+    file_count: 0,
+    skill_count: 0,
+    plan_count: 1,
+    task_count: 1,
+    edge_count: 1,
+  }
+  function installGraphPlanningStub() {
+    return installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: false, files: false, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/projects',
+        handler: () => jsonResponse({ projects: [project(7, 'Synthetic project')], total: 1 }),
+      },
+      {
+        match: '/api/v1/projects/7',
+        handler: () => jsonResponse(project(7, 'Synthetic project')),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [planNode, taskNode],
+            edges: [{ id: 'e1', source: 'plan_55', target: 'task_66', type: 'plan_task' }],
+            meta,
+          }),
+      },
+      {
+        match: '/api/v1/graph/subgraph',
+        handler: () =>
+          jsonResponse({
+            nodes: [taskNode, planNode],
+            edges: [{ id: 'e1', source: 'plan_55', target: 'task_66', type: 'plan_task' }],
+            meta: {
+              center_node_id: 'task_66',
+              depth: 1,
+              node_types: ['plan', 'task'],
+              max_nodes: 100,
+              edge_count: 1,
+              truncated: false,
+            },
+          }),
+      },
+      {
+        match: '/api/v1/plans',
+        handler: () =>
+          jsonResponse({
+            plans: [
+              {
+                id: 55,
+                title: 'Dependency plan',
+                project_id: 7,
+                goal: 'Plan goal',
+                status: 'active',
+                task_count: 1,
+              },
+            ],
+            total: 1,
+            limit: 20,
+            offset: 0,
+          }),
+      },
+      {
+        match: '/api/v1/plans/55',
+        handler: () =>
+          jsonResponse({
+            id: 55,
+            title: 'Dependency plan',
+            project_id: 7,
+            goal: 'Plan goal',
+            status: 'active',
+            task_count: 1,
+          }),
+      },
+      {
+        match: '/api/v1/tasks',
+        handler: () =>
+          jsonResponse({
+            tasks: [
+              {
+                id: 66,
+                plan_id: 55,
+                title: 'Mid task',
+                state: 'doing',
+                dependency_ids: [],
+              },
+            ],
+            total: 1,
+            limit: 100,
+            offset: 0,
+          }),
+      },
+      {
+        match: /\/api\/v1\/tasks\/\d+$/,
+        handler: () =>
+          jsonResponse({
+            id: 66,
+            plan_id: 55,
+            title: 'Mid task',
+            state: 'doing',
+            dependency_ids: [],
+            criteria: [],
+          }),
+      },
+    ])
+  }
+
+  it('from the board: a task opened off the board reaches its plan', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=plans&types=memory,project,plan,task')
+    installGraphPlanningStub()
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('link', { name: /Dependency plan/ }))
+    await user.click(await screen.findByRole('button', { name: /Mid task/ }))
+    await user.click(await screen.findByRole('button', { name: 'Back to plan' }))
+    expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
+  })
+
+  it('from the canvas list selection: a task reaches its plan via the record plan_id', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=memory,project,plan,task')
+    installGraphPlanningStub()
+    const user = userEvent.setup()
+    render(<App />)
+    // The in-view list selection is the same selectRecord path a canvas
+    // click takes; the task node carries plan_id in its graph data.
+    await user.click(await screen.findByRole('button', { name: /Mid task/ }))
+    await user.click(await screen.findByRole('button', { name: 'Back to plan' }))
+    expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
+  })
+
+  it('from a deep link: a focussed task reaches its plan in place', async () => {
+    window.history.replaceState(null, '', '/#/graph?node=task_66&browser=plans&browserId=55')
+    installGraphPlanningStub()
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Back to plan' }))
+    expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
+    // Back-to-plan is selection: the focussed task address is untouched.
+    expect(window.location.hash).toContain('node=task_66')
+  })
+
+  const stageEl = () => document.querySelector('[data-plan-stage]')
+
+  it('stages the board over the canvas and restores the exact view on exit', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    window.history.replaceState(null, '', '/#/graph?browser=plans&types=memory,project,plan,task')
+    installGraphPlanningStub()
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('link', { name: /Dependency plan/ }))
+    expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
+    const nodesBefore = await screen.findByText(/^[\d,]+ nodes$/)
+
+    await user.click(await screen.findByRole('button', { name: 'Enter stage' }))
+    expect(stageEl()).not.toBeNull()
+    expect(stageEl()?.querySelector('[data-plan-board]')).not.toBeNull()
+    // The graph is hidden, not unmounted: its wrapper stays in the DOM
+    // under an invisible class, so camera/corpus/subscription survive
+    // (the camera-string round trip is asserted in Playwright, where
+    // the canvas actually ticks).
+    expect(document.querySelector('div[class*="invisible"]')).not.toBeNull()
+
+    await user.click(screen.getByRole('button', { name: 'Exit stage' }))
+    expect(stageEl()).toBeNull()
+    expect(nodesBefore).toBeInTheDocument()
+    expect(document.querySelector('div[class*="invisible"]')).toBeNull()
+  })
+
+  it('exits the stage with Escape', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    window.history.replaceState(null, '', '/#/graph?browser=plans&types=memory,project,plan,task')
+    installGraphPlanningStub()
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('link', { name: /Dependency plan/ }))
+    await user.click(await screen.findByRole('button', { name: 'Enter stage' }))
+    expect(stageEl()).not.toBeNull()
+    await user.keyboard('{Escape}')
+    expect(stageEl()).toBeNull()
+  })
+
+  it('stages the dependency view the same way', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?node=plan_55&browser=plans&browserId=55&planView=deps',
+    )
+    installGraphPlanningStub()
+    const user = userEvent.setup()
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: 'Enter stage' }))
+    expect(stageEl()).not.toBeNull()
+    expect(stageEl()?.querySelector('[data-plan-deps-graph]')).not.toBeNull()
   })
 })

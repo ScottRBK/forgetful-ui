@@ -185,6 +185,8 @@ export function useGraphEscapeStack({
   route,
   backToPlanRef,
   onCloseDetail,
+  stagedPlanId,
+  onExitStage,
 }: {
   layout: GraphLayoutState
   setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
@@ -196,6 +198,8 @@ export function useGraphEscapeStack({
   route: GraphRoute
   backToPlanRef: React.RefObject<(planId: number) => void>
   onCloseDetail: () => void
+  stagedPlanId: number | null
+  onExitStage: () => void
 }): void {
   // Stepwise, innermost first: activity stream, task to plan, the
   // detail surface (back to the remembered browser), the browser
@@ -227,6 +231,12 @@ export function useGraphEscapeStack({
           : null
       if (escapePlanId !== null) {
         backToPlanRef.current(escapePlanId)
+        event.stopPropagation()
+        event.preventDefault()
+        return
+      }
+      if (stagedPlanId !== null) {
+        onExitStage()
         event.stopPropagation()
         event.preventDefault()
         return
@@ -267,6 +277,8 @@ export function useGraphEscapeStack({
     effectiveNodeRef,
     backToPlanRef,
     onCloseDetail,
+    stagedPlanId,
+    onExitStage,
   ])
 }
 
@@ -505,6 +517,7 @@ export function useBackAffordance({
   browseCollection,
   leftView,
   detailVisible,
+  planContextTask,
   onBackToPlan,
   onCloseDetail,
 }: {
@@ -513,15 +526,33 @@ export function useBackAffordance({
   browseCollection: string
   leftView: 'browser' | 'detail'
   detailVisible: boolean
+  planContextTask?: { planId: number; taskId: number } | null
   onBackToPlan: (planId: number) => void
   onCloseDetail: () => void
 }): { label: string; onBack: () => void } | null {
   if (leftView !== 'detail' || !detailVisible) return null
   if (effectiveNode?.type === 'task' || route.focus?.type === 'task') {
+    // Derived from the task record itself first (graph nodes carry
+    // plan_id), then the browser anchor, then the in-session plan the
+    // task was opened from — never from navigation history, so a task
+    // reached from the canvas, search, the dependency graph or a deep
+    // link can always reach its plan.
+    const taskId = effectiveNode?.type === 'task' ? nodeNumber(effectiveNode.id) : route.focus?.id
     const planId =
       effectiveNode?.type === 'task'
-        ? (asNumber(effectiveNode.data.plan_id) ?? route.browserId)
-        : route.browserId
+        ? (asNumber(effectiveNode.data.plan_id) ??
+          route.browserId ??
+          (planContextTask !== null &&
+          planContextTask !== undefined &&
+          planContextTask.taskId === taskId
+            ? planContextTask.planId
+            : null))
+        : (route.browserId ??
+          (planContextTask !== null &&
+          planContextTask !== undefined &&
+          planContextTask.taskId === taskId
+            ? planContextTask.planId
+            : null))
     if (planId !== null) {
       return { label: 'Back to plan', onBack: () => onBackToPlan(planId) }
     }

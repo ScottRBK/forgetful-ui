@@ -681,10 +681,22 @@ body {
   }
 
   .plan-board-column {
-    width: 210px;
-    flex: 0 0 210px;
+    width: min(240px, 78vw);
+    flex: 0 0 min(240px, 78vw);
     min-width: 0;
     overflow-wrap: anywhere;
+  }
+
+  @media (min-width: 1280px) {
+    .plan-board-columns {
+      width: 100%;
+    }
+
+    .plan-board-column {
+      flex: 1 1 0;
+      width: auto;
+      min-width: 180px;
+    }
   }
 
   .plan-deps-scroll {
