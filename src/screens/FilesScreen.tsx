@@ -2,12 +2,14 @@ import { useEffect, useState } from 'react'
 import { getFile, listFiles } from '../api/client'
 import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
+import { FileCreateForm, FileDelete, FileEditor } from '../components/FileWrite'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
 import { ProjectSelect } from '../components/ProjectSelect'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
 import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
 import type { FilesRoute } from '../router'
@@ -19,8 +21,10 @@ function formatBytes(value: number | null | undefined): string {
   return `${(value / 1024).toFixed(1)} KiB`
 }
 
-function FileDetail({ fileId }: { fileId: number }) {
+function FileDetail({ fileId, writesAdvertised }: { fileId: number; writesAdvertised: boolean }) {
+  const writeMode = useWriteMode(writesAdvertised)
   const detail = useApiData(`file-${fileId}`, (signal) => getFile(fileId, signal))
+  const [savedNotice, setSavedNotice] = useState<{ id: number } | null>(null)
   if (detail.state.status === 'loading')
     return <p className="p-4 text-[12px] text-muted">Loading file metadata…</p>
   if (detail.state.status === 'error') {
@@ -61,6 +65,29 @@ function FileDetail({ fileId }: { fileId: number }) {
         <DetailField label="Created">{formatDate(file.created_at)}</DetailField>
         <DetailField label="Updated">{formatDate(file.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          {savedNotice !== null && savedNotice.id === file.id && (
+            <p className="text-[11px] text-teal-ink" role="status">
+              Saved.
+            </p>
+          )}
+          <FileEditor
+            file={file}
+            onSaved={(updated) => {
+              setSavedNotice({ id: updated.id })
+              detail.retry()
+            }}
+            onEdited={() => setSavedNotice(null)}
+            onWriteRefused={() => undefined}
+          />
+          <FileDelete
+            file={file}
+            onDeleted={() => navigate(filesHref({}))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
     </div>
   )
 }
@@ -69,11 +96,15 @@ export default function FilesScreen({
   route,
   capabilities,
   retryCapabilities,
+  writesAdvertised = false,
 }: {
   route: FilesRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
+  writesAdvertised?: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const [mimeInput, setMimeInput] = useState(route.mimeType ?? '')
   useEffect(() => setMimeInput(route.mimeType ?? ''), [route.mimeType])
   const files = featureState(capabilities, 'files')
@@ -155,6 +186,24 @@ export default function FilesScreen({
         })}
         list={
           <>
+            {writeMode && (
+              <div className="border-b border-line px-3 py-2.5">
+                {showCreate ? (
+                  <FileCreateForm
+                    onCreated={(result) => navigate(filesHref({ fileId: result.id }))}
+                    onWriteRefused={() => undefined}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setShowCreate(true)}
+                  >
+                    New file
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
               <ProjectSelect
                 value={route.projectId}
@@ -266,7 +315,7 @@ export default function FilesScreen({
         }
         detail={
           route.fileId !== null ? (
-            <FileDetail fileId={route.fileId} />
+            <FileDetail fileId={route.fileId} writesAdvertised={writesAdvertised} />
           ) : (
             <div className="p-4">
               <p className="text-[13px] font-medium text-ink">Select a file</p>

@@ -1,17 +1,21 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ApiError, getGraphOverview, getNodeDetail, getSubgraph, isAbortError } from '../api/client'
 import type {
   GraphNodeRecord,
   GraphNodeType,
   GraphOverviewMeta,
+  MemoryRecord,
   NodeDetail,
   SubgraphEdge,
   SubgraphResponse,
 } from '../api/types'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { AlertIcon, ArrowLeftIcon, RefreshIcon } from '../components/Icons'
+import { MemoryLinks } from '../components/MemoryLinks'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
-import { asString, asStringList, nodeNumber } from '../lib/format'
+import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
+import { useWriteMode } from '../hooks/useWriteMode'
+import { asNumber, asString, asStringList, nodeNumber } from '../lib/format'
 import {
   EDGE_GROUP_ORDER,
   EDGE_GROUP_STYLES,
@@ -22,6 +26,7 @@ import {
   entityRelationshipSubtypes,
   normalizeHiddenEdgeGroups,
 } from '../lib/graphEdges'
+import { graphNodeHref } from '../lib/graphNodeLinks'
 import {
   CORE_GRAPH_NODE_TYPES,
   GRAPH_NODE_TYPES,
@@ -33,8 +38,10 @@ import {
   normalizeHiddenGraphNodeTypes,
   parseGraphNodeId,
 } from '../lib/graphStyle'
+import { clearIdTitleCache } from '../lib/idTitles'
 import type { GraphFocus, GraphRoute, MemoryQuery } from '../router'
 import { graphHref, memoriesHref, navigate } from '../router'
+import { FilterCheckbox, NodeTypeDot } from './graph/clusters'
 
 const GraphCanvas = lazy(() => import('../components/GraphCanvas'))
 
@@ -64,6 +71,7 @@ function graphRouteHref(
     hiddenNodeTypes?: GraphNodeType[]
     hiddenEdgeGroups?: readonly EdgeGroupId[]
     projectId?: number | null
+    crossPageEdges?: boolean
   } = {},
 ): string {
   return graphHref({
@@ -74,13 +82,77 @@ function graphRouteHref(
     nodeTypes: overrides.nodeTypes ?? route.nodeTypes,
     hiddenNodeTypes: overrides.hiddenNodeTypes ?? route.hiddenNodeTypes,
     hiddenEdgeGroups: overrides.hiddenEdgeGroups ?? route.hiddenEdgeGroups,
+    crossPageEdges: overrides.crossPageEdges ?? route.crossPageEdges,
     ...memoryQueryContext(route),
   })
 }
 
 const MAX_NODES = 100
 const OVERVIEW_PAGE_SIZE = 100
+// Fallback only, for servers that send no truncation signal in meta: the
+// notice fires when a page reports at least this many entities. The copy
+// never names this number, so a server-side limit change cannot make the
+// interface lie about the ceiling it was actually given.
 const ENTITY_CAP = 10_000
+
+/**
+ * Which collections this overview page's meta says were cut, or null when
+ * the response carries no truncation signal at all. `collection_limits`
+ * is authoritative when present (including an explicit not-truncated); a
+ * bare top-level `truncated` is next and names no collection, so it keeps
+ * the historical entity reading; an absent signal returns null so the
+ * caller can fall back to the count threshold.
+ */
+function truncatedCollectionsFromMeta(meta: GraphOverviewMeta): string[] | null {
+  const limits = meta.collection_limits
+  if (limits && typeof limits === 'object') {
+    if (limits.truncated === true) {
+      const types = limits.truncated_types
+      const valid = Array.isArray(types)
+        ? types.filter((t): t is string => typeof t === 'string' && t !== '')
+        : []
+      return valid.length > 0 ? valid : ['entity']
+    }
+    if (limits.truncated === false) return []
+  }
+  if (typeof meta.truncated === 'boolean') return meta.truncated ? ['entity'] : []
+  return null
+}
+
+const COLLECTION_LABELS: Record<string, [string, string, string]> = {
+  document: ['Document', 'Documents', 'documents'],
+  entity: ['Entity', 'Entities', 'entities'],
+  plan: ['Plan', 'Plans', 'plans'],
+  task: ['Task', 'Tasks', 'tasks'],
+  memory: ['Memory', 'Memories', 'memories'],
+  project: ['Project', 'Projects', 'projects'],
+  code_artifact: ['Code artifact', 'Code artifacts', 'code artifacts'],
+  file: ['File', 'Files', 'files'],
+  skill: ['Skill', 'Skills', 'skills'],
+}
+
+function joinLabels(parts: string[]): string {
+  if (parts.length <= 1) return parts[0] ?? ''
+  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
+}
+
+function capNoticeText(collections: readonly string[]): string {
+  if (collections.length === 1 && collections[0] === 'entity') {
+    return 'Entity results are capped by the API; some entities may be missing.'
+  }
+  const labels: [string, string, string][] = collections.map(
+    (type) =>
+      COLLECTION_LABELS[type] ??
+      ([type[0]?.toUpperCase() + type.slice(1), type, type] as [string, string, string]),
+  )
+  const subject = joinLabels(
+    labels.map(([singular, plural, pluralLower], index) =>
+      collections.length === 1 ? singular : index === 0 ? plural : pluralLower,
+    ),
+  )
+  const objects = joinLabels(labels.map(([, , pluralLower]) => pluralLower))
+  return `${subject} results are capped by the API; some ${objects} may be missing.`
+}
 const DETAIL_SKELETON = ['one', 'two', 'three', 'four', 'five'] as const
 const OPTIONAL_GRAPH_TYPES = GRAPH_NODE_TYPES.filter(
   (type) => !CORE_GRAPH_NODE_TYPES.includes(type),
@@ -261,21 +333,16 @@ function EdgeGroupFilter({
         {EDGE_GROUP_ORDER.map((id) => {
           const group = EDGE_GROUP_STYLES[id]
           return (
-            <label
+            <FilterCheckbox
               key={id}
-              className="inline-flex items-center gap-1.5 text-[11px] text-sidebar-muted"
+              checked={!hidden.includes(id)}
               title={group.summary}
+              onChange={(checked) => onToggle(id, checked)}
+              ariaLabel={`Show ${group.label} connections`}
             >
-              <input
-                type="checkbox"
-                className="accent-teal"
-                checked={!hidden.includes(id)}
-                onChange={(event) => onToggle(id, event.target.checked)}
-                aria-label={`Show ${group.label} connections`}
-              />
               <EdgeGroupSwatch group={group} tone="canvas" />
               {group.label}
-            </label>
+            </FilterCheckbox>
           )
         })}
       </div>
@@ -365,6 +432,8 @@ interface OverviewData {
   loadedMemories: number
   pages: number
   maxEntityCount: number
+  truncatedCollections: string[] | null
+  crossPageEdges: boolean
 }
 
 interface OverviewProgress {
@@ -386,6 +455,7 @@ async function loadGraphOverview(
   projectId: number | null,
   signal: AbortSignal,
   onProgress: (progress: OverviewProgress) => void,
+  options: { crossPageEdges: boolean },
 ): Promise<OverviewData> {
   const nodeMap = new Map<string, GraphNodeRecord>()
   const edgeMap = new Map<string, SubgraphEdge>()
@@ -394,10 +464,17 @@ async function loadGraphOverview(
   let pages = 0
   let totalMemories = 0
   let maxEntityCount = 0
+  let truncatedCollections: string[] | null = null
 
   for (;;) {
     const response = await getGraphOverview(
-      { nodeTypes, projectId, limit: OVERVIEW_PAGE_SIZE, offset },
+      {
+        nodeTypes,
+        projectId,
+        limit: OVERVIEW_PAGE_SIZE,
+        offset,
+        crossPageEdges: options.crossPageEdges,
+      },
       signal,
     )
     if (
@@ -444,6 +521,10 @@ async function loadGraphOverview(
     }
     pages += 1
     maxEntityCount = Math.max(maxEntityCount, graphNumber(meta.entity_count) ?? 0)
+    const truncatedSignal = truncatedCollectionsFromMeta(meta)
+    if (truncatedSignal !== null) {
+      truncatedCollections = [...new Set([...(truncatedCollections ?? []), ...truncatedSignal])]
+    }
     onProgress({
       loadedMemories: seenMemoryIds.size,
       totalMemories,
@@ -474,6 +555,8 @@ async function loadGraphOverview(
     loadedMemories: seenMemoryIds.size,
     pages,
     maxEntityCount,
+    truncatedCollections,
+    crossPageEdges: options.crossPageEdges,
   }
 }
 
@@ -528,6 +611,48 @@ function scopeOverviewData(
   }
 }
 
+function numericList(value: unknown): number[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is number => typeof item === 'number' && Number.isFinite(item))
+    : []
+}
+
+/**
+ * The record the link panel needs for a graph memory node. The graph already
+ * knows the node's type and id, and the node detail carries the stored links,
+ * so linking from here needs no trip through the memory page.
+ */
+function memoryRecordFromDetail(detail: NodeDetail, node: GraphNodeRecord): MemoryRecord | null {
+  const numericId = nodeNumber(node.id)
+  if (numericId === null) return null
+  return {
+    id: numericId,
+    title: detailHeading(detail, node.label),
+    content: asString(detail.content) ?? '',
+    context: asString(detail.context),
+    keywords: asStringList(detail.keywords),
+    tags: asStringList(detail.tags),
+    importance: asNumber(detail.importance) ?? 0,
+    created_at: asString(detail.created_at) ?? '',
+    updated_at: asString(detail.updated_at) ?? '',
+    project_ids: numericList(detail.project_ids),
+    linked_memory_ids: numericList(detail.linked_memory_ids),
+    code_artifact_ids: numericList(detail.code_artifact_ids),
+    document_ids: numericList(detail.document_ids),
+    file_ids: numericList(detail.file_ids),
+    skill_ids: numericList(detail.skill_ids),
+    source_repo: asString(detail.source_repo),
+    source_files: asStringList(detail.source_files),
+    source_url: asString(detail.source_url),
+    confidence: asNumber(detail.confidence),
+    encoding_agent: asString(detail.encoding_agent),
+    encoding_version: asString(detail.encoding_version),
+    agent_id: asString(detail.agent_id),
+    agent_version: asString(detail.agent_version),
+    agent_model: asString(detail.agent_model),
+  }
+}
+
 function useNodeDetail(
   selectedNode: GraphNodeRecord | null,
   refreshToken: number,
@@ -537,6 +662,11 @@ function useNodeDetail(
   const nodeId = selectedNode?.id ?? null
   const nodeType = selectedNode?.type ?? null
   const numericId = nodeId === null ? null : nodeNumber(nodeId)
+  // The last ready detail, keyed by node. A refresh of the same node (after
+  // linking, say) keeps it on screen instead of dropping to the skeleton and
+  // unmounting the write forms that hang off it, the same reason the memory
+  // detail keeps its ready record while a refetch runs.
+  const readyRef = useRef<{ key: string; detail: NodeDetail } | null>(null)
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: refresh/detail tokens reload
   useEffect(() => {
@@ -546,10 +676,16 @@ function useNodeDetail(
     }
     const controller = new AbortController()
     let active = true
-    setDetailState({ status: 'loading' })
+    const key = `${nodeType}:${numericId}`
+    setDetailState(() =>
+      readyRef.current?.key === key
+        ? { status: 'ready', detail: readyRef.current.detail }
+        : { status: 'loading' },
+    )
     getNodeDetail(nodeType, numericId, controller.signal)
       .then((detail) => {
         if (!active || controller.signal.aborted) return
+        readyRef.current = { key, detail }
         setDetailState({ status: 'ready', detail })
       })
       .catch((error: unknown) => {
@@ -596,6 +732,35 @@ function typeDisabledReason(
   return null
 }
 
+/** The cross-page links control, kept on the canvas panel in both graph modes. The choice lives in the URL, so a shared link reproduces the exact view. Cross-page links are on unless the shared link turned them off. */
+function GraphControlCluster({
+  crossPageEdges,
+  onCrossPageEdgesChange,
+}: {
+  crossPageEdges: boolean
+  onCrossPageEdgesChange: (enabled: boolean) => void
+}) {
+  const helpId = useId()
+  return (
+    <div className="flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-sidebar-line px-3 py-2">
+      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-200">
+        <input
+          type="checkbox"
+          className="accent-teal"
+          checked={crossPageEdges}
+          onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
+          aria-label="Cross-page links"
+          aria-describedby={helpId}
+        />
+        Cross-page links
+      </label>
+      <p id={helpId} className="basis-full text-[10px] leading-relaxed text-slate-400">
+        Cross-page links include memory links whose endpoints are on different overview pages.
+      </p>
+    </div>
+  )
+}
+
 function GraphViewBody({
   nodes,
   edges,
@@ -608,6 +773,9 @@ function GraphViewBody({
   hiddenEdgeCount = 0,
   hiddenEdgeGroups,
   onToggleEdgeGroup,
+  writesAdvertised,
+  crossPageEdges,
+  onCrossPageEdgesChange,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -620,8 +788,14 @@ function GraphViewBody({
   hiddenEdgeCount?: number
   hiddenEdgeGroups: readonly EdgeGroupId[]
   onToggleEdgeGroup: (group: EdgeGroupId, visible: boolean) => void
+  writesAdvertised: boolean
+  crossPageEdges: boolean
+  onCrossPageEdgesChange: (enabled: boolean) => void
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [lockedForId, setLockedForId] = useState<number | null>(null)
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? null
+  const resourceLink = selectedNode ? graphNodeHref(selectedNode) : null
   const selectedFocusHref = selectedNode && focusHref ? focusHref(selectedNode) : null
   const types = Array.from(new Set(nodes.map((node) => node.type)))
   const edgeSummary = useMemo(() => {
@@ -636,10 +810,24 @@ function GraphViewBody({
       subtypes: entityRelationshipSubtypes(edges),
     }
   }, [edges])
+  const selectedNumericId = selectedNode ? nodeNumber(selectedNode.id) : null
+  // Only memories can be linked, so the affordance exists only on a memory
+  // node. Other node types never reach the link panel.
+  const memoryForLinks =
+    selectedNode?.type === 'memory' && detailState.status === 'ready'
+      ? memoryRecordFromDetail(detailState.detail, selectedNode)
+      : null
+  const showLinks =
+    memoryForLinks !== null &&
+    (writeMode || (selectedNumericId !== null && lockedForId === selectedNumericId))
 
   return (
     <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
       <section className="graph-panel">
+        <GraphControlCluster
+          crossPageEdges={crossPageEdges}
+          onCrossPageEdgesChange={onCrossPageEdgesChange}
+        />
         <div className="h-[420px] sm:h-[500px] lg:h-[calc(100dvh-280px)] lg:min-h-[420px]">
           <Suspense
             fallback={
@@ -697,11 +885,30 @@ function GraphViewBody({
                 nodeType={selectedNode.type}
                 onRetry={onRetryDetail}
               />
+              {resourceLink && (
+                <div className="border-t border-line p-3">
+                  <a href={resourceLink.href} className="btn-secondary">
+                    {resourceLink.label}
+                  </a>
+                </div>
+              )}
               {selectedFocusHref !== null && (
                 <div className="border-t border-line p-3">
                   <a href={selectedFocusHref} className="btn-secondary">
                     Focus neighbourhood
                   </a>
+                </div>
+              )}
+              {showLinks && memoryForLinks !== null && (
+                <div className="border-t border-line p-3">
+                  <MemoryLinks
+                    key={memoryForLinks.id}
+                    memory={memoryForLinks}
+                    onChanged={onRetryDetail}
+                    onWriteRefused={() => {
+                      if (selectedNumericId !== null) setLockedForId(selectedNumericId)
+                    }}
+                  />
                 </div>
               )}
             </>
@@ -812,10 +1019,12 @@ function OverviewGraphView({
   route,
   capabilities,
   retryCapabilities,
+  writesAdvertised,
 }: {
   route: GraphRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
+  writesAdvertised: boolean
 }) {
   const [overviewState, setOverviewState] = useState<OverviewState>({
     status: 'loading',
@@ -825,6 +1034,8 @@ function OverviewGraphView({
   })
   const [refreshToken, setRefreshToken] = useState(0)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const clearNodeSelection = useCallback(() => setSelectedNodeId(null), [])
+  useGraphInspectorClear(clearNodeSelection)
 
   const capabilityResolved = capabilities.status !== 'loading'
   const effectiveTypes = useMemo(() => {
@@ -856,12 +1067,18 @@ function OverviewGraphView({
       pages: 0,
     }
     setOverviewState({ status: 'loading', ...latestProgress })
-    loadGraphOverview(effectiveTypes, route.projectId, controller.signal, (progress) => {
-      latestProgress = progress
-      if (active && !controller.signal.aborted) {
-        setOverviewState({ status: 'loading', ...progress })
-      }
-    })
+    loadGraphOverview(
+      effectiveTypes,
+      route.projectId,
+      controller.signal,
+      (progress) => {
+        latestProgress = progress
+        if (active && !controller.signal.aborted) {
+          setOverviewState({ status: 'loading', ...progress })
+        }
+      },
+      { crossPageEdges: route.crossPageEdges },
+    )
       .then((data) => {
         if (!active || controller.signal.aborted) return
         setOverviewState({ status: 'ready', data })
@@ -878,7 +1095,7 @@ function OverviewGraphView({
       active = false
       controller.abort()
     }
-  }, [route.projectId, typeKey, refreshToken, capabilityResolved])
+  }, [route.projectId, typeKey, refreshToken, capabilityResolved, route.crossPageEdges])
 
   const rawData = overviewState.status === 'ready' ? overviewState.data : null
   const scoped = useMemo(
@@ -907,6 +1124,14 @@ function OverviewGraphView({
     overviewState.status === 'ready' && display.nodes.length === 0 && scoped.nodes.length > 0
   const selectedNode = display.nodes.find((node) => node.id === selectedNodeId) ?? null
   const detail = useNodeDetail(selectedNode, refreshToken)
+  // A link change alters edges, not just the selected node's detail, so it
+  // refreshes the graph data too (useNodeDetail also refetches on the token).
+  // Selection state lives here and the canvas is not remounted, so neither
+  // the selection nor the camera moves.
+  const refreshGraphData = useCallback(() => {
+    clearIdTitleCache()
+    setRefreshToken((value) => value + 1)
+  }, [])
 
   useEffect(() => {
     setSelectedNodeId((current) =>
@@ -923,14 +1148,19 @@ function OverviewGraphView({
   const memoryCount = display.nodes.filter((node) => node.type === 'memory').length
   const projectCount = display.nodes.filter((node) => node.type === 'project').length
   const unavailableSelectedTypes = route.nodeTypes.filter((type) => !effectiveTypes.includes(type))
-  const entityCapped =
-    effectiveTypes.includes('entity') && (rawData?.maxEntityCount ?? 0) >= ENTITY_CAP
+  const truncatedCollections =
+    rawData?.truncatedCollections ??
+    ((rawData?.maxEntityCount ?? 0) >= ENTITY_CAP ? ['entity'] : null)
+  const shownTruncatedCollections = (truncatedCollections ?? []).filter((type) =>
+    effectiveTypes.includes(type as GraphNodeType),
+  )
 
   function updateRoute(params: {
     nodeTypes?: GraphNodeType[]
     projectId?: number | null
     hiddenNodeTypes?: GraphNodeType[]
     hiddenEdgeGroups?: readonly EdgeGroupId[]
+    crossPageEdges?: boolean
   }): void {
     navigate(
       graphRouteHref(route, {
@@ -944,6 +1174,7 @@ function OverviewGraphView({
           params.hiddenEdgeGroups === undefined
             ? route.hiddenEdgeGroups
             : normalizeHiddenEdgeGroups(params.hiddenEdgeGroups),
+        crossPageEdges: params.crossPageEdges ?? route.crossPageEdges,
       }),
     )
   }
@@ -971,16 +1202,6 @@ function OverviewGraphView({
     }
     updateRoute({ nodeTypes: next })
   }
-
-  const overviewNotice = (
-    <div className="notice-warn">
-      <AlertIcon className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-      <p>
-        Some connections between memories may be missing until Forgetful #221 is fixed. Each memory
-        page only includes links whose endpoints are on that page. Stored links are not lost.
-      </p>
-    </div>
-  )
 
   return (
     <div className="space-y-4 p-4 sm:p-5">
@@ -1015,7 +1236,7 @@ function OverviewGraphView({
           </div>
           <button
             type="button"
-            onClick={() => setRefreshToken((value) => value + 1)}
+            onClick={refreshGraphData}
             aria-label="Refresh overview"
             className="btn-secondary ml-auto"
           >
@@ -1053,15 +1274,15 @@ function OverviewGraphView({
             </legend>
             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1.5">
               {CORE_GRAPH_NODE_TYPES.map((type) => (
-                <label key={type} className="inline-flex items-center gap-1.5 text-[11px]">
-                  <input
-                    type="checkbox"
-                    checked={!route.hiddenNodeTypes.includes(type)}
-                    onChange={(event) => setCoreVisible(type, event.target.checked)}
-                    aria-label={nodeTypeLabel(type)}
-                  />
+                <FilterCheckbox
+                  key={type}
+                  checked={!route.hiddenNodeTypes.includes(type)}
+                  onChange={(checked) => setCoreVisible(type, checked)}
+                  ariaLabel={nodeTypeLabel(type)}
+                >
+                  <NodeTypeDot type={type} />
                   {nodeTypeLabel(type)}
-                </label>
+                </FilterCheckbox>
               ))}
               {OPTIONAL_GRAPH_TYPES.map((type) => {
                 const reason = typeDisabledReason(
@@ -1072,22 +1293,17 @@ function OverviewGraphView({
                 )
                 const checked = effectiveTypes.includes(type)
                 return (
-                  <label
+                  <FilterCheckbox
                     key={type}
-                    className={`inline-flex items-center gap-1.5 text-[11px] ${
-                      reason ? 'text-muted' : 'text-ink-soft'
-                    }`}
+                    checked={checked}
+                    disabled={reason !== null}
                     title={reason ?? undefined}
+                    onChange={(checked) => toggleType(type, checked)}
+                    ariaLabel={`Include ${nodeTypeLabel(type)}`}
                   >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      disabled={reason !== null}
-                      onChange={(event) => toggleType(type, event.target.checked)}
-                      aria-label={`Include ${nodeTypeLabel(type)}`}
-                    />
+                    <NodeTypeDot type={type} />
                     {nodeTypeLabel(type)}
-                  </label>
+                  </FilterCheckbox>
                 )
               })}
             </div>
@@ -1106,9 +1322,14 @@ function OverviewGraphView({
             requested.
           </p>
         )}
-        {entityCapped && (
+        {shownTruncatedCollections.length > 0 && (
           <p className="mt-1 text-[10px] text-warn-ink">
-            Entity results are capped at 10,000 by the API; some entities may be missing.
+            {capNoticeText(shownTruncatedCollections)}
+          </p>
+        )}
+        {!route.crossPageEdges && (
+          <p className="mt-1 text-[10px] text-muted">
+            Cross-page links are off, so links between pages are not shown.
           </p>
         )}
         {capabilities.status === 'unknown' && (
@@ -1121,15 +1342,12 @@ function OverviewGraphView({
         )}
       </div>
 
-      {overviewNotice}
-
       {overviewState.status === 'loading' && (
         <div className="rounded-md border border-line bg-panel p-5" aria-busy="true">
           <p className="text-[12px] font-medium text-ink">Loading graph overview…</p>
           <p className="mt-1 text-[11px] text-muted">
             Loaded {overviewState.loadedMemories} of {overviewState.totalMemories ?? '…'} memories
-            {' · '}page {overviewState.pages || 0}. Links between memories are only included when
-            both endpoints are on the same page.
+            {' · '}page {overviewState.pages || 0}.
           </p>
         </div>
       )}
@@ -1141,7 +1359,7 @@ function OverviewGraphView({
             message={`${overviewState.message} Loaded ${overviewState.loadedMemories} of ${
               overviewState.totalMemories ?? '…'
             } memories before the failure.`}
-            onRetry={() => setRefreshToken((value) => value + 1)}
+            onRetry={refreshGraphData}
           />
         </div>
       )}
@@ -1167,9 +1385,12 @@ function OverviewGraphView({
             selectedId={selectedNodeId}
             onSelect={setSelectedNodeId}
             detailState={detail.state}
-            onRetryDetail={detail.retry}
+            onRetryDetail={refreshGraphData}
             hiddenEdgeGroups={route.hiddenEdgeGroups}
             onToggleEdgeGroup={toggleEdgeGroup}
+            writesAdvertised={writesAdvertised}
+            crossPageEdges={route.crossPageEdges}
+            onCrossPageEdgesChange={(enabled) => updateRoute({ crossPageEdges: enabled })}
             focusHref={(node) => {
               const focus = parseGraphNodeId(node.id)
               if (focus === null) return null
@@ -1244,9 +1465,27 @@ function UnavailableFocusPanel({
   )
 }
 
-function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFocus }) {
+function FocusedGraphView({
+  route,
+  focus,
+  writesAdvertised,
+}: {
+  route: GraphRoute
+  focus: GraphFocus
+  writesAdvertised: boolean
+}) {
   const [graphState, setGraphState] = useState<GraphState>({ status: 'loading' })
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const inspectorDismissedRef = useRef(false)
+  const clearNodeSelection = useCallback(() => {
+    inspectorDismissedRef.current = true
+    setSelectedNodeId(null)
+  }, [])
+  useGraphInspectorClear(clearNodeSelection)
+  const selectNode = useCallback((nodeId: string | null) => {
+    inspectorDismissedRef.current = false
+    setSelectedNodeId(nodeId)
+  }, [])
   const [refreshToken, setRefreshToken] = useState(0)
   const centerId = `${focus.type}_${focus.id}`
 
@@ -1256,6 +1495,7 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
   // because they do not change the centre.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the centre resets the selection
   useEffect(() => {
+    inspectorDismissedRef.current = false
     setSelectedNodeId(null)
   }, [centerId])
 
@@ -1279,9 +1519,11 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
           return
         }
         setGraphState({ status: 'ready', data })
-        setSelectedNodeId((current) =>
-          current && data.nodes.some((node) => node.id === current) ? current : centerId,
-        )
+        setSelectedNodeId((current) => {
+          if (inspectorDismissedRef.current) return null
+          if (current && data.nodes.some((node) => node.id === current)) return current
+          return centerId
+        })
       })
       .catch((error: unknown) => {
         if (!active || controller.signal.aborted || isAbortError(error)) return
@@ -1300,6 +1542,10 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
   const nodes = graphState.status === 'ready' ? graphState.data.nodes : []
   const selectedNode = nodes.find((node) => node.id === selectedNodeId) ?? null
   const detail = useNodeDetail(selectedNode, refreshToken)
+  const refreshGraphData = useCallback(() => {
+    clearIdTitleCache()
+    setRefreshToken((value) => value + 1)
+  }, [])
   const endpointEdges = useMemo(() => {
     if (graphState.status !== 'ready') return []
     const ids = new Set(graphState.data.nodes.map((node) => node.id))
@@ -1379,7 +1625,7 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
             </nav>
             <button
               type="button"
-              onClick={() => setRefreshToken((value) => value + 1)}
+              onClick={refreshGraphData}
               aria-label="Refresh graph"
               title="Refresh graph"
               className="btn-secondary"
@@ -1426,7 +1672,7 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
           <ErrorPanel
             title="Could not load graph"
             message={graphState.message}
-            onRetry={() => setRefreshToken((value) => value + 1)}
+            onRetry={refreshGraphData}
           />
         </div>
       )}
@@ -1446,13 +1692,18 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
             nodes={nodes}
             edges={visibleEdges}
             selectedId={selectedNodeId}
-            onSelect={setSelectedNodeId}
+            onSelect={selectNode}
             centerId={centerId}
             detailState={detail.state}
-            onRetryDetail={detail.retry}
+            onRetryDetail={refreshGraphData}
             hiddenEdgeCount={hiddenEdgeCount}
             hiddenEdgeGroups={route.hiddenEdgeGroups}
             onToggleEdgeGroup={toggleEdgeGroup}
+            writesAdvertised={writesAdvertised}
+            crossPageEdges={route.crossPageEdges}
+            onCrossPageEdgesChange={(enabled) =>
+              navigate(graphRouteHref(route, { crossPageEdges: enabled }))
+            }
           />
         </>
       )}
@@ -1464,10 +1715,12 @@ export default function GraphScreen({
   route,
   capabilities,
   retryCapabilities,
+  writesAdvertised,
 }: {
   route: GraphRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
+  writesAdvertised: boolean
 }) {
   if (route.focus === null) {
     return (
@@ -1475,6 +1728,7 @@ export default function GraphScreen({
         route={route}
         capabilities={capabilities}
         retryCapabilities={retryCapabilities}
+        writesAdvertised={writesAdvertised}
       />
     )
   }
@@ -1489,5 +1743,5 @@ export default function GraphScreen({
       />
     )
   }
-  return <FocusedGraphView route={route} focus={route.focus} />
+  return <FocusedGraphView route={route} focus={route.focus} writesAdvertised={writesAdvertised} />
 }
