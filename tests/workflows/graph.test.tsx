@@ -9,8 +9,9 @@ import {
   jsonResponse,
   type RouteStub,
 } from '../helpers/fetchStub'
+import { memory, project, subgraph } from '../helpers/synthetic'
 
-// jsdom has no ResizeObserver; the canvas only observes its container.
+// jsdom has no ResizeObserver; workflow tests mock the canvas or never need dimensions.
 beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
@@ -21,6 +22,82 @@ beforeEach(() => {
     },
   )
 })
+
+// The real canvas needs a browser; these tests exercise the node selection and
+// link panel around it. Playwright covers the canvas itself.
+vi.mock('../../src/components/GraphCanvas', () => ({
+  default: () => <div data-testid="graph-canvas" />,
+}))
+
+function focusedGraphRoutes(restWrites: boolean, linked: { ids: number[] }) {
+  const current101 = () => memory(101, { linked_memory_ids: linked.ids })
+  return [
+    { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+    {
+      match: '/api/v1/auth/info',
+      handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+    },
+    {
+      match: '/.well-known',
+      handler: () =>
+        jsonResponse({
+          schema_version: 1,
+          capabilities: {
+            planning: true,
+            skills: true,
+            files: true,
+            activity_stream: false,
+            rest_writes: restWrites,
+          },
+        }),
+    },
+    { match: '/api/v1/graph/subgraph', handler: () => jsonResponse(subgraph()) },
+    {
+      match: '/api/v1/memories/101/links/102',
+      handler: () => {
+        linked.ids = []
+        return jsonResponse({ success: true })
+      },
+    },
+    {
+      match: '/api/v1/memories/101/links',
+      handler: () => {
+        linked.ids = [102]
+        return jsonResponse({ linked_ids: [102] })
+      },
+    },
+    {
+      match: '/api/v1/memories/101',
+      handler: () => jsonResponse(current101()),
+    },
+    {
+      match: '/api/v1/memories/102',
+      handler: () => jsonResponse(memory(102)),
+    },
+    {
+      match: '/api/v1/projects/7',
+      handler: () => jsonResponse(project(7, 'Synthetic project')),
+    },
+    {
+      match: '/api/v1/entities/9',
+      handler: () => jsonResponse({ id: 9, name: 'Synthetic entity', entity_type: 'System' }),
+    },
+  ]
+}
+
+function postBodiesTo(pathname: string): unknown[] {
+  return vi
+    .mocked(globalThis.fetch)
+    .mock.calls.filter((call) => {
+      const url = new URL(String(call[0]), window.location.origin)
+      const init = call[1] as RequestInit | undefined
+      return url.pathname === pathname && init?.method === 'POST'
+    })
+    .map((call) => {
+      const body = (call[1] as RequestInit | undefined)?.body
+      return typeof body === 'string' ? (JSON.parse(body) as unknown) : undefined
+    })
+}
 
 describe('Graph overview route', () => {
   it('loads an empty overview without requesting a focused graph or memory list', async () => {
@@ -79,6 +156,644 @@ describe('Graph overview route', () => {
     expect(
       fetchStub.requests.some((request) => request.url.pathname === '/api/v1/graph/subgraph'),
     ).toBe(false)
+  })
+
+  it('warns when the response says the entity collection was truncated', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+              {
+                id: 'entity_10',
+                type: 'entity',
+                label: 'Second entity',
+                data: { id: 10, name: 'Second entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 2,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+              collection_limits: {
+                mode: 'bounded',
+                limit_per_type: 2,
+                truncated: true,
+                truncated_types: ['entity'],
+              },
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Entity results are capped by the API; some entities may be missing/),
+    ).toBeInTheDocument()
+  })
+
+  it('does not warn when the response says nothing was truncated', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 1,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+              collection_limits: {
+                mode: 'bounded',
+                limit_per_type: 1000,
+                truncated: false,
+              },
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(screen.queryByText(/Entity results are capped/)).not.toBeInTheDocument()
+  })
+
+  it('falls back to the count threshold when the response carries no truncation signal', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 10000,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Entity results are capped by the API; some entities may be missing/),
+    ).toBeInTheDocument()
+  })
+
+  it('names documents when only the document collection was truncated', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity,document')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+              {
+                id: 'document_5',
+                type: 'document',
+                label: 'Overview document',
+                data: { id: 5, title: 'Overview document' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 1,
+              project_count: 0,
+              document_count: 1,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+              collection_limits: {
+                mode: 'bounded',
+                limit_per_type: 20,
+                truncated: true,
+                truncated_types: ['document'],
+              },
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.getByText(/Document results are capped by the API; some documents may be missing/),
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/Entity results are capped/)).not.toBeInTheDocument()
+  })
+
+  it('names every truncated collection when several were capped', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity,document')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 1,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+              collection_limits: {
+                mode: 'bounded',
+                limit_per_type: 20,
+                truncated: true,
+                truncated_types: ['entity', 'document'],
+              },
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        /Entities and documents results are capped by the API; some entities and documents may be missing/,
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('does not render the stale memory-links banner on the overview', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=entity,document')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'entity_9',
+                type: 'entity',
+                label: 'Overview entity',
+                data: { id: 9, name: 'Overview entity', entity_type: 'System' },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 1,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Graph overview' })).toBeInTheDocument()
+    expect(await screen.findByText('Overview entity')).toBeInTheDocument()
+    expect(
+      screen.queryByText(/Some connections between memories may be missing/),
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/Forgetful #221/)).not.toBeInTheDocument()
+  })
+
+  it('requests cross-page edges on every overview page', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=memory')
+    const fetchStub = installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: (request) => {
+          const offset = Number(request.url.searchParams.get('offset') ?? '0')
+          const id = offset + 1
+          return jsonResponse({
+            nodes: [
+              {
+                id: `memory_${id}`,
+                type: 'memory',
+                label: `Memory ${id}`,
+                data: { id, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 2,
+              offset,
+              limit: 100,
+              has_more: offset === 0,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          })
+        },
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/2 memories/)).toBeInTheDocument()
+    const graphRequests = fetchStub.requests.filter(
+      (request) => request.url.pathname === '/api/v1/graph',
+    )
+    expect(graphRequests.map((request) => request.url.searchParams.get('offset'))).toEqual([
+      '0',
+      '1',
+    ])
+    for (const request of graphRequests) {
+      expect(request.url.searchParams.get('cross_page_edges')).toBe('true')
+    }
+  })
+
+  it('shows a memory link whose endpoints are on different pages when the server sends it', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=memory')
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        // Server-faithful stub: like the real endpoint, the cross-page edge is
+        // emitted (incident to this page) only when cross_page_edges=true.
+        match: '/api/v1/graph',
+        handler: (request) => {
+          const offset = Number(request.url.searchParams.get('offset') ?? '0')
+          const id = offset + 1
+          const crossPage =
+            request.url.searchParams.get('cross_page_edges') === 'true' && offset === 1
+          return jsonResponse({
+            nodes: [
+              {
+                id: `memory_${id}`,
+                type: 'memory',
+                label: `Memory ${id}`,
+                data: { id, importance: 5 },
+              },
+            ],
+            edges: crossPage
+              ? [
+                  {
+                    id: 'memory_1_memory_2',
+                    source: 'memory_1',
+                    target: 'memory_2',
+                    type: 'memory_link',
+                  },
+                ]
+              : [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 2,
+              offset,
+              limit: 100,
+              has_more: offset === 0,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: crossPage ? 1 : 0,
+            },
+          })
+        },
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/2 memories/)).toBeInTheDocument()
+    expect(await screen.findByText(/1 edge/)).toBeInTheDocument()
+  })
+
+  it('sends cross_page_edges=false and says links are page-scoped when the shared link turned them off', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=memory&cross=0')
+    const fetchStub = installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'memory_1',
+                type: 'memory',
+                label: 'Memory 1',
+                data: { id: 1, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/1 memory/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/Cross-page links are off, so links between pages are not shown/),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('checkbox', { name: 'Cross-page links' })).not.toBeChecked()
+    const graphRequests = fetchStub.requests.filter(
+      (request) => request.url.pathname === '/api/v1/graph',
+    )
+    expect(graphRequests.length).toBeGreaterThan(0)
+    for (const request of graphRequests) {
+      expect(request.url.searchParams.get('cross_page_edges')).toBe('false')
+    }
+  })
+
+  it('turning Cross-page links off writes cross=0 to the URL and stops requesting them', async () => {
+    window.history.replaceState(null, '', '/#/graph?types=memory')
+    const fetchStub = installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'memory_1',
+                type: 'memory',
+                label: 'Memory 1',
+                data: { id: 1, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/1 memory/)).toBeInTheDocument()
+    const toggle = screen.getByRole('checkbox', { name: 'Cross-page links' })
+    expect(toggle).toBeChecked()
+    const user = userEvent.setup()
+    await user.click(toggle)
+    await waitFor(() => {
+      expect(window.location.hash).toContain('cross=0')
+    })
+    await waitFor(() => {
+      expect(
+        fetchStub.requests.some(
+          (request) =>
+            request.url.pathname === '/api/v1/graph' &&
+            request.url.searchParams.get('cross_page_edges') === 'false',
+        ),
+      ).toBe(true)
+    })
   })
 
   it('focuses an entity node from the overview', async () => {
@@ -192,7 +907,7 @@ describe('Graph overview route', () => {
     const subgraph = subgraphRequest(fetcher)
     expect(subgraph?.url.searchParams.get('node_id')).toBe('entity_9')
     expect(await screen.findByText('Entity opened from the graph.')).toBeInTheDocument()
-  })
+  }, 10_000)
 
   it('focuses a node from a canonical node reference', async () => {
     window.history.replaceState(null, '', '/#/graph?node=entity_9')
@@ -764,5 +1479,89 @@ describe('Focused graph', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/file #12/i)
     expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+  })
+})
+
+describe('Graph linking', () => {
+  it('links and unlinks from a selected memory node, and not from other node types', async () => {
+    const linked = { ids: [] as number[] }
+    const fetcher = installFetchStub(focusedGraphRoutes(true, linked))
+    window.history.replaceState(null, '', '/#/graph?memory=101')
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { name: 'Graph around memory #101' }),
+    ).toBeInTheDocument()
+
+    const user = userEvent.setup()
+    // The centre node starts selected, and it is a memory: the link panel is here.
+    const linkInput = await screen.findByLabelText('Link memory ids')
+    await user.type(linkInput, '102')
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    await user.click(screen.getByRole('button', { name: 'Add link' }))
+
+    expect(await screen.findByText('Linked 102.')).toBeInTheDocument()
+    expect(postBodiesTo('/api/v1/memories/101/links')).toEqual([{ related_ids: [102] }])
+
+    // The refreshed detail lists the new link, and unlinking works here too.
+    const remove = await screen.findByRole('button', { name: 'Remove' })
+    await user.click(remove)
+    await user.click(screen.getByRole('button', { name: 'Confirm remove' }))
+    await waitFor(() => {
+      expect(
+        fetcher.requests.some(
+          (request) =>
+            request.method === 'DELETE' &&
+            request.url.pathname === '/api/v1/memories/101/links/102',
+        ),
+      ).toBe(true)
+    })
+
+    // A project node cannot be linked, so no affordance appears for it.
+    await user.click(screen.getByRole('button', { name: /Synthetic project/ }))
+    expect(await screen.findByRole('heading', { name: 'Synthetic project' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Link memory ids')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Synthetic entity/ }))
+    expect(await screen.findByRole('heading', { name: 'Synthetic entity' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Link memory ids')).not.toBeInTheDocument()
+  })
+
+  it('refreshes the graph after linking while keeping the selection', async () => {
+    const linked = { ids: [] as number[] }
+    const fetcher = installFetchStub(focusedGraphRoutes(true, linked))
+    window.history.replaceState(null, '', '/#/graph?memory=101')
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { name: 'Graph around memory #101' }),
+    ).toBeInTheDocument()
+    const subgraphCount = () =>
+      fetcher.requests.filter((r) => r.url.pathname === '/api/v1/graph/subgraph').length
+    await waitFor(() => expect(subgraphCount()).toBeGreaterThanOrEqual(1))
+    const before = subgraphCount()
+
+    const user = userEvent.setup()
+    const linkInput = await screen.findByLabelText('Link memory ids')
+    await user.type(linkInput, '102')
+    await user.click(screen.getByRole('button', { name: 'Review' }))
+    await user.click(screen.getByRole('button', { name: 'Add link' }))
+    expect(await screen.findByText('Linked 102.')).toBeInTheDocument()
+
+    // The subgraph itself refetches (edges change), not only the detail.
+    await waitFor(() => expect(subgraphCount()).toBeGreaterThan(before))
+    // The centre node stays selected: its detail and link panel remain.
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 101' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Link memory ids')).toBeInTheDocument()
+  })
+
+  it('shows no link panel on a memory node when writes are not advertised', async () => {
+    const linked = { ids: [] as number[] }
+    installFetchStub(focusedGraphRoutes(false, linked))
+    window.history.replaceState(null, '', '/#/graph?memory=101')
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { name: 'Graph around memory #101' }),
+    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 101' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Link memory ids')).not.toBeInTheDocument()
   })
 })

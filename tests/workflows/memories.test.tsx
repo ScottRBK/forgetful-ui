@@ -2,7 +2,12 @@ import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../../src/App'
-import { installFetchStub, jsonResponse, pagedResponse } from '../helpers/fetchStub'
+import {
+  echoPageResponse,
+  installFetchStub,
+  jsonResponse,
+  pagedResponse,
+} from '../helpers/fetchStub'
 import { memory, project } from '../helpers/synthetic'
 
 describe('Memories workflow', () => {
@@ -20,13 +25,13 @@ describe('Memories workflow', () => {
       },
       {
         match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [memory(101, { title: 'Synthetic teal release notes' })],
-            total: 21,
-            limit: 20,
-            offset: 0,
-          }),
+        handler: (request) =>
+          echoPageResponse(
+            [memory(101, { title: 'Synthetic teal release notes' })],
+            request,
+            'memories',
+            21,
+          ),
       },
     ])
 
@@ -38,7 +43,7 @@ describe('Memories workflow', () => {
     expect(screen.getByRole('heading', { name: 'Memories' })).toBeInTheDocument()
     expect(screen.getByLabelText('Project filter')).toHaveValue('')
     expect(screen.getByText('21 memories')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Refresh memories' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Refresh memories and detail' })).toBeInTheDocument()
     expect(fetchStub.requests.some((item) => item.url.pathname === '/api/v1/memories')).toBe(true)
   })
 })
