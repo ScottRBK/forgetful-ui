@@ -3,7 +3,7 @@ import { getPlan, getProject, getTask, listTasks } from '../../api/client'
 import type { GraphNodeType, PlanRecord, TaskSummaryRecord } from '../../api/types'
 import { DetailField } from '../../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
-import { ArrowLeftIcon } from '../../components/Icons'
+import { ArrowLeftIcon, ExpandIcon } from '../../components/Icons'
 import { PlanDelete, PlanEditor } from '../../components/PlanWrite'
 import { useApiData } from '../../hooks/useApiData'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
@@ -13,8 +13,6 @@ import { collectResourcePages } from '../../lib/resourcePages'
 import type { PlansRoute } from '../../router'
 import { memoriesHref, plansHref, projectsHref } from '../../router'
 import type { RecordCreatedHandler } from '../graph/state'
-import { useSheetLayout } from '../graph/state'
-import { PlanBoardSection } from './board'
 import { PlanningUnknownNotice } from './columns'
 import { TaskDetailContent } from './detail'
 
@@ -28,7 +26,7 @@ export function PlanDetailPanel({
   onSelectNodeRequest,
   onClose,
   focusHref,
-  onEnterStage,
+  onOpenBoard,
 }: {
   planId: number
   route: PlansRoute
@@ -39,10 +37,9 @@ export function PlanDetailPanel({
   onSelectNodeRequest?: (type: GraphNodeType, id: number, label?: string) => void
   onClose: () => void
   focusHref?: string | null
-  onEnterStage?: (planId: number) => void
+  onOpenBoard?: (planId: number) => void
 }) {
   const writeMode = useWriteMode(writesAdvertised)
-  const sheetLayout = useSheetLayout()
   const planning = featureState(capabilities, 'planning')
   const canRead = planning === 'enabled' || planning === 'unknown'
   const unknownPlanning = planning === 'unknown'
@@ -212,14 +209,16 @@ export function PlanDetailPanel({
                 Focus neighbourhood
               </a>
             ) : null}
-            {!sheetLayout && onEnterStage ? (
+            {onOpenBoard ? (
               <button
                 type="button"
-                className="btn-secondary"
-                data-enter-stage
-                onClick={() => onEnterStage(planId)}
+                className="btn-secondary inline-flex items-center gap-1.5"
+                data-open-board
+                aria-label="Open task board"
+                title="Open task board"
+                onClick={() => onOpenBoard(planId)}
               >
-                Enter stage
+                <ExpandIcon className="h-3.5 w-3.5" />
               </button>
             ) : null}
             <button type="button" className="btn-secondary" onClick={onClose}>
@@ -283,17 +282,6 @@ export function PlanDetailPanel({
             </dl>
           </details>
         </header>
-        <PlanBoardSection
-          route={route}
-          planId={planId}
-          canRead={canRead}
-          writesAdvertised={writesAdvertised}
-          onRecordCreated={onRecordCreated}
-          onSelectTask={
-            onSelectNodeRequest ? (taskId) => onSelectNodeRequest('task', taskId) : undefined
-          }
-          controlledTasks={{ state: summaries.state, retry: summaries.retry }}
-        />
       </div>
     </div>
   )

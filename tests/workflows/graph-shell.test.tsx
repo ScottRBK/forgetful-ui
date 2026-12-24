@@ -921,9 +921,7 @@ describe('url surface model', () => {
     window.history.replaceState(null, '', '/#/graph?browserId=1')
     installFetchStub(shellRoutes(false, false, true))
     render(<App />)
-    expect(
-      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
   })
 
   it('opens detail in front of its browser when both parameters are present, and closing clears browserId', async () => {
@@ -931,9 +929,7 @@ describe('url surface model', () => {
     window.history.replaceState(null, '', '/#/graph?browser=memories&browserId=1')
     installFetchStub(shellRoutes(false, false, true))
     render(<App />)
-    expect(
-      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Close Node detail panel' }))
     expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
     expect(window.location.hash).toContain('browser=memories')
@@ -960,9 +956,7 @@ describe('url surface model', () => {
     await user.click(await screen.findByRole('button', { name: 'Toggle Memories panel' }))
     expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
     await user.click(screen.getByRole('link', { name: 'Synthetic memory 1' }))
-    expect(
-      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
     window.history.back()
     await waitFor(() =>
       expect(screen.queryByRole('heading', { name: 'Synthetic memory 1' })).not.toBeInTheDocument(),
@@ -977,9 +971,7 @@ describe('url surface model', () => {
     window.history.forward()
     expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
     window.history.forward()
-    expect(
-      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
   }, 15000)
 
   it('opens the correct detail for a project node clicked while a stale browser value is present', async () => {
@@ -988,9 +980,7 @@ describe('url surface model', () => {
     installFetchStub(shellRoutes(false, false, true))
     render(<App />)
     await user.click(await screen.findByRole('button', { name: /Synthetic project 3/ }))
-    expect(
-      await screen.findByRole('heading', { name: 'Synthetic project 3' }),
-    ).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Synthetic project 3' })).toBeInTheDocument()
     expect(window.location.hash).toContain('browser=projects')
     expect(window.location.hash).toContain('browserId=3')
   })
@@ -1263,9 +1253,7 @@ describe('reset does not strand selection', () => {
     // Toggling off clears browserId; the memories browser that was
     // opened behind the detail by the selection write shows again.
     await waitFor(() =>
-      expect(
-        screen.queryByRole('heading', { name: 'Synthetic memory 1' }),
-      ).not.toBeInTheDocument(),
+      expect(screen.queryByRole('heading', { name: 'Synthetic memory 1' })).not.toBeInTheDocument(),
     )
     expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
     await user.click(nodeButton)

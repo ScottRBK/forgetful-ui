@@ -4,7 +4,7 @@ import type { TaskSummaryRecord } from '../../api/types'
 import { ErrorPanel } from '../../components/Feedback'
 import PlanDependencyGraph from '../../components/PlanDependencyGraph'
 import { TaskCreateForm } from '../../components/TaskWrite'
-import { type ApiDataState, useApiData } from '../../hooks/useApiData'
+import { useApiData } from '../../hooks/useApiData'
 import { useWriteMode } from '../../hooks/useWriteMode'
 import { collectResourcePages } from '../../lib/resourcePages'
 import type { PlansRoute } from '../../router'
@@ -12,8 +12,8 @@ import type { RecordCreatedHandler } from '../graph/state'
 import { TASK_STATES, TaskColumn } from './columns'
 
 /**
- * The kanban/dependency surface for one plan, hosted in the
- * right-column plan detail under its header. Task cards and
+ * The kanban/dependency surface for one plan, rendered only
+ * in the canvas task-board surface. Task cards and
  * dependency nodes select in place when a handler is provided.
  */
 export function PlanBoardSection({
@@ -23,7 +23,6 @@ export function PlanBoardSection({
   writesAdvertised = false,
   onRecordCreated,
   onSelectTask,
-  controlledTasks,
 }: {
   route: PlansRoute
   planId: number
@@ -31,10 +30,6 @@ export function PlanBoardSection({
   writesAdvertised?: boolean
   onRecordCreated?: RecordCreatedHandler
   onSelectTask?: (taskId: number) => void
-  controlledTasks?: {
-    state: ApiDataState<{ tasks: TaskSummaryRecord[]; total: number }>
-    retry: () => void
-  }
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const [showCreate, setShowCreate] = useState(false)
@@ -57,22 +52,18 @@ export function PlanBoardSection({
       )
       return { tasks: result.items, total: result.total }
     },
-    canRead && planReady && !controlledTasks,
+    canRead && planReady,
   )
   const tasksRetryRef = useRef(tasks.retry)
   tasksRetryRef.current = tasks.retry
-  const effectiveTasks = controlledTasks ?? tasks
   const planRetryRef = useRef(plan.retry)
   planRetryRef.current = plan.retry
-  const controlledRetryRef = useRef(controlledTasks?.retry)
-  controlledRetryRef.current = controlledTasks?.retry
   useEffect(() => {
     const onRefresh = (event: Event): void => {
       const changedPlanId = (event as CustomEvent<{ planId?: unknown }>).detail?.planId
       if (changedPlanId === planId) {
         planRetryRef.current()
         tasksRetryRef.current()
-        controlledRetryRef.current?.()
       }
     }
     window.addEventListener('forgetful-ui:plan-tasks-refresh', onRefresh)
@@ -85,16 +76,16 @@ export function PlanBoardSection({
     total: number
   } | null>(null)
   useEffect(() => {
-    if (effectiveTasks.state.status !== 'ready') return
+    if (tasks.state.status !== 'ready') return
     retainedTasks.current = {
       planId,
-      tasks: effectiveTasks.state.data.tasks,
-      total: effectiveTasks.state.data.total,
+      tasks: tasks.state.data.tasks,
+      total: tasks.state.data.total,
     }
-  }, [planId, effectiveTasks.state])
+  }, [planId, tasks.state])
   const taskData =
-    effectiveTasks.state.status === 'ready'
-      ? effectiveTasks.state.data
+    tasks.state.status === 'ready'
+      ? tasks.state.data
       : retainedTasks.current?.planId === planId
         ? retainedTasks.current
         : null
@@ -106,7 +97,7 @@ export function PlanBoardSection({
     }
   }, [hasTaskData])
   const taskSummaries = taskData?.tasks ?? []
-  const busy = effectiveTasks.state.status === 'loading'
+  const busy = tasks.state.status === 'loading'
 
   return (
     <section
@@ -128,7 +119,7 @@ export function PlanBoardSection({
           )}
           <button
             type="button"
-            onClick={() => effectiveTasks.retry()}
+            onClick={() => tasks.retry()}
             aria-disabled={busy ? 'true' : undefined}
             className={`btn-secondary ${busy ? 'opacity-50' : ''}`}
           >
@@ -142,7 +133,7 @@ export function PlanBoardSection({
             planId={planId}
             onCreated={(result) => {
               setShowCreate(false)
-              effectiveTasks.retry()
+              tasks.retry()
               onRecordCreated?.('task', result.id, result.title)
             }}
             onWriteRefused={() => undefined}
@@ -150,27 +141,27 @@ export function PlanBoardSection({
         </div>
       )}
       {taskData === null ? (
-        effectiveTasks.state.status === 'error' ? (
+        tasks.state.status === 'error' ? (
           <ErrorPanel
             title="Could not load tasks"
-            message={effectiveTasks.state.message}
-            onRetry={effectiveTasks.retry}
+            message={tasks.state.message}
+            onRetry={tasks.retry}
           />
         ) : (
           <p className="p-4 text-[12px] text-muted">Loading plan tasks…</p>
         )
       ) : (
         <>
-          {effectiveTasks.state.status === 'loading' && (
+          {tasks.state.status === 'loading' && (
             <p role="status" className="px-3 py-2 text-[10px] text-muted">
               Refreshing task summaries…
             </p>
           )}
-          {effectiveTasks.state.status === 'error' && (
+          {tasks.state.status === 'error' && (
             <ErrorPanel
               title="Could not refresh tasks"
-              message={`${effectiveTasks.state.message} Showing previous task summaries.`}
-              onRetry={effectiveTasks.retry}
+              message={`${tasks.state.message} Showing previous task summaries.`}
+              onRetry={tasks.retry}
             />
           )}
           {route.view === 'deps' ? (

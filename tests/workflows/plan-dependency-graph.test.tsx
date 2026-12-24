@@ -338,6 +338,8 @@ describe('Plans dependency workflow', () => {
 
     // The board lives in the plan detail; return to the plan to see it.
     await userEvent.setup().click(await screen.findByRole('button', { name: 'Back to plan' }))
+    // The board lives only on the canvas now: open it from the plan detail.
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Open task board' }))
     expect(
       await screen.findByRole('region', { name: 'Plan task dependency graph' }),
     ).toBeInTheDocument()
@@ -371,9 +373,13 @@ describe('Plans dependency workflow', () => {
     expect(screen.queryByLabelText('Task detail')).not.toBeInTheDocument()
     expect(screen.getByText('Dependency graph')).toBeInTheDocument()
 
-    await user.click(screen.getByRole('link', { name: 'Board' }))
+    await user.click(
+      within(document.querySelector('[data-plan-stage]') as HTMLElement).getByRole('link', {
+        name: 'Board',
+      }),
+    )
     expect(window.location.hash).toBe('#/graph?node=plan_55&browser=plans&browserId=55')
-    expect(await screen.findByText('Task board')).toBeInTheDocument()
+    expect(document.querySelector('[data-plan-stage] [data-plan-board]')).not.toBeNull()
 
     expect(fetchStub.requests.every((request) => request.method === 'GET')).toBe(true)
     expect(plansHref({ planId: 55, view: 'deps' })).toBe(
@@ -610,6 +616,7 @@ describe('a task can always reach its plan (B4 item one)', () => {
     const user = userEvent.setup()
     render(<App />)
     await user.click(await screen.findByRole('link', { name: /Dependency plan/ }))
+    await user.click(await screen.findByRole('button', { name: 'Open task board' }))
     await user.click(await screen.findByRole('button', { name: /Mid task/ }))
     await user.click(await screen.findByRole('button', { name: 'Back to plan' }))
     expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
@@ -662,7 +669,7 @@ describe('a task can always reach its plan (B4 item one)', () => {
     expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
     const nodesBefore = await screen.findByText(/^[\d,]+ nodes$/)
 
-    await user.click(await screen.findByRole('button', { name: 'Enter stage' }))
+    await user.click(await screen.findByRole('button', { name: 'Open task board' }))
     expect(stageEl()).not.toBeNull()
     expect(stageEl()?.querySelector('[data-plan-board]')).not.toBeNull()
     // The graph is hidden, not unmounted: its wrapper stays in the DOM
@@ -671,7 +678,7 @@ describe('a task can always reach its plan (B4 item one)', () => {
     // the canvas actually ticks).
     expect(document.querySelector('div[class*="invisible"]')).not.toBeNull()
 
-    await user.click(screen.getByRole('button', { name: 'Exit stage' }))
+    await user.click(screen.getByRole('button', { name: 'Close task board' }))
     expect(stageEl()).toBeNull()
     expect(screen.getByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
     expect(nodesBefore).toBeInTheDocument()
@@ -685,7 +692,7 @@ describe('a task can always reach its plan (B4 item one)', () => {
     const user = userEvent.setup()
     render(<App />)
     await user.click(await screen.findByRole('link', { name: /Dependency plan/ }))
-    await user.click(await screen.findByRole('button', { name: 'Enter stage' }))
+    await user.click(await screen.findByRole('button', { name: 'Open task board' }))
     expect(stageEl()).not.toBeNull()
     await user.keyboard('{Escape}')
     expect(stageEl()).toBeNull()
@@ -701,7 +708,7 @@ describe('a task can always reach its plan (B4 item one)', () => {
     installGraphPlanningStub()
     const user = userEvent.setup()
     render(<App />)
-    await user.click(await screen.findByRole('button', { name: 'Enter stage' }))
+    await user.click(await screen.findByRole('button', { name: 'Open task board' }))
     expect(stageEl()).not.toBeNull()
     expect(
       await within(stageEl() as HTMLElement).findByRole('region', {

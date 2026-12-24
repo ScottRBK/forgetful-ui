@@ -90,7 +90,7 @@ function GraphShellOverview({
   // Below 1280px the columns are sheets over the canvas (only one
   // open at a time) so the canvas keeps the full width minus the
   // rail; at desktop widths they push as before.
-  const [stagedPlanId, setStagedPlanId] = useState<number | null>(null)
+  const [boardPlanId, setBoardPlanId] = useState<number | null>(null)
   const [planContextTask, setPlanContextTask] = useState<{
     planId: number
     taskId: number
@@ -169,7 +169,7 @@ function GraphShellOverview({
   const stream = useActivityStreamValue()
   const mergeRef = useRef<ReturnType<typeof useMergedGraph> | null>(null)
   const backToPlanRef = useRef<(planId: number) => void>(() => undefined)
-  const exitStageRef = useRef<() => void>(() => undefined)
+  const closeBoardRef = useRef<() => void>(() => undefined)
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingRefreshRef = useRef(false)
   const handledSeqRef = useRef(0)
@@ -269,12 +269,11 @@ function GraphShellOverview({
     }
   }, [effectiveNode, route.focus])
   const inspectorVisible = effectiveNode !== null || focusFallbackNode !== null
-  const detailVisible =
-    sessionInspectorActive || inspectorVisible || urlDetail.mismatch !== null
+  const detailVisible = sessionInspectorActive || inspectorVisible || urlDetail.mismatch !== null
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
   const leftSurfaceVisible =
-    (stagedPlanId === null || effectiveNode?.type === 'task' || effectiveNode?.type === 'plan') &&
+    (boardPlanId === null || effectiveNode?.type === 'task' || effectiveNode?.type === 'plan') &&
     layout.leftOpen &&
     mobileLeftAllowed &&
     ((leftView === 'browser' && browseCollection !== '') ||
@@ -317,8 +316,8 @@ function GraphShellOverview({
     backToPlanRef,
     planContextTask,
     onCloseDetail: closeDetail,
-    stagedPlanId,
-    onExitStage: () => exitStageRef.current(),
+    boardPlanId,
+    onCloseBoard: () => closeBoardRef.current(),
   })
   const captureInspectorTrigger = useInspectorFocusReturn(effectiveId)
   captureRef.current = captureInspectorTrigger
@@ -430,21 +429,21 @@ function GraphShellOverview({
         setLayout((current) => ({ ...current, leftOpen: true, streamOpen: false }))
       }
     },
-    [merge.mergedNodes, selectNode, selectRecord, sheetLayout, setLeftView],
+    [merge.mergedNodes, selectNode, selectRecord, sheetLayout, setLeftView, route],
   )
   backToPlanRef.current = handleBackToPlan
 
   // Leaving stage only un-enlarges the board: if a task was selected
   // while staged, selection returns to the plan so its detail is the
   // surface left open, exactly as it was before entering stage.
-  const exitStage = useCallback(() => {
-    if (effectiveNodeRef.current?.type === 'task' && stagedPlanId !== null) {
-      handleBackToPlan(stagedPlanId)
+  const closeBoard = useCallback(() => {
+    if (effectiveNodeRef.current?.type === 'task' && boardPlanId !== null) {
+      handleBackToPlan(boardPlanId)
     }
-    setStagedPlanId(null)
-    queueMicrotask(() => document.querySelector<HTMLElement>('[data-enter-stage]')?.focus())
-  }, [handleBackToPlan, stagedPlanId])
-  exitStageRef.current = exitStage
+    setBoardPlanId(null)
+    queueMicrotask(() => document.querySelector<HTMLElement>('[data-open-board]')?.focus())
+  }, [handleBackToPlan, boardPlanId])
+  closeBoardRef.current = closeBoard
 
   // Canvas and in-view list selection write the url too: opening a
   // detail pushes browser+browserId, toggling it off clears
@@ -457,7 +456,9 @@ function GraphShellOverview({
       if (type === 'task') {
         const ctx =
           planContextTask?.planId ??
-          (effectiveNode?.type === 'plan' ? (parseGraphNodeId(effectiveNode.id)?.id ?? null) : null) ??
+          (effectiveNode?.type === 'plan'
+            ? (parseGraphNodeId(effectiveNode.id)?.id ?? null)
+            : null) ??
           (route.focus?.type === 'plan' ? route.focus.id : null) ??
           route.planAnchorId
         if (ctx !== null) setPlanContextTask({ planId: ctx, taskId: id })
@@ -520,9 +521,7 @@ function GraphShellOverview({
         // Close the browser surface; the column closes with it
         // (the detail surface is not open behind it).
         setBrowseCollection('')
-        pushNavigate(
-          graphRouteHref(route, { browser: null, browserId: null, browserIdRaw: null }),
-        )
+        pushNavigate(graphRouteHref(route, { browser: null, browserId: null, browserIdRaw: null }))
         setLayout((current) => ({ ...current, leftOpen: false }))
         return
       }
@@ -564,7 +563,9 @@ function GraphShellOverview({
       setBrowseCollection('memories')
       setLeftView('browser')
       setLayout((current) => ({ ...current, leftOpen: true }))
-      pushNavigate(graphRouteHref(route, { browser: 'memories', browserId: null, browserIdRaw: null }))
+      pushNavigate(
+        graphRouteHref(route, { browser: 'memories', browserId: null, browserIdRaw: null }),
+      )
     }
     window.addEventListener('forgetful-ui:focus-search', onFocusSearch)
     return () => window.removeEventListener('forgetful-ui:focus-search', onFocusSearch)
@@ -631,7 +632,7 @@ function GraphShellOverview({
             }}
             onCloseDetail={closeDetail}
             onBackToPlan={handleBackToPlan}
-            onEnterStagePlan={setStagedPlanId}
+            onOpenBoardPlan={setBoardPlanId}
             detailTitle={detailTitle}
             entitySummaries={entitySummaries}
             onEntitySummaries={onListSummaries}
@@ -687,9 +688,10 @@ function GraphShellOverview({
             effectiveInViewOpen={showInView}
             sheetCovering={isMobile && (leftSurfaceVisible || effectiveStreamOpen || showInView)}
             onToggleInView={toggleInViewPanel}
-            stagedPlanId={stagedPlanId}
+            boardPlanId={boardPlanId}
+            writesAdvertised={writesAdvertised}
             onStageSelectTask={(taskId) => selectRecordWithContext('task', taskId)}
-            onExitStage={exitStage}
+            onCloseBoard={closeBoard}
             streamStatus={stream.status}
             streamPaused={stream.paused}
             capabilities={capabilities}

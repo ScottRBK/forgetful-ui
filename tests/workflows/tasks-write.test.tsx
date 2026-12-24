@@ -186,6 +186,7 @@ describe('Task write mode', () => {
     installFetchStub(routes())
     render(<App />)
     const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Open task board' }))
     await user.click(await screen.findByRole('button', { name: 'New task' }))
     await user.type(screen.getByLabelText('Title'), 'Created task')
     await user.type(screen.getByLabelText('Criteria (one per line)'), 'First criterion\nSecond')
@@ -576,8 +577,9 @@ describe('Task write mode', () => {
     await user.click(screen.getByRole('button', { name: 'Save state' }))
 
     expect(await screen.findByText('Saved.')).toBeInTheDocument()
-    // The board lives in the plan detail; return to it to see the card move.
+    // The board lives on the canvas; open it to see the card move.
     await user.click(screen.getByRole('button', { name: 'Back to plan' }))
+    await user.click(await screen.findByRole('button', { name: 'Open task board' }))
     await waitFor(
       () => {
         const doingColumn = document.querySelector('[data-board-column="doing"]')

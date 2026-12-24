@@ -240,8 +240,10 @@ describe('graph node cross-links and Escape', () => {
     const user = userEvent.setup()
     await user.keyboard('{Escape}')
     expect(window.location.hash).not.toContain('node=plan_4')
-    const board = await screen.findByLabelText('Task board')
-    expect(await within(board).findByRole('button', { name: /Synthetic task/ })).toBeInTheDocument()
+    // The board itself lives on the canvas now; the plan detail
+    // carries its open control.
+    expect(await screen.findByRole('button', { name: 'Open task board' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Task detail')).not.toBeInTheDocument()
 
     await user.keyboard('{Escape}')
     // Second Escape closes the detail surface and restores the

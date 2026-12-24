@@ -5,13 +5,7 @@ import type { CapabilityState } from '../../hooks/useCapabilities'
 import { featureState } from '../../hooks/useCapabilities'
 import { asNumber, nodeNumber } from '../../lib/format'
 import { nodeTypeLabel, parseGraphNodeId } from '../../lib/graphStyle'
-import {
-  type GraphRoute,
-  graphRouteHref,
-  navigate,
-  pushNavigate,
-  replaceNavigate,
-} from '../../router'
+import { type GraphRoute, graphRouteHref, navigate, pushNavigate } from '../../router'
 import type { BrowserCollection } from './columns'
 import { browserCollectionFromParam, browserTypeForNodeType } from './columns'
 import type { useMergedGraph } from './patching'
@@ -89,7 +83,14 @@ export function useBrowserSelect({
       }
       setBrowseNotice(label)
     },
-    [merge.addGraphNodes, merge.mergedNodes, selectNode, setBrowseNotice, route],
+    [
+      merge.addGraphNodes,
+      merge.mergedNodes,
+      selectNode,
+      setBrowseNotice,
+      route,
+      selectedRef?.current?.id,
+    ],
   )
 
   const onDockClickCapture = (event: React.MouseEvent) => {
@@ -231,7 +232,11 @@ export function resolveUrlDetail(
   const expected: GraphNodeType | 'session' | null =
     route.browser !== null ? (COLLECTION_NODE_TYPES[route.browser] ?? null) : null
   const expectedLabel =
-    expected === 'session' ? 'session' : expected !== null ? nodeTypeLabel(expected).toLowerCase() : null
+    expected === 'session'
+      ? 'session'
+      : expected !== null
+        ? nodeTypeLabel(expected).toLowerCase()
+        : null
   const typed = /^([a-z_]+)_(\d+)$/.exec(raw)
   if (typed !== null) {
     const askedType = NODE_TYPE_PREFIXES[typed[1] ?? ''] ?? null
@@ -257,7 +262,11 @@ export function resolveUrlDetail(
     // is ambiguous on its own: the focussed node disambiguates,
     // then the current view, then the legacy plan-anchor default.
     const focus = route.focus
-    if (focus !== null && focus.id === numeric && (focus.type === 'plan' || focus.type === 'task')) {
+    if (
+      focus !== null &&
+      focus.id === numeric &&
+      (focus.type === 'plan' || focus.type === 'task')
+    ) {
       return { nodeId: `${focus.type}_${numeric}`, mismatch: null }
     }
     const hasPlan = mergedNodes.some((node) => node.id === `plan_${numeric}`)
@@ -309,7 +318,7 @@ export function useUrlDetailSelection({
 }) {
   const resolved = useMemo(
     () => resolveUrlDetail(route, mergedNodes),
-    [route.browserIdRaw, route.browserId, route.browser, route.focus, mergedNodes],
+    [route.browserIdRaw, route.browserId, route.browser, route.focus, mergedNodes, route],
   )
   const prevNodeIdRef = useRef<string | null>(null)
   useEffect(() => {
@@ -339,8 +348,8 @@ export function useGraphEscapeStack({
   backToPlanRef,
   planContextTask,
   onCloseDetail,
-  stagedPlanId,
-  onExitStage,
+  boardPlanId,
+  onCloseBoard,
 }: {
   layout: GraphLayoutState
   setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
@@ -353,8 +362,8 @@ export function useGraphEscapeStack({
   backToPlanRef: React.RefObject<(planId: number) => void>
   planContextTask?: { planId: number; taskId: number } | null
   onCloseDetail: () => void
-  stagedPlanId: number | null
-  onExitStage: () => void
+  boardPlanId: number | null
+  onCloseBoard: () => void
 }): void {
   // Stepwise, innermost first: activity stream, task to plan, the
   // detail surface (back to the remembered browser), the browser
@@ -379,9 +388,7 @@ export function useGraphEscapeStack({
       const escapePlanId =
         leftView === 'detail' && detailVisible
           ? escapeNode?.type === 'task'
-            ? (asNumber(escapeNode.data.plan_id) ??
-              planContextTask?.planId ??
-              route.planAnchorId)
+            ? (asNumber(escapeNode.data.plan_id) ?? planContextTask?.planId ?? route.planAnchorId)
             : escapeNode === null && route.focus?.type === 'task'
               ? (planContextTask?.planId ?? route.planAnchorId)
               : null
@@ -392,8 +399,8 @@ export function useGraphEscapeStack({
         event.preventDefault()
         return
       }
-      if (stagedPlanId !== null) {
-        onExitStage()
+      if (boardPlanId !== null) {
+        onCloseBoard()
         event.stopPropagation()
         event.preventDefault()
         return
@@ -434,8 +441,9 @@ export function useGraphEscapeStack({
     effectiveNodeRef,
     backToPlanRef,
     onCloseDetail,
-    stagedPlanId,
-    onExitStage,
+    boardPlanId,
+    onCloseBoard,
+    planContextTask?.planId,
   ])
 }
 
@@ -479,7 +487,7 @@ export function useLeftSurface(
       }
     }
     prevBrowserRef.current = route.browser
-  }, [route.browser, setLayout])
+  }, [route.browser, setLayout, route.browserId, route.browserIdRaw])
   useEffect(() => {
     // Any addressed detail (sessions included) opens in front of
     // its browser; the typed-but-invalid form opens there too so
@@ -488,7 +496,7 @@ export function useLeftSurface(
       setLeftView('detail')
       setLayout((current) => (current.leftOpen ? current : { ...current, leftOpen: true }))
     }
-  }, [route.browserIdRaw, route.browser, setLayout])
+  }, [route.browserIdRaw, setLayout])
   // Navigating to a focused record (deep link, focus link, history)
   // swaps the surface to its detail; returning to overview does not
   // (selection persists there by design).

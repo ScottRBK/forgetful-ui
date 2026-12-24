@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef } from 'react'
 import type { GraphNodeRecord, GraphNodeType, SubgraphEdge } from '../../api/types'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
+import { CompressIcon } from '../../components/Icons'
 import type { ActivityStreamStatus } from '../../hooks/useActivityStream'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
@@ -493,13 +494,13 @@ export function InViewStatus({
  * out-of-scope notice. No bar container anywhere.
  */
 
-function PlanStageBoard({
+function TaskBoardSurface({
   planId,
   route,
   capabilities,
   writesAdvertised,
   selectedTaskId,
-  onExitStage,
+  onCloseBoard,
   onSelectTask,
 }: {
   planId: number
@@ -507,7 +508,7 @@ function PlanStageBoard({
   capabilities: CapabilityState
   writesAdvertised: boolean
   selectedTaskId: number | null
-  onExitStage?: () => void
+  onCloseBoard?: () => void
   onSelectTask?: (taskId: number) => void
 }) {
   const stageRef = useRef<HTMLDivElement | null>(null)
@@ -541,7 +542,7 @@ function PlanStageBoard({
     >
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-dark">
-          Plan stage
+          Task board
         </span>
         <fieldset className="inline-flex overflow-hidden rounded border border-line-dark p-0">
           <legend className="sr-only">Plan view</legend>
@@ -570,9 +571,15 @@ function PlanStageBoard({
             Dependencies
           </a>
         </fieldset>
-        <span className="text-[10px] text-muted-dark">Esc to exit</span>
-        <button type="button" className="btn-secondary ml-auto" onClick={() => onExitStage?.()}>
-          Exit stage
+        <span className="text-[10px] text-muted-dark">Esc to close</span>
+        <button
+          type="button"
+          className="btn-secondary ml-auto inline-flex items-center gap-1.5"
+          aria-label="Close task board"
+          title="Close task board"
+          onClick={() => onCloseBoard?.()}
+        >
+          <CompressIcon className="h-3.5 w-3.5" />
         </button>
       </div>
       <PlanBoardSection
@@ -615,10 +622,10 @@ export function GraphBoardSection({
   effectiveStreamOpen,
   effectiveInViewOpen,
   sheetCovering,
-  stagedPlanId,
+  boardPlanId,
   onStageSelectTask,
   writesAdvertised,
-  onExitStage,
+  onCloseBoard,
   onToggleInView,
   streamStatus,
   streamPaused,
@@ -660,10 +667,10 @@ export function GraphBoardSection({
   effectiveStreamOpen?: boolean
   effectiveInViewOpen?: boolean
   sheetCovering?: boolean
-  stagedPlanId?: number | null
+  boardPlanId?: number | null
   onStageSelectTask?: (taskId: number) => void
   writesAdvertised?: boolean
-  onExitStage?: () => void
+  onCloseBoard?: () => void
   onToggleInView?: () => void
   streamStatus: ActivityStreamStatus | null
   streamPaused: boolean
@@ -716,7 +723,7 @@ export function GraphBoardSection({
       {showCanvas ? (
         <div
           className={
-            stagedPlanId !== null && stagedPlanId !== undefined
+            boardPlanId !== null && boardPlanId !== undefined
               ? 'invisible absolute inset-0 pointer-events-none'
               : 'absolute inset-0'
           }
@@ -744,14 +751,14 @@ export function GraphBoardSection({
           refreshGraphData={refreshGraphData}
         />
       )}
-      {stagedPlanId !== null && stagedPlanId !== undefined && (
-        <PlanStageBoard
-          planId={stagedPlanId}
+      {boardPlanId !== null && boardPlanId !== undefined && (
+        <TaskBoardSurface
+          planId={boardPlanId}
           route={route}
           capabilities={capabilities}
           writesAdvertised={writesAdvertised ?? false}
           selectedTaskId={effectiveNode?.type === 'task' ? nodeNumber(effectiveNode.id) : null}
-          onExitStage={onExitStage}
+          onCloseBoard={onCloseBoard}
           onSelectTask={onStageSelectTask}
         />
       )}

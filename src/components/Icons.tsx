@@ -37,6 +37,40 @@ export function GraphIcon({ className = 'h-4 w-4' }: IconProps) {
   )
 }
 
+export function ExpandIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5" />
+    </svg>
+  )
+}
+
+export function CompressIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.7"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <path d="M9 9H4V4M15 9h5V4M9 15H4v5M15 15h5v5" />
+    </svg>
+  )
+}
+
 export function FrameIcon({ className = 'h-4 w-4' }: IconProps) {
   return (
     <svg
