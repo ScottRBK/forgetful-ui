@@ -349,7 +349,7 @@ describe('Plans dependency workflow', () => {
     const user = userEvent.setup()
     const leafLink = graph?.querySelector('[data-task-graph-id="67"]') as HTMLAnchorElement | null
     expect(leafLink?.getAttribute('href')).toBe(
-      '#/graph?node=task_67&browser=plans&browserId=55&planView=deps',
+      '#/graph?node=task_67&browser=plans&browserId=67&planView=deps',
     )
     navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     expect(await screen.findByRole('heading', { name: 'Leaf task' })).toBeInTheDocument()
@@ -384,7 +384,7 @@ describe('Plans dependency workflow', () => {
     if (parsed.kind === 'graph') {
       expect(parsed.planView).toBe('deps')
       expect(parsed.focus).toEqual({ type: 'task', id: 66 })
-      expect(parsed.browserId).toBe(55)
+      expect(parsed.browserId).toBe(66)
     }
   })
 
@@ -640,7 +640,7 @@ describe('a task can always reach its plan (B4 item one)', () => {
   })
 
   it('from a deep link: a focussed task reaches its plan in place', async () => {
-    window.history.replaceState(null, '', '/#/graph?node=task_66&browser=plans&browserId=55')
+    window.history.replaceState(null, '', '/#/graph?node=task_66&browser=plans&browserId=66')
     installGraphPlanningStub()
     const user = userEvent.setup()
     render(<App />)
@@ -703,6 +703,11 @@ describe('a task can always reach its plan (B4 item one)', () => {
     render(<App />)
     await user.click(await screen.findByRole('button', { name: 'Enter stage' }))
     expect(stageEl()).not.toBeNull()
+    expect(
+      await within(stageEl() as HTMLElement).findByRole('region', {
+        name: 'Plan task dependency graph',
+      }),
+    ).toBeInTheDocument()
     expect(stageEl()?.querySelector('[data-plan-deps-graph]')).not.toBeNull()
   })
 })

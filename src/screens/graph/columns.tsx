@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { GraphNodeRecord, GraphNodeType } from '../../api/types'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
-import { nodeNumber } from '../../lib/format'
+import { asNumber, nodeNumber } from '../../lib/format'
 import { EDGE_GROUP_ORDER, type EdgeGroupId } from '../../lib/graphEdges'
 import { graphNodeHref } from '../../lib/graphNodeLinks'
 import type { GraphNodeBudget, GraphRoute, PlansRoute } from '../../router'
@@ -130,6 +130,7 @@ export function LeftColumn({
   detailTitle,
   entitySummaries,
   sessionDetailActive,
+  urlMismatch,
   route,
   capabilities,
   retryCapabilities,
@@ -160,6 +161,7 @@ export function LeftColumn({
   detailTitle: string
   entitySummaries: Map<number, import('../../api/types').EntitySummary>
   sessionDetailActive: boolean
+  urlMismatch?: string | null
   route: GraphRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
@@ -191,6 +193,15 @@ export function LeftColumn({
       : effectiveNode === null && route.focus?.type === 'plan'
         ? route.focus.id
         : null
+  // The task's plan comes from the task record / in-session plan
+  // context, never from browserId (which now names the selected
+  // record itself under the url surface model).
+  const richTaskPlanId =
+    richTaskId !== null
+      ? (planContextTask?.planId ??
+        (effectiveNode?.type === 'task' ? asNumber(effectiveNode.data.plan_id) : null) ??
+        (route.focus?.type === 'plan' ? route.focus.id : null))
+      : null
   const richEntityId =
     effectiveNode?.type === 'entity'
       ? nodeNumber(effectiveNode.id)
@@ -225,7 +236,12 @@ export function LeftColumn({
           }
           className="min-h-0 flex-1"
         >
-          {sessionDetailActive && route.browserId !== null ? (
+          {urlMismatch ? (
+            <div className="px-4 py-3 text-[12px] leading-relaxed text-ink-soft">
+              <p className="font-semibold text-ink">Wrong record type</p>
+              <p className="mt-1">{urlMismatch}</p>
+            </div>
+          ) : sessionDetailActive && route.browserId !== null ? (
             <SessionDetail
               sessionId={route.browserId}
               canRead={featureState(capabilities, 'sessions') === 'enabled'}
@@ -234,12 +250,12 @@ export function LeftColumn({
           ) : richTaskId !== null ? (
             <TaskDetailPanel
               taskId={richTaskId}
-              planIdHint={route.browserId}
+              planIdHint={richTaskPlanId}
               route={
                 {
                   kind: 'plans',
                   page: route.page,
-                  planId: route.browserId,
+                  planId: planContextTask?.planId ?? route.planAnchorId ?? richTaskPlanId,
                   taskId: richTaskId,
                   projectId: route.projectId,
                   status: route.planStatus,

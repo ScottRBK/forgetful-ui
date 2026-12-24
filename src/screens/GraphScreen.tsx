@@ -1,15 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { GraphNodeRecord } from '../api/types'
+import type { GraphNodeRecord, GraphNodeType } from '../api/types'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
 import type { ConnectionState } from '../hooks/useConnection'
 import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
 import type { EdgeGroupId } from '../lib/graphEdges'
 import { nodeFocusLabel, parseGraphNodeId } from '../lib/graphStyle'
 import type { GraphNodeBudget, GraphRoute } from '../router'
-import { navigate } from '../router'
+import { navigate, pushNavigate } from '../router'
 import { GraphBoardSection } from './graph/canvas'
 import { focusGate, summarizeGraphEdges } from './graph/clusters'
-import { type BrowserCollection, LeftColumn, RightColumn } from './graph/columns'
+import {
+  type BrowserCollection,
+  browserTypeForNodeType,
+  LeftColumn,
+  RightColumn,
+} from './graph/columns'
 import { useFocusedGraph, useOverviewGraph } from './graph/data'
 import { ActivityStreamProvider, useMergedGraph, useNodeDetail } from './graph/patching'
 import {
@@ -21,6 +26,7 @@ import {
   useGraphEscapeStack,
   useGraphFilterPrefs,
   useLeftSurface,
+  useUrlDetailSelection,
 } from './graph/shell'
 import {
   GRAPH_LAYOUT_STORAGE_KEY,
@@ -85,6 +91,10 @@ function GraphShellOverview({
   // open at a time) so the canvas keeps the full width minus the
   // rail; at desktop widths they push as before.
   const [stagedPlanId, setStagedPlanId] = useState<number | null>(null)
+  const [planContextTask, setPlanContextTask] = useState<{
+    planId: number
+    taskId: number
+  } | null>(null)
   const sheetLayout = useSheetLayout()
   const isMobile = useMobileLayout()
   // Phone widths paint the graph first: sheets persisted open from a
@@ -235,6 +245,13 @@ function GraphShellOverview({
         },
   })
   mergeRef.current = merge
+  const urlDetail = useUrlDetailSelection({
+    route,
+    mergedNodes: merge.mergedNodes,
+    setSelectedNodeId,
+    clearSelection,
+    setLeftView,
+  })
   const mergedSelectedNode = merge.mergedNodes.find((node) => node.id === selectedNodeId) ?? null
   const effectiveNode = mergedSelectedNode
   effectiveNodeRef.current = effectiveNode
@@ -252,7 +269,8 @@ function GraphShellOverview({
     }
   }, [effectiveNode, route.focus])
   const inspectorVisible = effectiveNode !== null || focusFallbackNode !== null
-  const detailVisible = sessionInspectorActive || inspectorVisible
+  const detailVisible =
+    sessionInspectorActive || inspectorVisible || urlDetail.mismatch !== null
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
   const leftSurfaceVisible =
@@ -297,6 +315,7 @@ function GraphShellOverview({
     effectiveNodeRef,
     route,
     backToPlanRef,
+    planContextTask,
     onCloseDetail: closeDetail,
     stagedPlanId,
     onExitStage: () => exitStageRef.current(),
@@ -314,10 +333,6 @@ function GraphShellOverview({
       ? rawDetailNode
       : null
   const detail = useNodeDetail(detailNode, refreshToken)
-  const [planContextTask, setPlanContextTask] = useState<{
-    planId: number
-    taskId: number
-  } | null>(null)
   useEffect(() => {
     // A context task is only consulted while a plan is focused
     // (columns falls back to it then); drop it when focus moves to
@@ -402,6 +417,7 @@ function GraphShellOverview({
       const nodeId = `plan_${planId}`
       if (merge.mergedNodes.some((node) => node.id === nodeId)) {
         selectNode(nodeId)
+        pushNavigate(graphRouteHref(route, { browser: 'plans', browserId: planId }))
       } else {
         // Back to the plan is selection, not focus: fetch-level select
         // in place so the camera and the address stay put.
@@ -430,6 +446,45 @@ function GraphShellOverview({
   }, [handleBackToPlan, stagedPlanId])
   exitStageRef.current = exitStage
 
+  // Canvas and in-view list selection write the url too: opening a
+  // detail pushes browser+browserId, toggling it off clears
+  // browserId, so Back steps detail to browser to overview.
+  // Selecting a task from a plan surface records that plan as the
+  // task's context, so its detail can name the owning plan in the
+  // cross-plan warning and return there.
+  const selectRecordWithContext = useCallback(
+    (type: GraphNodeType, id: number, label?: string) => {
+      if (type === 'task') {
+        const ctx =
+          planContextTask?.planId ??
+          (effectiveNode?.type === 'plan' ? (parseGraphNodeId(effectiveNode.id)?.id ?? null) : null) ??
+          (route.focus?.type === 'plan' ? route.focus.id : null) ??
+          route.planAnchorId
+        if (ctx !== null) setPlanContextTask({ planId: ctx, taskId: id })
+      }
+      selectRecord(type, id, label)
+    },
+    [selectRecord, planContextTask, effectiveNode, route.focus, route.planAnchorId],
+  )
+  const handleNodeSelect = useCallback(
+    (id: string) => {
+      const parsed = parseGraphNodeId(id)
+      const alreadyShowing = selectedNodeId === id
+      selectNode(id)
+      if (parsed === null) return
+      if (alreadyShowing) {
+        pushNavigate(graphRouteHref(route, { browserId: null, browserIdRaw: null }))
+      } else {
+        pushNavigate(
+          graphRouteHref(route, {
+            browser: browserTypeForNodeType(parsed.type),
+            browserId: parsed.id,
+          }),
+        )
+      }
+    },
+    [route, selectNode, selectedNodeId],
+  )
   const scopedProjectId = route.projectId ?? (focus?.type === 'project' ? focus.id : null)
   const selectedPlanTask = selectedPlanTaskFor(route, effectiveNode)
   const toggleStreamPanel = useCallback(() => {
@@ -465,7 +520,9 @@ function GraphShellOverview({
         // Close the browser surface; the column closes with it
         // (the detail surface is not open behind it).
         setBrowseCollection('')
-        navigate(graphRouteHref(route, { browser: null }))
+        pushNavigate(
+          graphRouteHref(route, { browser: null, browserId: null, browserIdRaw: null }),
+        )
         setLayout((current) => ({ ...current, leftOpen: false }))
         return
       }
@@ -475,7 +532,7 @@ function GraphShellOverview({
       setBrowseCollection(id)
       setLeftView('browser')
       setLayout((current) => ({ ...current, leftOpen: true }))
-      navigate(graphRouteHref(route, { browser: id }))
+      pushNavigate(graphRouteHref(route, { browser: id, browserId: null, browserIdRaw: null }))
       if (sheetLayout) closeRightSheet()
     },
     [
@@ -507,10 +564,11 @@ function GraphShellOverview({
       setBrowseCollection('memories')
       setLeftView('browser')
       setLayout((current) => ({ ...current, leftOpen: true }))
+      pushNavigate(graphRouteHref(route, { browser: 'memories', browserId: null, browserIdRaw: null }))
     }
     window.addEventListener('forgetful-ui:focus-search', onFocusSearch)
     return () => window.removeEventListener('forgetful-ui:focus-search', onFocusSearch)
-  }, [clearSelection, setBrowseCollection, setLeftView])
+  }, [clearSelection, setBrowseCollection, setLeftView, route])
   useEffect(() => {
     const onToggleType = (event: Event) => {
       const type = (event as CustomEvent<{ type?: unknown }>).detail?.type
@@ -578,6 +636,7 @@ function GraphShellOverview({
             entitySummaries={entitySummaries}
             onEntitySummaries={onListSummaries}
             sessionDetailActive={sessionInspectorActive}
+            urlMismatch={urlDetail.mismatch}
             route={route}
             capabilities={capabilities}
             retryCapabilities={retryCapabilities}
@@ -587,7 +646,7 @@ function GraphShellOverview({
             detail={detail}
             refreshGraphData={refreshGraphData}
             planContextTask={planContextTask}
-            onSelectNodeRequest={selectRecord}
+            onSelectNodeRequest={selectRecordWithContext}
             onRecordCreated={handleRecordCreated}
             focusHrefFor={focusHrefFor}
             connection={connection}
@@ -616,7 +675,7 @@ function GraphShellOverview({
             graphLoading={graphLoading}
             merge={merge}
             effectiveId={effectiveId}
-            selectNode={selectNode}
+            selectNode={handleNodeSelect}
             onSkippedEdges={setSkippedEdges}
             layout={layout}
             setLayout={setLayout}
@@ -629,7 +688,7 @@ function GraphShellOverview({
             sheetCovering={isMobile && (leftSurfaceVisible || effectiveStreamOpen || showInView)}
             onToggleInView={toggleInViewPanel}
             stagedPlanId={stagedPlanId}
-            onStageSelectTask={(taskId) => selectRecord('task', taskId)}
+            onStageSelectTask={(taskId) => selectRecordWithContext('task', taskId)}
             onExitStage={exitStage}
             streamStatus={stream.status}
             streamPaused={stream.paused}
@@ -661,7 +720,7 @@ function GraphShellOverview({
             stream={stream}
             merge={merge}
             effectiveId={effectiveId}
-            selectNode={selectNode}
+            selectNode={handleNodeSelect}
             edgeSummary={edgeSummary}
             isFocused={isFocused}
             ov={ov}

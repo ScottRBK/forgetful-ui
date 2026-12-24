@@ -23,7 +23,7 @@ import {
 } from '../../lib/graphEdges'
 import { CORE_GRAPH_NODE_TYPES, nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
 import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
-import { GRAPH_BUDGET_MAX, GRAPH_BUDGET_MIN, navigate } from '../../router'
+import { GRAPH_BUDGET_MAX, GRAPH_BUDGET_MIN, navigate, pushNavigate } from '../../router'
 import type { useFocusedGraph } from './data'
 import type { GraphLayoutState } from './state'
 import {
@@ -542,9 +542,11 @@ export function BoardTopControls({
                 aria-pressed={route.browser === 'search'}
                 title="Search memories and entities"
                 onClick={() =>
-                  navigate(
+                  pushNavigate(
                     graphRouteHref(route, {
                       browser: route.browser === 'search' ? null : 'search',
+                      browserId: null,
+                      browserIdRaw: null,
                     }),
                   )
                 }
@@ -658,9 +660,11 @@ export function BoardTopControls({
                     aria-pressed={route.browser === 'search'}
                     onClick={() => {
                       setMenuOpen(false)
-                      navigate(
+                      pushNavigate(
                         graphRouteHref(route, {
                           browser: route.browser === 'search' ? null : 'search',
+                          browserId: null,
+                          browserIdRaw: null,
                         }),
                       )
                     }}

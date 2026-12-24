@@ -13,7 +13,7 @@ import {
   replaceNavigate,
 } from '../../router'
 import type { BrowserCollection } from './columns'
-import { browserCollectionFromParam } from './columns'
+import { browserCollectionFromParam, browserTypeForNodeType } from './columns'
 import type { useMergedGraph } from './patching'
 import { type GraphLayoutState, panelFilteredNodes, readGraphPrefs, saveGraphPrefs } from './state'
 
@@ -36,11 +36,20 @@ export function useBrowserSelect({
 } {
   const handleBrowserSelect = useCallback(
     async (type: GraphNodeType, id: number, rowLabel?: string) => {
-      const selectPlanInPlace = (nodeId: string) => {
+      // Selection writes the url (push): browser + browserId open
+      // the detail in front of that collection's browser, so Back
+      // steps detail to browser to overview. Re-picking the record
+      // already showing toggles it off and clears browserId.
+      const selectInPlace = (nodeId: string) => {
+        const alreadyShowing = selectedRef?.current?.id === nodeId
         selectNode(nodeId)
-        // Selection state, not focus: record which plan the browser
-        // is anchored to so its tasks resolve their back affordance.
-        replaceNavigate(graphRouteHref(route, { browser: 'plans', browserId: id }))
+        if (alreadyShowing) {
+          pushNavigate(graphRouteHref(route, { browserId: null, browserIdRaw: null }))
+        } else {
+          pushNavigate(
+            graphRouteHref(route, { browser: browserTypeForNodeType(type), browserId: id }),
+          )
+        }
       }
       const nodeId = `${type}_${id}`
       // Hopping between focused projects: a different project than
@@ -56,7 +65,7 @@ export function useBrowserSelect({
         return
       }
       if (merge.mergedNodes.some((node) => node.id === nodeId)) {
-        type === 'plan' ? selectPlanInPlace(nodeId) : selectNode(nodeId)
+        selectInPlace(nodeId)
         return
       }
       let label = rowLabel ?? `${nodeTypeLabel(type)} #${id}`
@@ -64,7 +73,7 @@ export function useBrowserSelect({
         const incoming = await getSubgraph({ nodeId, depth: 1, maxNodes: 25 })
         label = incoming.nodes.find((node) => node.id === nodeId)?.label ?? label
         if (merge.addGraphNodes(incoming.nodes, incoming.edges, nodeId)) {
-          type === 'plan' ? selectPlanInPlace(nodeId) : selectNode(nodeId)
+          selectInPlace(nodeId)
           return
         }
       } catch {
@@ -75,7 +84,7 @@ export function useBrowserSelect({
       // row, so the inspector can still open it in place.
       const fallbackNode: GraphNodeRecord = { id: nodeId, type, label, data: {} }
       if (merge.addGraphNodes([fallbackNode], [], nodeId)) {
-        type === 'plan' ? selectPlanInPlace(nodeId) : selectNode(nodeId)
+        selectInPlace(nodeId)
         return
       }
       setBrowseNotice(label)
@@ -120,8 +129,14 @@ export function useBrowserSelect({
   const handleRecordCreated = useCallback(
     async (type: GraphNodeType, id: number, label?: string) => {
       const nodeId = `${type}_${id}`
-      if (merge.mergedNodes.some((node) => node.id === nodeId)) {
+      const revealCreated = () => {
         selectNode(nodeId)
+        pushNavigate(
+          graphRouteHref(route, { browser: browserTypeForNodeType(type), browserId: id }),
+        )
+      }
+      if (merge.mergedNodes.some((node) => node.id === nodeId)) {
+        revealCreated()
         return
       }
       try {
@@ -133,7 +148,7 @@ export function useBrowserSelect({
           return
         }
         if (node && merge.addGraphNodes(incoming.nodes, incoming.edges, nodeId)) {
-          selectNode(nodeId)
+          revealCreated()
           return
         }
         setBrowseNotice(displayLabel)
@@ -145,7 +160,7 @@ export function useBrowserSelect({
           data: {},
         }
         if (merge.addGraphNodes([fallbackNode], [], nodeId)) {
-          selectNode(nodeId)
+          revealCreated()
           return
         }
         setBrowseNotice(label ?? `${nodeTypeLabel(type)} #${id}`)
@@ -168,10 +183,148 @@ export function selectedPlanTaskFor(
       effectiveNode?.type === 'plan'
         ? (nodeNumber(effectiveNode.id) ?? null)
         : effectiveNode?.type === 'task'
-          ? (asNumber(effectiveNode.data.plan_id) ?? route.browserId)
+          ? (asNumber(effectiveNode.data.plan_id) ??
+            (route.focus?.type === 'plan' ? route.focus.id : null))
           : null,
     taskId: effectiveNode?.type === 'task' ? nodeNumber(effectiveNode.id) : null,
   }
+}
+
+const COLLECTION_NODE_TYPES: Record<string, GraphNodeType | 'session' | null> = {
+  memories: 'memory',
+  projects: 'project',
+  documents: 'document',
+  code: 'code_artifact',
+  files: 'file',
+  skills: 'skill',
+  entities: 'entity',
+  plans: 'plan',
+  sessions: 'session',
+  search: null,
+}
+
+const NODE_TYPE_PREFIXES: Record<string, GraphNodeType> = {
+  memory: 'memory',
+  project: 'project',
+  document: 'document',
+  code_artifact: 'code_artifact',
+  file: 'file',
+  skill: 'skill',
+  entity: 'entity',
+  plan: 'plan',
+  task: 'task',
+}
+
+/**
+ * Resolve the addressed detail (browserId) to a graph node, or to
+ * an explicit mismatch message. A bare numeric id cannot be routed
+ * on its own: with a browser parameter the collection types it;
+ * without one it is inferred from the current view, and ambiguity
+ * or absence is reported rather than silently falling back.
+ */
+export function resolveUrlDetail(
+  route: GraphRoute,
+  mergedNodes: GraphNodeRecord[],
+): { nodeId: string | null; mismatch: string | null } {
+  const raw = route.browserIdRaw
+  if (raw === null) return { nodeId: null, mismatch: null }
+  const expected: GraphNodeType | 'session' | null =
+    route.browser !== null ? (COLLECTION_NODE_TYPES[route.browser] ?? null) : null
+  const expectedLabel =
+    expected === 'session' ? 'session' : expected !== null ? nodeTypeLabel(expected).toLowerCase() : null
+  const typed = /^([a-z_]+)_(\d+)$/.exec(raw)
+  if (typed !== null) {
+    const askedType = NODE_TYPE_PREFIXES[typed[1] ?? ''] ?? null
+    if (expected !== null && askedType !== expected) {
+      const askedLabel = askedType !== null ? nodeTypeLabel(askedType).toLowerCase() : 'untyped'
+      return {
+        nodeId: null,
+        mismatch: `An ${askedLabel} id was requested inside a ${expectedLabel} detail (${raw}).`,
+      }
+    }
+    return { nodeId: raw, mismatch: null }
+  }
+  const numeric = route.browserId
+  if (numeric === null) {
+    return {
+      nodeId: null,
+      mismatch: `${raw} was requested as a record id inside a ${expectedLabel ?? 'untyped'} detail, but it is not a numeric id.`,
+    }
+  }
+  if (expected === 'session') return { nodeId: null, mismatch: null }
+  if (expected === 'plan') {
+    // The plans collection holds both plans and tasks, so a bare id
+    // is ambiguous on its own: the focussed node disambiguates,
+    // then the current view, then the legacy plan-anchor default.
+    const focus = route.focus
+    if (focus !== null && focus.id === numeric && (focus.type === 'plan' || focus.type === 'task')) {
+      return { nodeId: `${focus.type}_${numeric}`, mismatch: null }
+    }
+    const hasPlan = mergedNodes.some((node) => node.id === `plan_${numeric}`)
+    const hasTask = mergedNodes.some((node) => node.id === `task_${numeric}`)
+    if (hasPlan && hasTask) {
+      return {
+        nodeId: null,
+        mismatch: `A bare record id (${numeric}) was addressed inside the plans browser, where both a plan and a task carry that id in the current view. Address the plan or task explicitly.`,
+      }
+    }
+    if (hasTask) return { nodeId: `task_${numeric}`, mismatch: null }
+    return { nodeId: `plan_${numeric}`, mismatch: null }
+  }
+  if (expected !== null) return { nodeId: `${expected}_${numeric}`, mismatch: null }
+  const hits = mergedNodes.filter((node) => node.id.endsWith(`_${numeric}`))
+  const types = [...new Set(hits.map((node) => node.type))]
+  if (types.length === 1) return { nodeId: `${types[0]}_${numeric}`, mismatch: null }
+  if (types.length > 1) {
+    return {
+      nodeId: null,
+      mismatch: `A bare record id (${numeric}) was addressed with no browser type; the current view contains it as ${types
+        .map((type) => nodeTypeLabel(type).toLowerCase())
+        .join(', ')} records. Name the collection in the browser parameter.`,
+    }
+  }
+  return {
+    nodeId: null,
+    mismatch: `A bare record id (${numeric}) was addressed with no browser type; no record with that id is in the current view.`,
+  }
+}
+
+/**
+ * The url is the source of truth for the addressed detail: sync
+ * canvas selection from browserId (including Back/Forward), and
+ * clear it when history steps away from a detail entry.
+ */
+export function useUrlDetailSelection({
+  route,
+  mergedNodes,
+  setSelectedNodeId,
+  clearSelection,
+  setLeftView,
+}: {
+  route: GraphRoute
+  mergedNodes: GraphNodeRecord[]
+  setSelectedNodeId: (id: string | null) => void
+  clearSelection: () => void
+  setLeftView: (view: 'browser' | 'detail') => void
+}) {
+  const resolved = useMemo(
+    () => resolveUrlDetail(route, mergedNodes),
+    [route.browserIdRaw, route.browserId, route.browser, route.focus, mergedNodes],
+  )
+  const prevNodeIdRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (resolved.nodeId !== null) {
+      setSelectedNodeId(resolved.nodeId)
+      prevNodeIdRef.current = resolved.nodeId
+      return
+    }
+    if (prevNodeIdRef.current !== null) {
+      prevNodeIdRef.current = null
+      clearSelection()
+      if (route.browser !== null) setLeftView('browser')
+    }
+  }, [resolved.nodeId, route.browser, setSelectedNodeId, clearSelection, setLeftView])
+  return resolved
 }
 
 export function useGraphEscapeStack({
@@ -184,6 +337,7 @@ export function useGraphEscapeStack({
   effectiveNodeRef,
   route,
   backToPlanRef,
+  planContextTask,
   onCloseDetail,
   stagedPlanId,
   onExitStage,
@@ -197,6 +351,7 @@ export function useGraphEscapeStack({
   effectiveNodeRef: React.RefObject<GraphNodeRecord | null>
   route: GraphRoute
   backToPlanRef: React.RefObject<(planId: number) => void>
+  planContextTask?: { planId: number; taskId: number } | null
   onCloseDetail: () => void
   stagedPlanId: number | null
   onExitStage: () => void
@@ -224,9 +379,11 @@ export function useGraphEscapeStack({
       const escapePlanId =
         leftView === 'detail' && detailVisible
           ? escapeNode?.type === 'task'
-            ? (asNumber(escapeNode.data.plan_id) ?? route.browserId)
+            ? (asNumber(escapeNode.data.plan_id) ??
+              planContextTask?.planId ??
+              route.planAnchorId)
             : escapeNode === null && route.focus?.type === 'task'
-              ? route.browserId
+              ? (planContextTask?.planId ?? route.planAnchorId)
               : null
           : null
       if (escapePlanId !== null) {
@@ -312,16 +469,26 @@ export function useLeftSurface(
     setBrowseCollection(browserCollectionFromParam(route.browser))
     if (route.browser) {
       setLayout((current) => (current.leftOpen ? current : { ...current, leftOpen: true }))
-      if (prevBrowserRef.current !== route.browser) setLeftView('browser')
+      // A detail addressed alongside the browser stays in front.
+      if (
+        prevBrowserRef.current !== route.browser &&
+        route.browserId === null &&
+        route.browserIdRaw === null
+      ) {
+        setLeftView('browser')
+      }
     }
     prevBrowserRef.current = route.browser
   }, [route.browser, setLayout])
   useEffect(() => {
-    if (route.browserId !== null && route.browser === 'sessions') {
+    // Any addressed detail (sessions included) opens in front of
+    // its browser; the typed-but-invalid form opens there too so
+    // the mismatch message has a surface to render in.
+    if (route.browserIdRaw !== null) {
       setLeftView('detail')
       setLayout((current) => (current.leftOpen ? current : { ...current, leftOpen: true }))
     }
-  }, [route.browserId, route.browser, setLayout])
+  }, [route.browserIdRaw, route.browser, setLayout])
   // Navigating to a focused record (deep link, focus link, history)
   // swaps the surface to its detail; returning to overview does not
   // (selection persists there by design).
@@ -397,6 +564,20 @@ export function useCloseDetail({
   setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
 }) {
   return useCallback(() => {
+    if (route.browserIdRaw !== null) {
+      // Closing an addressed detail removes browserId (push, so
+      // Forward retraces): the browser behind it, if any, shows.
+      pushNavigate(graphRouteHref(route, { browserId: null, browserIdRaw: null }))
+      clearSelection()
+      if (route.browser !== null) {
+        setLeftView('browser')
+        document.getElementById(`sidebar-type-${route.browser}`)?.focus()
+      } else {
+        setLayout((current) => ({ ...current, leftOpen: false }))
+        document.getElementById('toggle-stream-panel')?.focus()
+      }
+      return
+    }
     if (sessionInspectorActive) {
       navigate(graphRouteHref(route, { browserId: null }))
     }

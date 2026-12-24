@@ -893,7 +893,10 @@ describe('Graph overview route', () => {
     await user.click(await screen.findByRole('button', { name: /Overview entity/ }))
 
     const focus = await screen.findByRole('link', { name: 'Focus neighbourhood' })
-    expect(focus).toHaveAttribute('href', '#/graph?node=entity_9&types=memory%2Cproject%2Centity')
+    expect(focus).toHaveAttribute(
+      'href',
+      '#/graph?node=entity_9&types=memory%2Cproject%2Centity&browser=entities&browserId=9',
+    )
     expect(
       fetcher.requests.some((request) => request.url.pathname === '/api/v1/graph/subgraph'),
     ).toBe(false)

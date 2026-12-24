@@ -346,7 +346,7 @@ export function TaskDetailPanel({
     if (!window.matchMedia('(max-width: 1023px)').matches) return
     sectionRef.current?.focus({ preventScroll: true })
   }, [taskId])
-  const contentPlanId = planId ?? route.planId ?? 0
+  const contentPlanId = route.planId ?? planId ?? 0
   const retry = (): void => {
     task.retry()
     summaries.retry()

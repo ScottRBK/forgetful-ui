@@ -881,7 +881,7 @@ describe('cross-boundary panel survival', () => {
 })
 
 describe('browse selection', () => {
-  it('selects a drawn browser row in place without changing the route', async () => {
+  it('selects a drawn browser row in place and writes browserId to the route', async () => {
     const user = userEvent.setup()
     window.history.replaceState(null, '', '#/graph?browser=memories')
     const stub = installFetchStub(shellRoutes(false, false, true))
@@ -892,7 +892,7 @@ describe('browse selection', () => {
       await screen.findByRole('link', { name: 'Synthetic memory 1' }, { timeout: 8000 }),
     )
     expect(await screen.findByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
-    expect(window.location.hash).toBe(hashBefore)
+    expect(window.location.hash).toBe('#/graph?browser=memories&browserId=1')
     // Exactly one detail fetch: the inspector's. The hosted screen never
     // mounted its own detail view for the row.
     const detailRequests = stub.requests.filter(
@@ -912,8 +912,88 @@ describe('browse selection', () => {
       await screen.findByRole('link', { name: 'Synthetic memory 2' }, { timeout: 8000 }),
     )
     expect(await screen.findByRole('heading', { name: 'Synthetic memory 2' })).toBeInTheDocument()
-    expect(window.location.hash).toBe(hashBefore)
+    expect(window.location.hash).toBe('#/graph?browser=memories&browserId=2')
   }, 15000)
+})
+
+describe('url surface model', () => {
+  it('opens a record detail from a bare browserId deep link with no browser', async () => {
+    window.history.replaceState(null, '', '/#/graph?browserId=1')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
+    ).toBeInTheDocument()
+  })
+
+  it('opens detail in front of its browser when both parameters are present, and closing clears browserId', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/#/graph?browser=memories&browserId=1')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    expect(
+      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Close Node detail panel' }))
+    expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
+    expect(window.location.hash).toContain('browser=memories')
+    expect(window.location.hash).not.toContain('browserId')
+  })
+
+  it('names a typed id addressed inside the wrong collection instead of falling back', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=memories&browserId=entity_9')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    expect(
+      await screen.findByText(/entity id was requested inside a memory detail/, undefined, {
+        timeout: 8000,
+      }),
+    ).toBeInTheDocument()
+  }, 15000)
+
+  it('steps detail to browser to overview on Back and retraces on Forward', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    await user.click(await screen.findByRole('button', { name: 'Toggle Memories panel' }))
+    expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Synthetic memory 1' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
+    ).toBeInTheDocument()
+    window.history.back()
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Synthetic memory 1' })).not.toBeInTheDocument(),
+    )
+    expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
+    window.history.back()
+    await waitFor(() =>
+      expect(
+        screen.queryByRole('complementary', { name: 'Collections dock' }),
+      ).not.toBeInTheDocument(),
+    )
+    window.history.forward()
+    expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
+    window.history.forward()
+    expect(
+      await screen.findByRole('heading', { name: 'Synthetic memory 1' }),
+    ).toBeInTheDocument()
+  }, 15000)
+
+  it('opens the correct detail for a project node clicked while a stale browser value is present', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/#/graph?browser=memories')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    await user.click(await screen.findByRole('button', { name: /Synthetic project 3/ }))
+    expect(
+      await screen.findByRole('heading', { name: 'Synthetic project 3' }),
+    ).toBeInTheDocument()
+    expect(window.location.hash).toContain('browser=projects')
+    expect(window.location.hash).toContain('browserId=3')
+  })
 })
 
 describe('panel architecture', () => {
@@ -1180,11 +1260,14 @@ describe('reset does not strand selection', () => {
     // Selection is not layout: the detail surface stays open across reset.
     expect(screen.getByRole('complementary', { name: 'Collections dock' })).toBeInTheDocument()
     await user.click(nodeButton)
+    // Toggling off clears browserId; the memories browser that was
+    // opened behind the detail by the selection write shows again.
     await waitFor(() =>
       expect(
-        screen.queryByRole('complementary', { name: 'Collections dock' }),
+        screen.queryByRole('heading', { name: 'Synthetic memory 1' }),
       ).not.toBeInTheDocument(),
     )
+    expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
     await user.click(nodeButton)
     expect(
       await screen.findByRole('complementary', { name: 'Collections dock' }),

@@ -381,18 +381,27 @@ describe('graph edge legend and filter', () => {
     window.history.back()
     await waitFor(() => expect(window.location.hash).not.toContain('node=memory_1'))
     expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')
+    // Closing the detail pushes the browser state behind it, so
+    // Back retraces to the focussed entry and Forward returns.
     await user.click(await screen.findByRole('button', { name: 'Close Node detail panel' }))
+    expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
+    expect(window.location.hash).not.toContain('browserId')
+    expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')
+
+    // Closing pushed the browser entry, truncating the focussed
+    // forward entry: Back retraces to the detail, Forward returns.
+    window.history.back()
+    await waitFor(() => expect(window.location.hash).toContain('browserId=1'))
+    expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')
+
+    window.history.forward()
+    expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Toggle Memories panel' }))
     await waitFor(() =>
       expect(
         screen.getByRole('checkbox', { name: 'Show Reference connections' }),
       ).not.toBeChecked(),
     )
-    expect(screen.getByRole('checkbox', { name: 'Show Memory link connections' })).not.toBeChecked()
-
-    window.history.forward()
-    await waitFor(() => expect(window.location.hash).toContain('node=memory_1'))
-    expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')
-    await user.click(await screen.findByRole('button', { name: 'Close Node detail panel' }))
     expect(screen.getByRole('checkbox', { name: 'Show Memory link connections' })).not.toBeChecked()
   })
 

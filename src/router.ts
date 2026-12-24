@@ -83,12 +83,21 @@ export interface GraphRoute extends MemoryQuery {
   invalidBudgetParam: string | null
   crossPageEdges: boolean
   /**
-   * Which per-type panel the browser overlay opens on (deep links), or
-   * null for the default collection. `browserId` carries a detail id for
-   * collections whose records are not graph nodes (sessions).
+   * Surface model: `browser` opens that collection's browser in the
+   * left surface; `browserId` opens that record's detail in front of
+   * it (the browser stays open behind the detail when both are
+   * present). Opening a detail adds `browserId`, closing it removes
+   * the parameter, and every surface change pushes a history entry,
+   * so Back steps detail to browser to overview and Forward retraces.
+   * `browserIdRaw` keeps the parameter exactly as addressed so a
+   * typed id aimed at the wrong collection can be named in the
+   * mismatch message instead of being silently dropped.
    */
   browser: string | null
   browserId: number | null
+  browserIdRaw: string | null
+  /** Legacy plan anchor for a task addressed inside another plan (internal, not serialized). */
+  planAnchorId: number | null
   /** Hosted-panel filter state for the non-memory collections. */
   projectStatus: string | null
   projectRepo: string | null
@@ -353,6 +362,8 @@ function graphRouteFromParams(params: URLSearchParams, query: string): GraphRout
     invalidBudgetParam: invalidGraphBudgetParam(params.get('budget')),
     browser: graphBrowserFromParam(params.get('browser')),
     browserId: optionalPositiveInt(params.get('browserId')),
+    browserIdRaw: params.get('browserId'),
+    planAnchorId: null,
     projectStatus: textParam(params, 'projectStatus'),
     projectRepo: textParam(params, 'projectRepo'),
     documentType: textParam(params, 'documentType'),
@@ -439,7 +450,8 @@ export function parseRoute(hash: string): AppRoute {
     const planId = segments[1] ? optionalPositiveInt(segments[1]) : null
     const taskId = optionalPositiveInt(params.get('task'))
     route.browser = 'plans'
-    route.browserId = planId
+    route.browserId = taskId ?? planId
+    route.planAnchorId = taskId !== null ? planId : null
     route.focus =
       taskId !== null
         ? { type: 'task', id: taskId }
@@ -560,6 +572,7 @@ export function graphHref(params: {
   crossPageEdges?: boolean
   browser?: string | null
   browserId?: number | null
+  browserIdRaw?: string | null
   projectStatus?: string | null
   projectRepo?: string | null
   documentType?: string | null
@@ -603,7 +616,7 @@ export function graphHref(params: {
             : null,
     cross: params.crossPageEdges === false ? '0' : null,
     browser: params.browser ?? null,
-    browserId: params.browserId ?? null,
+    browserId: params.browserIdRaw ?? (params.browserId != null ? String(params.browserId) : null),
     projectStatus: params.projectStatus ?? null,
     projectRepo: params.projectRepo ?? null,
     documentType: params.documentType ?? null,
@@ -669,6 +682,7 @@ export function graphRouteHref(
     crossPageEdges?: boolean
     browser?: string | null
     browserId?: number | null
+    browserIdRaw?: string | null
     projectStatus?: string | null
     projectRepo?: string | null
     documentType?: string | null
@@ -695,7 +709,18 @@ export function graphRouteHref(
     budget: overrides.budget === undefined ? route.budget : overrides.budget,
     crossPageEdges: overrides.crossPageEdges ?? route.crossPageEdges,
     browser: overrides.browser === undefined ? route.browser : overrides.browser,
-    browserId: overrides.browserId === undefined ? route.browserId : overrides.browserId,
+    browserId:
+      overrides.browserIdRaw === null
+        ? null
+        : overrides.browserId === undefined
+          ? route.browserId
+          : overrides.browserId,
+    browserIdRaw:
+      overrides.browserIdRaw !== undefined
+        ? overrides.browserIdRaw
+        : overrides.browserId !== undefined
+          ? null
+          : route.browserIdRaw,
     projectStatus:
       overrides.projectStatus === undefined ? route.projectStatus : overrides.projectStatus,
     projectRepo: overrides.projectRepo === undefined ? route.projectRepo : overrides.projectRepo,
@@ -794,7 +819,7 @@ export function plansHref(params: {
           ? { type: 'plan', id: planId }
           : null,
     browser: 'plans',
-    browserId: planId,
+    browserId: taskId ?? planId,
     page: params.page,
     projectId: params.projectId,
     planStatus: params.status,

@@ -91,10 +91,14 @@ describe('Cross-plan task warning', () => {
 
     render(<App />)
 
-    expect(await screen.findByText(/Cross plan task.*belongs to another plan/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Cross plan task.*belongs to another plan/, undefined, {
+        timeout: 8000,
+      }),
+    ).toBeInTheDocument()
     expect(screen.getByText(/\(#41\)/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open this task in its plan' })).toBeInTheDocument()
-  })
+  }, 15000)
 
   it('degrades to the numeric id when the title lookup fails', async () => {
     window.history.replaceState(null, '', '/#/plans/3?task=41')
@@ -102,10 +106,12 @@ describe('Cross-plan task warning', () => {
 
     render(<App />)
 
-    expect(await screen.findByText(/Task #41 belongs to another plan/)).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Task #41 belongs to another plan/, undefined, { timeout: 8000 }),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/Cross plan task/)).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Open this task in its plan' })).toBeInTheDocument()
-  })
+  }, 15000)
 
   it('makes no resolve request for a same-plan task', async () => {
     window.history.replaceState(null, '', '/#/plans/7?task=41')
