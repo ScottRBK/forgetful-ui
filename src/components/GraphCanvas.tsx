@@ -366,7 +366,12 @@ export default function GraphCanvas({
       const beforeIds = new Set(store.nodeById.keys())
       if (cancelled || generation !== syncGeneration.current) return
       const graphForSnapshot = graphRef.current
-      if (graphForSnapshot) {
+      if (autoFitPending.current) {
+        // View entry: never capture the library auto-zoom over the
+        // pre-arrival graph as the snapshot to restore; the restore
+        // effect fits the arrived data instead (below).
+        cameraSnapshot.current = null
+      } else if (graphForSnapshot) {
         try {
           const k = graphForSnapshot.zoom()
           const centre = graphForSnapshot.centerAt()
@@ -438,6 +443,15 @@ export default function GraphCanvas({
           widenIfBoundsExceedView(graph)
         }
       }
+      return
+    }
+    if (autoFitPending.current && !centerId && storeRef.current.nodes.length > 0) {
+      // Fit before the settled jump: glide from the library
+      // auto-zoom to the fitted framing in the same commit the
+      // data lands, so first paint is already travelling to the
+      // fit instead of snapping to it at engine stop.
+      autoFitPending.current = false
+      graph.zoomToFit(600, 72)
       return
     }
     loadingFitDoneRef.current = false
@@ -816,7 +830,7 @@ export default function GraphCanvas({
             if (!graph || loading) return
             if (autoFitPending.current && storeRef.current.nodes.length > 0) {
               autoFitPending.current = false
-              graph.zoomToFit(0, 72)
+              graph.zoomToFit(600, 72)
               if (graph.zoom() > 1.5) graph.zoom(1.5, 0)
             }
             if (containerRef.current) containerRef.current.dataset.graphEngine = 'stopped'
