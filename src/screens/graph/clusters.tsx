@@ -647,7 +647,7 @@ export function BoardTopControls({
                 {!budgetButtonsInline && (
                   <button
                     type="button"
-                                        className={menuItemClass}
+                    className={menuItemClass}
                     onClick={() => {
                       onBudgetChange(route.budget === 'all' ? null : 'all')
                       setMenuOpen(false)
@@ -658,7 +658,7 @@ export function BoardTopControls({
                 )}
                 <button
                   type="button"
-                                    className={menuItemClass}
+                  className={menuItemClass}
                   onClick={() => {
                     resetLayout()
                     setMenuOpen(false)
@@ -668,7 +668,7 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                                    className={menuItemClass}
+                  className={menuItemClass}
                   aria-label={isFocused ? 'Refresh graph' : 'Refresh overview'}
                   onClick={() => {
                     refreshGraphData()
@@ -680,7 +680,7 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                                    className={menuItemClass}
+                  className={menuItemClass}
                   aria-label="Re-frame graph"
                   onClick={() => {
                     window.dispatchEvent(new CustomEvent('forgetful-ui:reframe-graph'))
@@ -691,7 +691,7 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                                    className={menuItemClass}
+                  className={menuItemClass}
                   aria-label="Open search"
                   onClick={() => {
                     setMenuOpen(false)
@@ -708,7 +708,7 @@ export function BoardTopControls({
                 </button>
                 <button
                   type="button"
-                                    className={menuItemClass}
+                  className={menuItemClass}
                   aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
                   onClick={() => {
                     onToggleTheme?.()

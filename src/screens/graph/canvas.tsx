@@ -163,10 +163,11 @@ export function GraphCentreOverlay({
   retryCapabilities: () => void
   refreshGraphData: () => void
 }) {
-  const hasPanel = isFocused && focus !== null
-    ? gate !== 'open' || fg.graphState.status === 'missing' || fg.graphState.status === 'error'
-    : ov.overviewState.status === 'error' ||
-      (ov.overviewState.status === 'ready' && ov.display.nodes.length === 0)
+  const hasPanel =
+    isFocused && focus !== null
+      ? gate !== 'open' || fg.graphState.status === 'missing' || fg.graphState.status === 'error'
+      : ov.overviewState.status === 'error' ||
+        (ov.overviewState.status === 'ready' && ov.display.nodes.length === 0)
   // No panel to show: render nothing rather than an empty layer
   // over the canvas (it would swallow clicks meant for the board).
   if (!hasPanel) return null
