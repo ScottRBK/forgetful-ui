@@ -729,11 +729,13 @@ test('preserves sort and filter context through Graph and back', async ({ page }
   await expect(page).toHaveURL(/#\/graph\?node=memory_1601&/)
 
   for (const depth of ['2', '3', '1']) {
+    await page.getByRole('button', { name: 'More actions' }).click()
     await page.getByRole('link', { name: `Depth ${depth}` }).click()
     await expect(hashQuery().get('depth')).toBe(depth === '1' ? null : depth)
     await expectFilterContext()
   }
 
+  await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('link', { name: 'Return to graph' }).click()
   await expect(page).toHaveURL(/#\/graph\?/)
   expect(hashQuery().has('memory')).toBe(false)

@@ -1794,7 +1794,15 @@ test('overview highlights every incident returned link for source and target nod
   expect(camera).not.toBeNull()
   // A pan drag may have selected a node (and panned to it); re-frame
   // so every endpoint is in view for the hover assertions below.
-  await page.getByRole('button', { name: 'Re-frame graph' }).click()
+  {
+    const reframe = page.getByRole('button', { name: 'Re-frame graph' })
+    if (await reframe.isVisible().catch(() => false)) {
+      await reframe.click()
+    } else {
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await reframe.click()
+    }
+  }
   await page.waitForTimeout(800)
   entity = await findStableCopperCentroid(page)
   const memory = await findStableMemoryCentroid(page)
@@ -1875,7 +1883,7 @@ test('overview highlights every incident returned link for source and target nod
   }
   await page.getByRole('button', { name: 'Synthetic source memory Memory', exact: true }).click()
   await expect(page.getByText('Source memory detail.')).toBeVisible()
-  await expect(page).toHaveURL(/#\/graph\?types=memory,project,entity$/)
+  await expect(page).toHaveURL(/#\/graph\?types=memory%2Cproject%2Centity&browser=memories&browserId=\d+$/)
   // Selecting panned the camera to the memory node.
   const cameraAfterSelect = await graphContainer.getAttribute('data-graph-camera')
   const centreDist = (a: string | null, b: string | null): number => {
@@ -1886,7 +1894,15 @@ test('overview highlights every incident returned link for source and target nod
   }
   expect(centreDist(cameraAfterSelect, camera)).toBeGreaterThan(0)
   // Re-frame so every endpoint is in view for the selection warm polls.
-  await page.getByRole('button', { name: 'Re-frame graph' }).click()
+  {
+    const reframe = page.getByRole('button', { name: 'Re-frame graph' })
+    if (await reframe.isVisible().catch(() => false)) {
+      await reframe.click()
+    } else {
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await reframe.click()
+    }
+  }
   await page.waitForTimeout(800)
   const cameraReframed = await graphContainer.getAttribute('data-graph-camera')
   await expect
@@ -2036,7 +2052,15 @@ test('overview highlights a returned link when hovering its target project', asy
   // Selection pans the camera to the memory node (pan-on-select);
   // capture that camera before reframing both nodes back into view.
   const cameraAfterSelect = await graphContainer.getAttribute('data-graph-camera')
-  await page.getByRole('button', { name: 'Re-frame graph' }).click()
+  {
+    const reframe = page.getByRole('button', { name: 'Re-frame graph' })
+    if (await reframe.isVisible().catch(() => false)) {
+      await reframe.click()
+    } else {
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await reframe.click()
+    }
+  }
   await expect.poll(freshWarm1810).toBeGreaterThan(baseline + 20)
   const centreOf = (v: string | null): [number, number] =>
     (v ?? '').split(':').slice(1).map(Number) as [number, number]
@@ -2249,6 +2273,7 @@ test('overview selection opens detail without replacing the overview', async ({ 
   await focusRequest
   await expect(page.getByRole('heading', { name: 'Graph around memory #1' })).toBeVisible()
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'More actions' }).click()
   await expect(page.getByRole('link', { name: 'Return to graph' })).toHaveAttribute(
     'href',
     '#/graph',
@@ -2356,7 +2381,7 @@ test('focuses an entity node from the overview', async ({ page }) => {
   await expect(page.getByText('Entity notes.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Focus neighbourhood' })).toHaveAttribute(
     'href',
-    '#/graph?node=entity_9&types=memory%2Cproject%2Centity',
+    '#/graph?node=entity_9&types=memory%2Cproject%2Centity&browser=entities&browserId=9',
   )
 
   await page.getByRole('link', { name: 'Focus neighbourhood' }).click()
@@ -2365,9 +2390,10 @@ test('focuses an entity node from the overview', async ({ page }) => {
   const subgraph = requests.find((url) => url.pathname === '/api/v1/graph/subgraph')
   expect(subgraph?.searchParams.get('node_id')).toBe('entity_9')
   await expect(page.getByRole('link', { name: 'Back to memories' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'More actions' }).click()
   await expect(page.getByRole('link', { name: 'Depth 2' })).toHaveAttribute(
     'href',
-    '#/graph?node=entity_9&depth=2&types=memory%2Cproject%2Centity',
+    '#/graph?node=entity_9&depth=2&types=memory%2Cproject%2Centity&browser=entities&browserId=9',
   )
 })
 
@@ -3103,13 +3129,14 @@ test('visibility persists through reload, focus, depth, overview, refresh and hi
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
   // Hidden types now apply in focused neighbourhoods too.
   await expect(page.getByRole('button', { name: /Persistent project/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'More actions' }).click()
   await expect(page.getByRole('link', { name: 'Return to graph' })).toHaveAttribute(
     'href',
     '#/graph?hide=project',
   )
   await expect(page.getByRole('link', { name: 'Depth 2' })).toHaveAttribute(
     'href',
-    '#/graph?node=memory_1&depth=2&hide=project',
+    '#/graph?node=memory_1&depth=2&hide=project&browser=memories&browserId=1',
   )
 
   await page.getByRole('link', { name: 'Return to graph' }).click()
@@ -3129,7 +3156,7 @@ test('visibility persists through reload, focus, depth, overview, refresh and hi
   // The toggle replaced the entry; Back returns to the focused entry
   // (pushed by Focus neighbourhood), still carrying hide=project.
   await page.goBack()
-  await expect(page).toHaveURL(/#\/graph\?node=memory_1&hide=project$/)
+  await expect(page).toHaveURL(/#\/graph\?node=memory_1&hide=project&browser=memories&browserId=1$/)
   await expect(page.getByRole('button', { name: /Persistent memory/ })).toBeVisible()
   await page.goForward()
   await expect(page).toHaveURL(/#\/graph\?hide=memory%2Cproject$/)
@@ -3202,15 +3229,20 @@ test('canvas controls are stable and refresh issues exactly one request', async 
 
   const sampleStable = async (buttonName: string) => {
     const boxes = await page.evaluate(async (name) => {
-      const btn = [...document.querySelectorAll('button')].find(
-        (b) => b.getAttribute('aria-label') === name,
-      )
-      if (!btn) return []
       const seen: string[] = []
       await new Promise<void>((resolve) => {
         let last = ''
         let frames = 0
         const tick = () => {
+          const btn = [...document.querySelectorAll('button')].find(
+            (b) => b.getAttribute('aria-label') === name,
+          )
+          if (!btn) {
+            frames += 1
+            if (frames < 90) requestAnimationFrame(tick)
+            else resolve()
+            return
+          }
           const r = btn.getBoundingClientRect()
           const key = `${r.x}|${r.y}|${r.width}|${r.height}`
           if (key !== last) {
@@ -3252,8 +3284,9 @@ test('canvas controls are stable and refresh issues exactly one request', async 
       timeout: 15_000,
     },
   )
-  await sampleStable('Refresh graph')
+  await sampleStable('More actions')
   const subgraphBefore = subgraphRequests.length
+  await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('button', { name: 'Refresh graph' }).click()
   await page.waitForTimeout(1200)
   expect(subgraphRequests.length).toBe(subgraphBefore + 1)
@@ -3550,6 +3583,7 @@ test('opens a selected memory graph, shows a real canvas and node details', asyn
   await expect(page.getByText('Entity detail', { exact: true })).toBeVisible()
   await expect(page.getByText('Synthetic entity notes.')).toBeVisible()
 
+  await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('link', { name: 'Depth 2' }).click()
   await expect(page).toHaveURL(/depth=2/)
   await expect(page.locator('canvas')).toBeVisible()
