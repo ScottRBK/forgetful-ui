@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import App from '../../src/App'
 import { installFetchStub, jsonResponse } from '../helpers/fetchStub'
@@ -31,10 +31,12 @@ describe('Ordinary resource page contract', () => {
 
     render(<App />)
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Could not load documents')
     expect(alert).toHaveTextContent('v0.8.0')
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(within(alert).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
     expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
     expect(screen.queryByText(/Showing/)).not.toBeInTheDocument()
   })
@@ -53,7 +55,9 @@ describe('Ordinary resource page contract', () => {
 
     render(<App />)
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Could not load documents')
     expect(alert).toHaveTextContent(/pagination metadata/i)
     expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
@@ -72,7 +76,9 @@ describe('Ordinary resource page contract', () => {
 
     render(<App />)
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Could not load documents')
     expect(alert).toHaveTextContent(/documents/i)
     expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
@@ -95,7 +101,9 @@ describe('Ordinary resource page contract', () => {
 
     render(<App />)
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Could not load documents')
     expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
   })
@@ -110,7 +118,11 @@ describe('Ordinary resource page contract', () => {
     render(<App />)
 
     expect(await screen.findByText('No documents found')).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).queryByRole(
+        'alert',
+      ),
+    ).not.toBeInTheDocument()
   })
 
   it('reports the rendered row count when a page is shorter than its limit', async () => {
@@ -143,7 +155,9 @@ describe('Ordinary resource page contract', () => {
 
     render(<App />)
 
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Could not load documents')
     expect(screen.queryByText(/NaN/)).not.toBeInTheDocument()
     expect(screen.queryByRole('list', { name: 'Documents' })).not.toBeInTheDocument()

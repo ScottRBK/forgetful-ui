@@ -1,19 +1,37 @@
 import { useEffect, useState } from 'react'
 import { getDocument, listDocuments } from '../api/client'
 import { DetailField } from '../components/DetailField'
+import { DocumentCreateForm, DocumentDelete, DocumentEditor } from '../components/DocumentWrite'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
 import { ProjectSelect } from '../components/ProjectSelect'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
-import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
+import {
+  collectResourcePages,
+  RESOURCE_PAGE_SIZE,
+  resourceOffset,
+  resourceTotalPages,
+} from '../lib/resourcePages'
 import type { DocumentsRoute } from '../router'
 import { documentsHref, navigate } from '../router'
+import type { RecordCreatedHandler } from './graph/state'
 
-function DocumentDetail({ documentId }: { documentId: number }) {
+function DocumentDetail({
+  documentId,
+  writesAdvertised,
+  onWriteRefused,
+}: {
+  documentId: number
+  writesAdvertised: boolean
+  onWriteRefused: () => void
+}) {
   const detail = useApiData(`document-${documentId}`, (signal) => getDocument(documentId, signal))
+  const [savedNotice, setSavedNotice] = useState<{ id: number } | null>(null)
+  const writeMode = useWriteMode(writesAdvertised)
   if (detail.state.status === 'loading')
     return <p className="p-4 text-[12px] text-muted">Loading document…</p>
   if (detail.state.status === 'error') {
@@ -58,18 +76,85 @@ function DocumentDetail({ documentId }: { documentId: number }) {
         <DetailField label="Created">{formatDate(document.created_at)}</DetailField>
         <DetailField label="Updated">{formatDate(document.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          {savedNotice !== null && savedNotice.id === document.id && (
+            <p className="text-[11px] text-teal-ink" role="status">
+              Saved.
+            </p>
+          )}
+          <DocumentEditor
+            document={document}
+            onSaved={(updated) => {
+              setSavedNotice({ id: updated.id })
+              detail.retry()
+            }}
+            onEdited={() => setSavedNotice(null)}
+            onWriteRefused={onWriteRefused}
+          />
+          <DocumentDelete
+            document={document}
+            onDeleted={() => navigate(documentsHref({}))}
+            onWriteRefused={onWriteRefused}
+          />
+        </div>
+      )}
     </div>
   )
 }
 
-export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
+export default function DocumentsScreen({
+  route,
+  writesAdvertised = false,
+  onRecordCreated,
+  listOnly = false,
+}: {
+  route: DocumentsRoute
+  writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
+  listOnly?: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const [typeInput, setTypeInput] = useState(route.documentType ?? '')
   useEffect(() => setTypeInput(route.documentType ?? ''), [route.documentType])
+  const [searchInput, setSearchInput] = useState(route.q ?? '')
+  useEffect(() => setSearchInput(route.q ?? ''), [route.q])
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
   const list = useApiData(
-    `documents-${route.page}-${route.projectId ?? ''}-${route.documentType ?? ''}`,
-    (signal) =>
-      listDocuments(
+    `documents-${route.page}-${route.projectId ?? ''}-${route.documentType ?? ''}-${route.q ?? ''}`,
+    async (signal) => {
+      if (route.q) {
+        // The server has no document title search: collect every page
+        // (server-side project/type filters still apply) and substring
+        // filter by title client-side, with honest filtered totals.
+        const all = await collectResourcePages(async (limit, pageOffset, pageSignal) => {
+          const page = await listDocuments(
+            {
+              projectId: route.projectId,
+              documentType: route.documentType,
+              limit,
+              offset: pageOffset,
+            },
+            pageSignal,
+          )
+          return {
+            items: page.documents,
+            total: page.total,
+            limit: page.limit,
+            offset: page.offset,
+          }
+        }, signal)
+        const needle = route.q.toLowerCase()
+        const filtered = all.items.filter((d) => d.title.toLowerCase().includes(needle))
+        return {
+          documents: filtered.slice(offset, offset + RESOURCE_PAGE_SIZE),
+          total: filtered.length,
+          limit: RESOURCE_PAGE_SIZE,
+          offset,
+        }
+      }
+      return listDocuments(
         {
           projectId: route.projectId,
           documentType: route.documentType,
@@ -77,13 +162,18 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
           offset,
         },
         signal,
-      ),
+      )
+    },
   )
   const documents = list.state.status === 'ready' ? list.state.data.documents : []
   const total = list.state.status === 'ready' ? list.state.data.total : 0
   const totalPages = resourceTotalPages(total, RESOURCE_PAGE_SIZE)
 
-  function update(params: { projectId?: number | null; documentType?: string | null }) {
+  function update(params: {
+    projectId?: number | null
+    documentType?: string | null
+    q?: string | null
+  }) {
     navigate(
       documentsHref({
         documentId: route.documentId,
@@ -96,6 +186,7 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
 
   return (
     <ResourceLayout
+      listOnly={listOnly}
       listTitle="Documents"
       listSummary={
         list.state.status === 'ready' ? (
@@ -108,9 +199,30 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
         page: route.page,
         projectId: route.projectId,
         documentType: route.documentType,
+        q: route.q,
       })}
       list={
         <>
+          {writeMode && (
+            <div className="border-b border-line px-3 py-2.5">
+              {showCreate ? (
+                <DocumentCreateForm
+                  onCreated={(result) => {
+                    if (onRecordCreated) {
+                      onRecordCreated('document', result.id, result.title)
+                    } else {
+                      navigate(documentsHref({ documentId: result.id }))
+                    }
+                  }}
+                  onWriteRefused={() => undefined}
+                />
+              ) : (
+                <button type="button" className="btn-secondary" onClick={() => setShowCreate(true)}>
+                  New document
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
             <ProjectSelect
               value={route.projectId}
@@ -138,6 +250,28 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
                 Apply
               </button>
             </form>
+            <form
+              className="flex min-w-0 items-center gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault()
+                update({ q: searchInput.trim() || null })
+              }}
+            >
+              <label htmlFor="document-search" className="sr-only">
+                Search documents by title
+              </label>
+              <input
+                id="document-search"
+                aria-label="Search documents by title"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder="Search titles"
+                className="field max-w-[180px]"
+              />
+              <button type="submit" aria-label="Apply search" className="btn-compact">
+                Apply
+              </button>
+            </form>
           </div>
           {list.state.status === 'loading' && (
             <p className="p-4 text-[12px] text-muted">Loading documents…</p>
@@ -159,11 +293,13 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
                 firstHref={documentsHref({
                   projectId: route.projectId,
                   documentType: route.documentType,
+                  q: route.q,
                 })}
                 lastHref={documentsHref({
                   page: totalPages,
                   projectId: route.projectId,
                   documentType: route.documentType,
+                  q: route.q,
                 })}
               />
             ) : (
@@ -181,6 +317,7 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
                       page: route.page,
                       projectId: route.projectId,
                       documentType: route.documentType,
+                      q: route.q,
                     })}
                     data-resource-id={document.id}
                     aria-current={route.documentId === document.id ? 'true' : undefined}
@@ -214,6 +351,7 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
                   page,
                   projectId: route.projectId,
                   documentType: route.documentType,
+                  q: route.q,
                 })
               }
             />
@@ -222,7 +360,11 @@ export default function DocumentsScreen({ route }: { route: DocumentsRoute }) {
       }
       detail={
         route.documentId !== null ? (
-          <DocumentDetail documentId={route.documentId} />
+          <DocumentDetail
+            documentId={route.documentId}
+            writesAdvertised={writesAdvertised}
+            onWriteRefused={() => undefined}
+          />
         ) : (
           <div className="p-4">
             <p className="text-[13px] font-medium text-ink">Select a document</p>

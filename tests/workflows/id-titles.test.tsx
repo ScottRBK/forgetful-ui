@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
@@ -260,7 +260,7 @@ describe('id title resolve contract', () => {
   })
 
   it('renders linked memory titles as links from one batched request', async () => {
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     const fetcher = installFetchStub(
       memoryDetailRoutes({
         linkedIds: [102, 103],
@@ -274,10 +274,10 @@ describe('id title resolve contract', () => {
     render(<App />)
 
     const first = await screen.findByRole('link', { name: 'Linked memory title 102' })
-    expect(first).toHaveAttribute('href', '#/memories/102')
+    expect(first).toHaveAttribute('href', '#/graph?node=memory_102&browser=memories')
     expect(screen.getByRole('link', { name: 'Linked memory title 103' })).toHaveAttribute(
       'href',
-      '#/memories/103',
+      '#/graph?node=memory_103&browser=memories',
     )
 
     const resolves = resolveRequests(fetcher.requests)
@@ -294,7 +294,7 @@ describe('id title resolve contract', () => {
   })
 
   it('resolves 130 linked ids with 83 unique targets in one request', async () => {
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     const uniqueIds = Array.from({ length: 83 }, (_, index) => 200 + index)
     const linkedIds = Array.from({ length: 130 }, (_, index) => uniqueIds[index % 83] ?? 200)
     const fetcher = installFetchStub(
@@ -318,8 +318,13 @@ describe('id title resolve contract', () => {
     const visibleTitleLinks = () =>
       screen
         .getAllByRole('link')
-        .filter((link) => /^#\/memories\/\d+$/.test(link.getAttribute('href') ?? ''))
-        .filter((link) => (link.getAttribute('href') ?? '') !== '#/memories/101')
+        .filter((link) =>
+          /^#\/graph\?node=memory_\d+&browser=memories$/.test(link.getAttribute('href') ?? ''),
+        )
+        .filter(
+          (link) =>
+            (link.getAttribute('href') ?? '') !== '#/graph?node=memory_101&browser=memories',
+        )
     // Only the first eight chips render until the remainder is revealed.
     expect(visibleTitleLinks()).toHaveLength(8)
     const expand = screen.getByRole('button', { name: '+122 more' })
@@ -333,7 +338,7 @@ describe('id title resolve contract', () => {
   })
 
   it('keeps an omitted id as a plain id beside resolved titles', async () => {
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     installFetchStub(
       memoryDetailRoutes({
         linkedIds: [102, 999],
@@ -353,7 +358,7 @@ describe('id title resolve contract', () => {
   })
 
   it('renders the raw ids with no error when the server has no resolve endpoint', async () => {
-    window.history.replaceState(null, '', '/#/memories/101')
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&browser=memories')
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => undefined)
     const fetcher = installFetchStub(
       memoryDetailRoutes({
@@ -372,14 +377,23 @@ describe('id title resolve contract', () => {
       expect(chip).not.toHaveAttribute('href')
     }
     expect(screen.queryByText('102, 103')).not.toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).queryByRole(
+        'alert',
+      ),
+    ).not.toBeInTheDocument()
     expect(screen.queryByText(/Loading memory detail/)).not.toBeInTheDocument()
-    expect(resolveRequests(fetcher.requests)).toHaveLength(1)
+    // The raw-id chips render before the resolve fires: the batched request
+    // is queued from a passive effect, so wait for it instead of asserting
+    // the count at first paint.
+    await waitFor(() => {
+      expect(resolveRequests(fetcher.requests)).toHaveLength(1)
+    })
     expect(consoleError).not.toHaveBeenCalled()
   })
 
   it('renders skill association titles for every type as links, one resolve request per group', async () => {
-    window.history.replaceState(null, '', '/#/skills/76')
+    window.history.replaceState(null, '', '/#/graph?node=skill_76&browser=skills')
     const fetcher = installFetchStub([
       ...connectionRoutes,
       {
@@ -450,22 +464,22 @@ describe('id title resolve contract', () => {
     render(<App />)
 
     const first = await screen.findByRole('link', { name: 'Linked memory title 901' })
-    expect(first).toHaveAttribute('href', '#/memories/901')
+    expect(first).toHaveAttribute('href', '#/graph?node=memory_901&browser=memories')
     expect(screen.getByRole('link', { name: 'Linked memory title 902' })).toHaveAttribute(
       'href',
-      '#/memories/902',
+      '#/graph?node=memory_902&browser=memories',
     )
     expect(await screen.findByRole('link', { name: 'File title 75' })).toHaveAttribute(
       'href',
-      '#/files/75',
+      '#/graph?node=file_75&browser=files',
     )
     expect(await screen.findByRole('link', { name: 'Code artifact title 74' })).toHaveAttribute(
       'href',
-      '#/code/74',
+      '#/graph?node=code_artifact_74&browser=code',
     )
     expect(await screen.findByRole('link', { name: 'Document title 73' })).toHaveAttribute(
       'href',
-      '#/documents/73',
+      '#/graph?node=document_73&browser=documents',
     )
     // Exactly one resolve request per group, each on its own path with
     // only that group's ids, so a swapped path or response key fails here.
@@ -540,7 +554,7 @@ describe('id title resolve contract', () => {
   })
 
   it('renders linked files, code artifacts and documents as title links with zero full-record fetches', async () => {
-    window.history.replaceState(null, '', '/#/skills/76')
+    window.history.replaceState(null, '', '/#/graph?node=skill_76&browser=skills')
     const fetcher = installFetchStub([
       ...connectionRoutes,
       {
@@ -611,37 +625,37 @@ describe('id title resolve contract', () => {
     render(<App />)
 
     const first = await screen.findByRole('link', { name: 'Linked memory title 901' })
-    expect(first).toHaveAttribute('href', '#/memories/901')
+    expect(first).toHaveAttribute('href', '#/graph?node=memory_901&browser=memories')
     expect(screen.getByRole('link', { name: 'Linked memory title 902' })).toHaveAttribute(
       'href',
-      '#/memories/902',
+      '#/graph?node=memory_902&browser=memories',
     )
     expect(screen.getByText('Linked files')).toBeInTheDocument()
     expect(screen.getByText('Linked code artifacts')).toBeInTheDocument()
     expect(screen.getByText('Linked documents')).toBeInTheDocument()
     expect(await screen.findByRole('link', { name: 'File title 751' })).toHaveAttribute(
       'href',
-      '#/files/751',
+      '#/graph?node=file_751&browser=files',
     )
     expect(screen.getByRole('link', { name: 'File title 752' })).toHaveAttribute(
       'href',
-      '#/files/752',
+      '#/graph?node=file_752&browser=files',
     )
     expect(await screen.findByRole('link', { name: 'Code artifact title 741' })).toHaveAttribute(
       'href',
-      '#/code/741',
+      '#/graph?node=code_artifact_741&browser=code',
     )
     expect(screen.getByRole('link', { name: 'Code artifact title 742' })).toHaveAttribute(
       'href',
-      '#/code/742',
+      '#/graph?node=code_artifact_742&browser=code',
     )
     expect(await screen.findByRole('link', { name: 'Document title 731' })).toHaveAttribute(
       'href',
-      '#/documents/731',
+      '#/graph?node=document_731&browser=documents',
     )
     expect(screen.getByRole('link', { name: 'Document title 732' })).toHaveAttribute(
       'href',
-      '#/documents/732',
+      '#/graph?node=document_732&browser=documents',
     )
     expect(screen.queryByText('751, 752')).not.toBeInTheDocument()
     expect(screen.queryByText('741, 742')).not.toBeInTheDocument()
@@ -677,7 +691,7 @@ describe('id title resolve contract', () => {
   })
 
   it('degrades documents to plain ids for the session when an older server rejects the resolve path with a bad request', async () => {
-    window.history.replaceState(null, '', '/#/skills/76')
+    window.history.replaceState(null, '', '/#/graph?node=skill_76&browser=skills')
     const fetcher = installFetchStub([
       ...connectionRoutes,
       {
@@ -759,15 +773,15 @@ describe('id title resolve contract', () => {
     // The other groups still title and link; documents fall back to ids.
     expect(await screen.findByRole('link', { name: 'Linked memory title 901' })).toHaveAttribute(
       'href',
-      '#/memories/901',
+      '#/graph?node=memory_901&browser=memories',
     )
     expect(await screen.findByRole('link', { name: 'File title 751' })).toHaveAttribute(
       'href',
-      '#/files/751',
+      '#/graph?node=file_751&browser=files',
     )
     expect(await screen.findByRole('link', { name: 'Code artifact title 741' })).toHaveAttribute(
       'href',
-      '#/code/741',
+      '#/graph?node=code_artifact_741&browser=code',
     )
     await waitFor(() => {
       expect(resolveRequestsFor(fetcher.requests, '/api/v1/documents/resolve')).toHaveLength(1)
@@ -779,9 +793,17 @@ describe('id title resolve contract', () => {
       expect(chip).not.toHaveAttribute('href')
     }
     expect(screen.queryByText('731, 732')).not.toBeInTheDocument()
-    expect(document.querySelector('a[href="#/documents/731"]')).toBeNull()
-    expect(document.querySelector('a[href="#/documents/732"]')).toBeNull()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(
+      document.querySelector('a[href="#/graph?node=document_731&browser=documents"]'),
+    ).toBeNull()
+    expect(
+      document.querySelector('a[href="#/graph?node=document_732&browser=documents"]'),
+    ).toBeNull()
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).queryByRole(
+        'alert',
+      ),
+    ).not.toBeInTheDocument()
     expect(
       fetcher.requests.filter((request) => request.url.pathname.endsWith('/resolve')),
     ).toHaveLength(4)
@@ -914,14 +936,14 @@ describe('id title resolve contract', () => {
     )
 
     const expected: Array<[string, string]> = [
-      ['Memory title 401', '#/memories/401'],
-      ['Memory title 402', '#/memories/402'],
-      ['Document title 411', '#/documents/411'],
-      ['Document title 412', '#/documents/412'],
-      ['File title 421', '#/files/421'],
-      ['File title 422', '#/files/422'],
-      ['Code artifact title 431', '#/code/431'],
-      ['Code artifact title 432', '#/code/432'],
+      ['Memory title 401', '#/graph?node=memory_401&browser=memories'],
+      ['Memory title 402', '#/graph?node=memory_402&browser=memories'],
+      ['Document title 411', '#/graph?node=document_411&browser=documents'],
+      ['Document title 412', '#/graph?node=document_412&browser=documents'],
+      ['File title 421', '#/graph?node=file_421&browser=files'],
+      ['File title 422', '#/graph?node=file_422&browser=files'],
+      ['Code artifact title 431', '#/graph?node=code_artifact_431&browser=code'],
+      ['Code artifact title 432', '#/graph?node=code_artifact_432&browser=code'],
     ]
     for (const [name, href] of expected) {
       const chip = await screen.findByRole('link', { name })
@@ -986,11 +1008,13 @@ describe('id title resolve contract', () => {
     )
 
     const linked = await screen.findByRole('link', { name: linkedTitle })
-    expect(linked.textContent).toBe(linkedTitle)
+    expect(linked.textContent).toContain(linkedTitle)
+    expect(linked.textContent).toContain('#601')
     expect(linked).toHaveAttribute('title', linkedTitle)
     const unlinked = screen.getByText(unlinkedTitle)
     expect(unlinked.tagName).toBe('SPAN')
-    expect(unlinked.textContent).toBe(unlinkedTitle)
+    expect(unlinked.textContent).toContain(unlinkedTitle)
+    expect(unlinked.textContent).toContain('#602')
     expect(unlinked).toHaveAttribute('title', unlinkedTitle)
     expect(unlinked).not.toHaveAttribute('href')
   })
@@ -1165,7 +1189,7 @@ describe('id title guards', () => {
   })
 
   it('renders plain file ids and makes no file resolve request when files are disabled', async () => {
-    window.history.replaceState(null, '', '/#/skills/76')
+    window.history.replaceState(null, '', '/#/graph?node=skill_76&browser=skills')
     const fetcher = installFetchStub([
       ...connectionRoutes,
       {
@@ -1221,7 +1245,11 @@ describe('id title guards', () => {
   })
 
   it('links a resolved linked memory to its plain detail route without list context', async () => {
-    window.history.replaceState(null, '', '/#/memories/101?page=2&project=7&q=alpha')
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?node=memory_101&browser=memories?page=2&project=7&q=alpha',
+    )
     installFetchStub(
       memoryDetailRoutes({
         linkedIds: [902],
@@ -1233,6 +1261,6 @@ describe('id title guards', () => {
     )
     render(<App />)
     const chip = await screen.findByRole('link', { name: 'Linked memory title 902' })
-    expect(chip).toHaveAttribute('href', '#/memories/902')
+    expect(chip).toHaveAttribute('href', '#/graph?node=memory_902&browser=memories')
   })
 })

@@ -281,35 +281,33 @@ function shellRoutes(): RouteStub[] {
 
 async function renderOverview() {
   const view = render(<App />)
-  await screen.findByRole('heading', { name: 'Graph overview' })
-  await screen.findByRole('region', { name: 'Graph legend' })
+  await screen.findByRole('region', { name: 'Graph canvas' })
+  await screen.findByText(/^\d[\d,]* nodes$/)
+  await screen.findByRole('checkbox', { name: 'Show Memory link connections' })
   return view
 }
 
 describe('graph edge legend and filter', () => {
   it('lists every connection group in use and nothing else', async () => {
-    window.history.replaceState(null, '', '/#/graph')
+    window.history.replaceState(null, '', '/#/graph?types=memory,project,entity,document')
     installFetchStub(shellRoutes())
 
     await renderOverview()
 
-    const legend = screen.getByRole('region', { name: 'Graph legend' })
+    // The static legend is gone: the interactive Connection groups filter
+    // lists every group, and the connections panel lists only groups in use.
+    const filter = screen.getByRole('group', { name: 'Connection groups' })
     for (const label of ['Memory link', 'Entity relationship', 'Reference', 'Project membership']) {
-      expect(within(legend).getByText(label), label).toBeInTheDocument()
+      expect(within(filter).getByText(label), label).toBeInTheDocument()
     }
-    // The unknown edge type is drawn through the default group.
-    expect(within(legend).getByText('Other')).toBeInTheDocument()
-    // No plan or task nodes are loaded, so that group is not in use.
-    expect(within(legend).queryByText('Plan task')).not.toBeInTheDocument()
-    expect(legend.querySelectorAll('svg')).toHaveLength(5)
-
-    const connections = screen.getByRole('list', { name: 'Connection groups in this graph' })
-    expect(within(connections).getByText('Reference')).toBeInTheDocument()
-    expect(within(connections).getByText('Reference').closest('li')).toHaveTextContent('2')
+    expect(within(filter).getByText('Other')).toBeInTheDocument()
+    // No plan or task nodes are loaded, so that group's row carries no count.
+    expect(within(filter).getByText('Plan task').closest('label')).not.toHaveTextContent('·')
+    expect(within(filter).getByText('Reference').closest('label')).toHaveTextContent('· 2')
   })
 
   it('shows entity relationship subtypes without inspecting the payload', async () => {
-    window.history.replaceState(null, '', '/#/graph')
+    window.history.replaceState(null, '', '/#/graph?types=memory,project,entity,document')
     installFetchStub(shellRoutes())
 
     await renderOverview()
@@ -321,7 +319,7 @@ describe('graph edge legend and filter', () => {
   })
 
   it('hides a group, keeps it in the hash route, and restores it', async () => {
-    window.history.replaceState(null, '', '/#/graph')
+    window.history.replaceState(null, '', '/#/graph?types=memory,project,entity,document')
     const fetcher = installFetchStub(shellRoutes())
     const user = userEvent.setup()
 
@@ -329,63 +327,83 @@ describe('graph edge legend and filter', () => {
     expect(screen.getByRole('checkbox', { name: 'Show Memory link connections' })).toBeChecked()
     await user.click(screen.getByRole('checkbox', { name: 'Show Memory link connections' }))
 
-    await waitFor(() => expect(window.location.hash).toBe('#/graph?hideEdges=memory-link'))
+    await waitFor(() => expect(window.location.hash).toContain('hideEdges=memory-link'))
     await waitFor(() =>
       expect(
         screen.getByRole('checkbox', { name: 'Show Memory link connections' }),
       ).not.toBeChecked(),
     )
-    const legend = screen.getByRole('region', { name: 'Graph legend' })
-    expect(within(legend).queryByText('Memory link')).not.toBeInTheDocument()
-    expect(within(legend).getByText('Reference')).toBeInTheDocument()
-    const connections = screen.getByRole('list', { name: 'Connection groups in this graph' })
-    expect(within(connections).queryAllByRole('listitem')).toHaveLength(4)
+    const filter = screen.getByRole('group', { name: 'Connection groups' })
+    expect(within(filter).getByText('Memory link').closest('label')).not.toHaveTextContent('·')
+    expect(within(filter).getByText('Reference')).toBeInTheDocument()
+    expect(within(filter).getAllByText(/· \d+/)).toHaveLength(4)
     // The header count reflects the drawn edges only.
-    expect(screen.getByText(/2 memories · 1 project · 6 edges · 7 nodes/)).toBeVisible()
-    // Hiding a group filters loaded data; it does not refetch the overview.
+    expect(screen.getByText(/7 nodes/)).toBeVisible()
+    expect(screen.getByText(/6 edges/)).toBeVisible()
+    // Hiding a group filters loaded data; it does not refetch the overview
+    // (one compact probe + one paginated page at load, nothing after).
     expect(
       fetcher.requests.filter((request) => request.url.pathname === '/api/v1/graph'),
-    ).toHaveLength(1)
+    ).toHaveLength(2)
 
     // A reload parses the same hidden set back out of the hash.
     view.unmount()
-    window.history.replaceState(null, '', '#/graph?hideEdges=memory-link')
+    window.history.replaceState(
+      null,
+      '',
+      '#/graph?types=memory,project,entity,document&hideEdges=memory-link',
+    )
     await renderOverview()
     expect(screen.getByRole('checkbox', { name: 'Show Memory link connections' })).not.toBeChecked()
 
     await user.click(screen.getByRole('checkbox', { name: 'Show Memory link connections' }))
-    await waitFor(() => expect(window.location.hash).toBe('#/graph'))
+    await waitFor(() => expect(window.location.hash).not.toContain('hideEdges'))
   })
 
   it('keeps the hidden groups through Back and Forward', async () => {
-    window.history.replaceState(null, '', '/#/graph')
+    window.history.replaceState(null, '', '/#/graph?types=memory,project,entity,document')
     installFetchStub(shellRoutes())
     const user = userEvent.setup()
 
     await renderOverview()
     await user.click(screen.getByRole('checkbox', { name: 'Show Memory link connections' }))
-    await waitFor(() => expect(window.location.hash).toBe('#/graph?hideEdges=memory-link'))
+    await waitFor(() => expect(window.location.hash).toContain('hideEdges=memory-link'))
     await user.click(screen.getByRole('checkbox', { name: 'Show Reference connections' }))
-    await waitFor(() =>
-      expect(window.location.hash).toBe('#/graph?hideEdges=memory-link%2Creference'),
-    )
+    await waitFor(() => expect(window.location.hash).toContain('hideEdges=memory-link%2Creference'))
+
+    // Filter toggles replace the entry; focusing pushes a new one
+    // that carries the hidden groups, so Back/Forward traverse
+    // overview <-> focused with the same hidden set.
+    await user.click(await screen.findByRole('button', { name: /Linked memory/ }))
+    await user.click(await screen.findByRole('link', { name: 'Focus neighbourhood' }))
+    await waitFor(() => expect(window.location.hash).toContain('node=memory_1'))
+    expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')
 
     window.history.back()
-    await waitFor(() => expect(window.location.hash).toBe('#/graph?hideEdges=memory-link'))
-    await waitFor(() =>
-      expect(screen.getByRole('checkbox', { name: 'Show Reference connections' })).toBeChecked(),
-    )
-    expect(screen.getByRole('checkbox', { name: 'Show Memory link connections' })).not.toBeChecked()
+    await waitFor(() => expect(window.location.hash).not.toContain('node=memory_1'))
+    expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')
+    // Closing the detail pushes the browser state behind it, so
+    // Back retraces to the focussed entry and Forward returns.
+    await user.click(await screen.findByRole('button', { name: 'Back to Memories' }))
+    expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
+    expect(window.location.hash).not.toContain('browserId')
+    expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')
+
+    // Closing pushed the browser entry, truncating the focussed
+    // forward entry: Back retraces to the detail, Forward returns.
+    window.history.back()
+    await waitFor(() => expect(window.location.hash).toContain('browserId=1'))
+    expect(window.location.hash).toContain('hideEdges=memory-link%2Creference')
 
     window.history.forward()
-    await waitFor(() =>
-      expect(window.location.hash).toBe('#/graph?hideEdges=memory-link%2Creference'),
-    )
+    expect(await screen.findByLabelText('Search memories')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Toggle Memories panel' }))
     await waitFor(() =>
       expect(
         screen.getByRole('checkbox', { name: 'Show Reference connections' }),
       ).not.toBeChecked(),
     )
+    expect(screen.getByRole('checkbox', { name: 'Show Memory link connections' })).not.toBeChecked()
   })
 
   it('scales dash segments inversely with zoom so the pattern holds on screen', () => {
@@ -397,6 +415,7 @@ describe('graph edge legend and filter', () => {
   })
 
   it('filters a group in the focused view without refetching', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
     window.history.replaceState(null, '', '/#/graph?node=memory_1&depth=2')
     const fetcher = installFetchStub([
       ...shellRoutes(),
@@ -457,12 +476,15 @@ describe('graph edge legend and filter', () => {
     expect(
       await screen.findByRole('heading', { name: 'Graph around memory #1' }),
     ).toBeInTheDocument()
-    expect(await screen.findByText(/4 nodes · 3 edges · depth 2/)).toBeInTheDocument()
+    expect(await screen.findByText(/4 nodes/)).toBeInTheDocument()
+    expect(screen.getByText(/3 edges/)).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Depth 2' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('checkbox', { name: 'Show Entity relationship connections' }))
 
     await waitFor(() => expect(window.location.hash).toContain('hideEdges=entity-relationship'))
-    expect(await screen.findByText(/4 nodes · 2 edges · depth 2/)).toBeInTheDocument()
+    expect(await screen.findByText(/4 nodes/)).toBeInTheDocument()
+    expect(screen.getByText(/2 edges/)).toBeInTheDocument()
     expect(screen.queryByText(/hidden because an endpoint is outside/)).not.toBeInTheDocument()
     expect(
       fetcher.requests.filter((r) => r.url.pathname === '/api/v1/graph/subgraph'),
@@ -470,7 +492,8 @@ describe('graph edge legend and filter', () => {
     expect(screen.getByRole('link', { name: 'Depth 2' }).getAttribute('href')).toContain(
       'hideEdges=entity-relationship',
     )
-    const overviewHref = screen.getByRole('link', { name: 'Overview' }).getAttribute('href') ?? ''
+    const overviewHref =
+      screen.getByRole('link', { name: 'Return to graph' }).getAttribute('href') ?? ''
     expect(overviewHref).toContain('hideEdges=entity-relationship')
     expect(overviewHref).not.toContain('depth=2')
   })

@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { getSkill, getSkillLinks, listSkills } from '../api/client'
 import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
@@ -6,16 +7,39 @@ import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
 import { ProjectSelect } from '../components/ProjectSelect'
 import { ResourceLayout } from '../components/ResourceLayout'
+import {
+  SkillCreateForm,
+  SkillDelete,
+  SkillEditor,
+  SkillExportButton,
+  SkillImportForm,
+} from '../components/SkillWrite'
 import { useApiData } from '../hooks/useApiData'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
-import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
+import {
+  collectResourcePages,
+  RESOURCE_PAGE_SIZE,
+  resourceOffset,
+  resourceTotalPages,
+} from '../lib/resourcePages'
 import type { SkillsRoute } from '../router'
 import { codeHref, documentsHref, filesHref, memoriesHref, navigate, skillsHref } from '../router'
+import type { RecordCreatedHandler } from './graph/state'
 
-function SkillDetail({ skillId, filesEnabled }: { skillId: number; filesEnabled: boolean }) {
+function SkillDetail({
+  skillId,
+  filesEnabled,
+  writesAdvertised = false,
+}: {
+  skillId: number
+  filesEnabled: boolean
+  writesAdvertised?: boolean
+}) {
   const detail = useApiData(`skill-${skillId}`, (signal) => getSkill(skillId, signal))
   const links = useApiData(`skill-links-${skillId}`, (signal) => getSkillLinks(skillId, signal))
+  const writeMode = useWriteMode(writesAdvertised)
   if (detail.state.status === 'loading')
     return <p className="p-4 text-[12px] text-muted">Loading skill…</p>
   if (detail.state.status === 'error') {
@@ -68,6 +92,19 @@ function SkillDetail({ skillId, filesEnabled }: { skillId: number; filesEnabled:
         <div className="mt-3">
           <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted">Metadata</p>
           <pre className="detail-long-value mt-1">{metadata}</pre>
+        </div>
+      )}
+      <div className="mt-4">
+        <SkillExportButton skill={skill} />
+      </div>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          <SkillEditor skill={skill} onSaved={detail.retry} onWriteRefused={() => undefined} />
+          <SkillDelete
+            skill={skill}
+            onDeleted={() => navigate(skillsHref({}))}
+            onWriteRefused={() => undefined}
+          />
         </div>
       )}
       <section className="mt-4 rounded border border-line">
@@ -132,19 +169,52 @@ export default function SkillsScreen({
   route,
   capabilities,
   retryCapabilities,
+  writesAdvertised = false,
+  onRecordCreated,
+  listOnly = false,
 }: {
   route: SkillsRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
+  writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
+  listOnly?: boolean
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
+  const [showImport, setShowImport] = useState(false)
+  const [searchInput, setSearchInput] = useState(route.q ?? '')
+  useEffect(() => setSearchInput(route.q ?? ''), [route.q])
   const skillsState = featureState(capabilities, 'skills')
   const filesState = featureState(capabilities, 'files')
   const canRead = skillsState === 'enabled' || skillsState === 'unknown'
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
   const list = useApiData(
-    `skills-${route.page}-${route.projectId ?? ''}-${route.importanceMin ?? ''}`,
-    (signal) =>
-      listSkills(
+    `skills-${route.page}-${route.projectId ?? ''}-${route.importanceMin ?? ''}-${route.q ?? ''}`,
+    async (signal) => {
+      if (route.q) {
+        const all = await collectResourcePages(async (limit, pageOffset, pageSignal) => {
+          const page = await listSkills(
+            {
+              projectId: route.projectId,
+              importanceThreshold: route.importanceMin,
+              limit,
+              offset: pageOffset,
+            },
+            pageSignal,
+          )
+          return { items: page.skills, total: page.total, limit: page.limit, offset: page.offset }
+        }, signal)
+        const needle = route.q.toLowerCase()
+        const filtered = all.items.filter((sk) => sk.name.toLowerCase().includes(needle))
+        return {
+          skills: filtered.slice(offset, offset + RESOURCE_PAGE_SIZE),
+          total: filtered.length,
+          limit: RESOURCE_PAGE_SIZE,
+          offset,
+        }
+      }
+      return listSkills(
         {
           projectId: route.projectId,
           importanceThreshold: route.importanceMin,
@@ -152,19 +222,25 @@ export default function SkillsScreen({
           offset,
         },
         signal,
-      ),
+      )
+    },
     canRead,
   )
   const items = list.state.status === 'ready' ? list.state.data.skills : []
   const total = list.state.status === 'ready' ? list.state.data.total : 0
   const totalPages = resourceTotalPages(total, RESOURCE_PAGE_SIZE)
 
-  function update(params: { projectId?: number | null; importanceMin?: number | null }) {
+  function update(params: {
+    projectId?: number | null
+    importanceMin?: number | null
+    q?: string | null
+  }) {
     navigate(
       skillsHref({
         skillId: route.skillId,
         projectId: route.projectId,
         importanceMin: route.importanceMin,
+        q: route.q,
         ...params,
       }),
     )
@@ -202,6 +278,7 @@ export default function SkillsScreen({
         </div>
       )}
       <ResourceLayout
+        listOnly={listOnly}
         listTitle="Skills"
         listSummary={
           list.state.status === 'ready' ? (
@@ -214,6 +291,7 @@ export default function SkillsScreen({
           page: route.page,
           projectId: route.projectId,
           importanceMin: route.importanceMin,
+          q: route.q,
         })}
         list={
           <>
@@ -243,7 +321,56 @@ export default function SkillsScreen({
                   </option>
                 ))}
               </select>
+              <form
+                className="flex min-w-0 items-center gap-1.5"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  update({ q: searchInput.trim() || null })
+                }}
+              >
+                <label htmlFor="skill-search" className="sr-only">
+                  Search skills by name
+                </label>
+                <input
+                  id="skill-search"
+                  aria-label="Search skills by name"
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  placeholder="Search titles"
+                  className="field max-w-[180px]"
+                />
+                <button type="submit" aria-label="Apply search" className="btn-compact">
+                  Apply
+                </button>
+              </form>
+              {writeMode && !showCreate && (
+                <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
+                  New skill
+                </button>
+              )}
+              {writeMode && !showImport && (
+                <button type="button" className="btn-compact" onClick={() => setShowImport(true)}>
+                  Import skill
+                </button>
+              )}
             </div>
+            {writeMode && showCreate && (
+              <div className="border-b border-line p-3">
+                <SkillCreateForm
+                  onCreated={(result) => {
+                    setShowCreate(false)
+                    list.retry()
+                    onRecordCreated?.('skill', result.id)
+                  }}
+                  onWriteRefused={() => undefined}
+                />
+              </div>
+            )}
+            {writeMode && showImport && (
+              <div className="border-b border-line p-3">
+                <SkillImportForm onImported={() => list.retry()} onWriteRefused={() => undefined} />
+              </div>
+            )}
             {list.state.status === 'loading' && (
               <p className="p-4 text-[12px] text-muted">Loading skills…</p>
             )}
@@ -264,11 +391,13 @@ export default function SkillsScreen({
                   firstHref={skillsHref({
                     projectId: route.projectId,
                     importanceMin: route.importanceMin,
+                    q: route.q,
                   })}
                   lastHref={skillsHref({
                     page: totalPages,
                     projectId: route.projectId,
                     importanceMin: route.importanceMin,
+                    q: route.q,
                   })}
                 />
               ) : (
@@ -286,6 +415,7 @@ export default function SkillsScreen({
                         page: route.page,
                         projectId: route.projectId,
                         importanceMin: route.importanceMin,
+                        q: route.q,
                       })}
                       data-resource-id={skill.id}
                       aria-current={route.skillId === skill.id ? 'true' : undefined}
@@ -319,6 +449,7 @@ export default function SkillsScreen({
                     page,
                     projectId: route.projectId,
                     importanceMin: route.importanceMin,
+                    q: route.q,
                   })
                 }
               />
@@ -327,7 +458,11 @@ export default function SkillsScreen({
         }
         detail={
           route.skillId !== null ? (
-            <SkillDetail skillId={route.skillId} filesEnabled={filesState !== 'disabled'} />
+            <SkillDetail
+              skillId={route.skillId}
+              filesEnabled={filesState !== 'disabled'}
+              writesAdvertised={writesAdvertised}
+            />
           ) : (
             <div className="p-4">
               <p className="text-[13px] font-medium text-ink">Select a skill</p>
