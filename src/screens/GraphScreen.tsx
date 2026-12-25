@@ -227,6 +227,15 @@ function GraphShellOverview({
     lastSubscribeNonceRef.current = stream.subscribeNonce
     if (handledSeqRef.current > 0) refreshGraphData()
   }, [stream.subscribeNonce, refreshGraphData])
+  // A sequence gap means events were dropped while connected
+  // (server queue backpressure): resync like a reconnect instead
+  // of silently missing those writes.
+  const lastGapNonceRef = useRef(stream.gapNonce)
+  useEffect(() => {
+    if (stream.gapNonce === lastGapNonceRef.current) return
+    lastGapNonceRef.current = stream.gapNonce
+    if (handledSeqRef.current > 0) refreshGraphData()
+  }, [stream.gapNonce, refreshGraphData])
   const effectiveNodeRef = useRef<GraphNodeRecord | null>(null)
   useGraphInspectorClear(clearSelection)
   // The selected record stays in the merged view even when the
