@@ -419,6 +419,7 @@ export function BoardTopControls({
   onShowFocusDetail?: () => void
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null)
+  const leftGroupRef = useRef<HTMLDivElement | null>(null)
   const [rowWidth, setRowWidth] = useState(0)
   // Measure before first paint so narrow widths never flash the
   // inline row before collapsing to the menu.
@@ -440,7 +441,47 @@ export function BoardTopControls({
   // shows only the title and the labelled More menu (budget, depth,
   // cross-page, readouts, then actions, in that order); at or above
   // it everything rides inline. The threshold never moves with focus.
-  const compact = rowWidth > 0 && rowWidth < 900
+  // The focussed row carries more than the overview row (depth, the
+  // show-detail pill, a restore-default button when a budget is
+  // set), so at wide viewports with columns open its content can
+  // exceed a row that is still over the threshold: when the inline
+  // content measures wider than the row, latch into the same menu
+  // instead of clipping, and release only when the row is wide
+  // enough for the measured content (or the pill goes away and the
+  // row measures clean again).
+  const [overflowLatch, setOverflowLatch] = useState<{
+    needed: number
+    withPill: boolean
+  } | null>(null)
+  const compactByWidth = rowWidth > 0 && rowWidth < 900
+  const compact = compactByWidth || overflowLatch !== null
+  useLayoutEffect(() => {
+    if (compact) return
+    const root = rootRef.current
+    const left = leftGroupRef.current
+    if (!root || !left || root.clientWidth <= 0) return
+    // The left group shrinks internally (min-w-0) instead of
+    // pushing the row wider, so its own scroll overflow is the
+    // clipping signal; extrapolate the full content width from it.
+    const overflowPx = Math.max(0, left.scrollWidth - left.clientWidth)
+    const rootOverflowPx = Math.max(0, root.scrollWidth - root.clientWidth)
+    const extra = Math.max(overflowPx, rootOverflowPx)
+    if (extra > 4) {
+      setOverflowLatch({
+        needed: root.clientWidth + extra,
+        withPill: focusDetailLabel !== null,
+      })
+    }
+  }, [compact, focusDetailLabel])
+  useEffect(() => {
+    if (overflowLatch === null) return
+    if (
+      (overflowLatch.withPill && focusDetailLabel === null) ||
+      rowWidth >= overflowLatch.needed + 16
+    ) {
+      setOverflowLatch(null)
+    }
+  }, [focusDetailLabel, overflowLatch, rowWidth])
   const depthInline = !compact
   const showMenu = compact
   const [menuOpen, setMenuOpen] = useState(false)
@@ -581,7 +622,7 @@ export function BoardTopControls({
       ref={rootRef}
       className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-nowrap items-center gap-x-3 px-3 pt-2"
     >
-      <div className="flex min-w-0 flex-nowrap items-center gap-x-3">
+      <div ref={leftGroupRef} className="flex min-w-0 flex-nowrap items-center gap-x-3">
         {isFocused && focus !== null ? (
           <h2 className="min-w-0 max-w-[7rem] truncate text-[13px] font-semibold whitespace-nowrap text-ink min-[640px]:max-w-[9rem] min-[768px]:max-w-56">
             Graph around {nodeFocusLabel(focus.type, focus.id)}
