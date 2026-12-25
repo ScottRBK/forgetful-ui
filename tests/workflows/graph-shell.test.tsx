@@ -999,7 +999,7 @@ describe('activity fit', () => {
 
 describe('bare browserId resolution', () => {
   it('never resolves a bare id to a session; it says so and names the collections', async () => {
-    window.history.replaceState(null, '', '/#/graph?browserId=133')
+    window.history.replaceState(null, '', '/#/graph?browserId=133&types=memory,plan')
     installFetchStub(shellRoutes(false, true))
     render(<App />)
     expect(await screen.findByText(/could belong to/)).toBeInTheDocument()
@@ -1026,6 +1026,106 @@ describe('bare browserId resolution', () => {
     ])
     render(<App />)
     expect(await screen.findByText(/No plan with id 1335/)).toBeInTheDocument()
+  })
+})
+
+describe('ambiguous and missing addressed records', () => {
+  const ambiguousRoutes = () => [
+    {
+      match: '/api/v1/graph',
+      handler: (_request) => {
+        return jsonResponse({
+          nodes: [
+            {
+              id: 'memory_133',
+              type: 'memory',
+              label: 'Ambiguous memory',
+              data: { importance: 5 },
+            },
+            {
+              id: 'plan_133',
+              type: 'plan',
+              label: 'Ambiguous plan',
+              data: { id: 133, name: 'Ambiguous plan', status: 'active' },
+            },
+          ],
+          edges: [],
+          meta: {
+            memory_count: 1,
+            total_memory_count: 1,
+            offset: 0,
+            limit: 100,
+            has_more: false,
+            entity_count: 0,
+            project_count: 0,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 1,
+            task_count: 0,
+            edge_count: 0,
+          },
+        })
+      },
+    },
+    {
+      match: '/api/v1/plans/133',
+      handler: () =>
+        jsonResponse({
+          id: 133,
+          title: 'Ambiguous plan',
+          goal: 'Ambiguous goal.',
+          status: 'active',
+          project_id: null,
+          task_count: 0,
+        }),
+    },
+    ...shellRoutes(false, false, true),
+  ]
+
+  it('lists ambiguous bare-id candidates for the operator to pick, then rewrites the url', async () => {
+    const user = userEvent.setup()
+    window.history.replaceState(null, '', '/#/graph?browserId=133&types=memory,plan')
+    installFetchStub(ambiguousRoutes())
+    render(<App />)
+    expect(
+      await screen.findByRole('button', { name: /Ambiguous memory \(memory #133\)/ }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: /Ambiguous plan \(plan #133\)/ }),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Ambiguous plan \(plan #133\)/ }))
+    expect(window.location.hash).toContain('browser=plans')
+    expect(window.location.hash).toContain('browserId=133')
+    expect(await screen.findByRole('heading', { name: 'Ambiguous plan' })).toBeInTheDocument()
+  })
+
+  it('names a missing memory addressed by browser=memories&browserId', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=memories&browserId=133123')
+    installFetchStub([
+      {
+        match: '/api/v1/memories/133123',
+        handler: () => jsonResponse({ error: 'Memory not found' }, 404),
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    expect(await screen.findByText(/No memory with id 133123/)).toBeInTheDocument()
+    expect(screen.queryByText(/Select a record to see its detail/)).not.toBeInTheDocument()
+  })
+
+  it('names a missing entity addressed by browser=entities&browserId', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=entities&browserId=133123')
+    installFetchStub([
+      ...shellRoutes(false, false, true),
+      {
+        match: '/api/v1/entities/133123',
+        handler: () => jsonResponse({ error: 'Entity not found' }, 404),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/No entity with id 133123/)).toBeInTheDocument()
   })
 })
 

@@ -227,7 +227,12 @@ export function resolveUrlDetail(
   route: GraphRoute,
   mergedNodes: GraphNodeRecord[],
   planContextTask?: { planId: number; taskId: number } | null,
-): { nodeId: string | null; mismatch: string | null } {
+  capabilitiesReady = true,
+): {
+  nodeId: string | null
+  mismatch: string | null
+  candidates?: { type: GraphNodeType; id: number; label: string }[] | null
+} {
   const raw = route.browserIdRaw
   if (raw === null) return { nodeId: null, mismatch: null }
   const expected: GraphNodeType | 'session' | null =
@@ -292,22 +297,37 @@ export function resolveUrlDetail(
     if (hasPlan && hasTask) {
       return {
         nodeId: null,
-        mismatch: `A bare record id (${numeric}) was addressed inside the plans browser, where both a plan and a task carry that id in the current view. Address the plan or task explicitly.`,
+        mismatch: null,
+        candidates: [
+          {
+            type: 'plan',
+            id: numeric,
+            label: mergedNodes.find((n) => n.id === `plan_${numeric}`)?.label ?? `Plan #${numeric}`,
+          },
+          {
+            type: 'task',
+            id: numeric,
+            label: mergedNodes.find((n) => n.id === `task_${numeric}`)?.label ?? `Task #${numeric}`,
+          },
+        ],
       }
     }
     if (hasTask) return { nodeId: `task_${numeric}`, mismatch: null }
     return { nodeId: `plan_${numeric}`, mismatch: null }
   }
   if (expected !== null) return { nodeId: `${expected}_${numeric}`, mismatch: null }
+  // Bare-id inference is only sound once every collection's
+  // availability is known; before that the view is partial and a
+  // unique-looking hit may be a guess.
+  if (!capabilitiesReady) return { nodeId: null, mismatch: null }
   const hits = mergedNodes.filter((node) => node.id.endsWith(`_${numeric}`))
   const types = [...new Set(hits.map((node) => node.type))]
   if (types.length === 1) return { nodeId: `${types[0]}_${numeric}`, mismatch: null }
   if (types.length > 1) {
     return {
       nodeId: null,
-      mismatch: `A bare record id (${numeric}) was addressed with no browser type; the current view contains it as ${types
-        .map((type) => nodeTypeLabel(type).toLowerCase())
-        .join(', ')} records. Name the collection in the browser parameter.`,
+      mismatch: null,
+      candidates: hits.map((node) => ({ type: node.type, id: numeric, label: node.label })),
     }
   }
   return {
@@ -330,6 +350,7 @@ export function useUrlDetailSelection({
   route,
   mergedNodes,
   planContextTask,
+  capabilitiesReady,
   setSelectedNodeId,
   clearSelection,
   setLeftView,
@@ -337,12 +358,13 @@ export function useUrlDetailSelection({
   route: GraphRoute
   mergedNodes: GraphNodeRecord[]
   planContextTask?: { planId: number; taskId: number } | null
+  capabilitiesReady?: boolean
   setSelectedNodeId: (id: string | null) => void
   clearSelection: () => void
   setLeftView: (view: 'browser' | 'detail') => void
 }) {
   const resolved = useMemo(
-    () => resolveUrlDetail(route, mergedNodes, planContextTask),
+    () => resolveUrlDetail(route, mergedNodes, planContextTask, capabilitiesReady ?? true),
     [
       route.browserIdRaw,
       route.browserId,
@@ -350,6 +372,7 @@ export function useUrlDetailSelection({
       route.focus,
       mergedNodes,
       planContextTask,
+      capabilitiesReady,
       route,
     ],
   )

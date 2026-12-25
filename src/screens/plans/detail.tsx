@@ -106,7 +106,7 @@ export function TaskDetailContent({
     if (state.httpStatus === 404) {
       return (
         <EmptyPanel title="Task not found">
-          <p>This task is unavailable.</p>
+          <p>No task with id {route.taskId} exists. It was requested in the plans browser.</p>
         </EmptyPanel>
       )
     }

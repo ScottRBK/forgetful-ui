@@ -250,6 +250,7 @@ function GraphShellOverview({
     route,
     mergedNodes: merge.mergedNodes,
     planContextTask,
+    capabilitiesReady: capabilities.status === 'ready',
     setSelectedNodeId,
     clearSelection,
     setLeftView,
@@ -288,7 +289,11 @@ function GraphShellOverview({
   }, [effectiveNode, focusFallbackNode, urlDetail.nodeId])
   const inspectorVisible =
     effectiveNode !== null || focusFallbackNode !== null || urlFallbackNode !== null
-  const detailVisible = sessionInspectorActive || inspectorVisible || urlDetail.mismatch !== null
+  const detailVisible =
+    sessionInspectorActive ||
+    inspectorVisible ||
+    urlDetail.mismatch !== null ||
+    (urlDetail.candidates?.length ?? 0) > 0
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
   const leftSurfaceVisible =
@@ -358,8 +363,8 @@ function GraphShellOverview({
     urlDetail.mismatch ??
     (route.browserIdRaw !== null &&
     detailNode !== null &&
-    detail.state.status === 'error' &&
-    /not found|404/i.test(detail.state.message)
+    (detail.state.status === 'missing' ||
+      (detail.state.status === 'error' && /not found|404/i.test(detail.state.message)))
       ? `No ${nodeTypeLabel(detailNode.type).toLowerCase()} with id ${route.browserId} exists. It was requested in the ${route.browser ?? detailNode.type} browser.`
       : null)
   useEffect(() => {
@@ -691,6 +696,7 @@ function GraphShellOverview({
             onEntitySummaries={onListSummaries}
             sessionDetailActive={sessionInspectorActive}
             urlMismatch={effectiveMismatch}
+            urlCandidates={urlDetail.candidates ?? null}
             urlDetailNodeId={urlDetail.nodeId}
             route={route}
             capabilities={capabilities}

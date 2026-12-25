@@ -6,9 +6,9 @@ import type { ConnectionState } from '../../hooks/useConnection'
 import { asNumber, nodeNumber } from '../../lib/format'
 import { EDGE_GROUP_ORDER, type EdgeGroupId } from '../../lib/graphEdges'
 import { graphNodeHref } from '../../lib/graphNodeLinks'
-import { parseGraphNodeId } from '../../lib/graphStyle'
+import { nodeTypeLabel, parseGraphNodeId } from '../../lib/graphStyle'
 import type { GraphNodeBudget, GraphRoute, PlansRoute } from '../../router'
-import { navigate } from '../../router'
+import { navigate, pushNavigate } from '../../router'
 import { EntityDetail } from '../EntitiesScreen'
 import { PlanDetailPanel, TaskDetailPanel } from '../plans/panels'
 import { SessionDetail } from '../SessionsScreen'
@@ -134,6 +134,7 @@ export function LeftColumn({
   entitySummaries,
   sessionDetailActive,
   urlMismatch,
+  urlCandidates,
   urlDetailNodeId,
   route,
   capabilities,
@@ -168,6 +169,7 @@ export function LeftColumn({
   entitySummaries: Map<number, import('../../api/types').EntitySummary>
   sessionDetailActive: boolean
   urlMismatch?: string | null
+  urlCandidates?: { type: GraphNodeType; id: number; label: string }[] | null
   urlDetailNodeId?: string | null
   route: GraphRoute
   capabilities: CapabilityState
@@ -280,7 +282,36 @@ export function LeftColumn({
           })()}
           className="min-h-0 flex-1"
         >
-          {urlMismatch ? (
+          {urlCandidates && urlCandidates.length > 0 ? (
+            <div className="px-4 py-3 text-[12px] leading-relaxed text-ink-soft">
+              <p className="font-semibold text-ink">Which record did you mean?</p>
+              <p className="mt-1">
+                Id {route.browserId} is ambiguous in the current view. Pick the record to rewrite
+                the link with its collection named:
+              </p>
+              <ul className="mt-2 space-y-1">
+                {urlCandidates.map((candidate) => (
+                  <li key={`${candidate.type}_${candidate.id}`}>
+                    <button
+                      type="button"
+                      className="text-left font-medium text-teal hover:underline"
+                      onClick={() =>
+                        pushNavigate(
+                          graphRouteHref(route, {
+                            browser: browserTypeForNodeType(candidate.type),
+                            browserId: candidate.id,
+                          }),
+                        )
+                      }
+                    >
+                      {candidate.label} ({nodeTypeLabel(candidate.type).toLowerCase()} #
+                      {candidate.id})
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : urlMismatch ? (
             <div className="px-4 py-3 text-[12px] leading-relaxed text-ink-soft">
               <p className="font-semibold text-ink">Wrong record type</p>
               <p className="mt-1">{urlMismatch}</p>

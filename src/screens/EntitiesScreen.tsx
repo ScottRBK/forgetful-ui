@@ -114,7 +114,7 @@ export function EntityDetail({
     if (detail.state.httpStatus === 404) {
       return (
         <EmptyPanel title="Entity not found">
-          <p>This entity is unavailable.</p>
+          <p>No entity with id {entityId} exists. It was requested in the entities browser.</p>
         </EmptyPanel>
       )
     }
