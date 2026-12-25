@@ -524,8 +524,18 @@ export function RightColumn({
       // No measurable height yet (or no ResizeObserver): keep the
       // default page; fitting only ever shrinks from real numbers.
       if (el.clientHeight <= 0) return
+      // Measure the list and its first row as rendered, so the fit
+      // tracks the real chrome and row height instead of estimates;
+      // the estimates below are only the pre-first-row fallback.
+      // No cap: expanded alone, the stream uses the full height.
+      const list = el.querySelector('ul[aria-label="Activity events"]')
+      const rowHeight = list?.firstElementChild?.getBoundingClientRect().height ?? 0
+      if (list !== null && list.clientHeight > 0 && rowHeight > 0) {
+        setActivityPageSize(Math.max(1, Math.floor(list.clientHeight / rowHeight)))
+        return
+      }
       const fit = Math.floor((el.clientHeight - ACTIVITY_CHROME_PX) / ACTIVITY_ROW_PX)
-      setActivityPageSize(Math.min(20, Math.max(1, fit)))
+      setActivityPageSize(Math.max(1, fit))
     }
     measure()
     if (typeof ResizeObserver !== 'function') return

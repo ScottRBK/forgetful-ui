@@ -76,7 +76,7 @@ export default function TimelineScreen({
   const [catchUp, setCatchUp] = useState<{ events: ActivityEventRecord[]; total: number } | null>(
     null,
   )
-  const [streamRetryNonce, setStreamRetryNonce] = useState(0)
+  const [streamRetryNonce, _setStreamRetryNonce] = useState(0)
   const catchUpAbortRef = useRef<AbortController | null>(null)
 
   const offset = (route.page - 1) * pageSize
@@ -393,7 +393,7 @@ export default function TimelineScreen({
             </EmptyPanel>
           ))}
         {renderedEvents.length > 0 && (
-          <ul aria-label="Activity events" className="min-h-0 flex-1 overflow-hidden">
+          <ul aria-label="Activity events" className="min-h-0 flex-1 overflow-y-auto">
             {renderedEvents.map((event) => (
               <EventRow key={timelineEventKey(event)} event={event} />
             ))}
