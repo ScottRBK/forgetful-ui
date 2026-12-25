@@ -2,16 +2,24 @@ import { useEffect, useState } from 'react'
 import { getFile, listFiles } from '../api/client'
 import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
+import { FileCreateForm, FileDelete, FileEditor } from '../components/FileWrite'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
 import { ProjectSelect } from '../components/ProjectSelect'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
-import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
+import {
+  collectResourcePages,
+  RESOURCE_PAGE_SIZE,
+  resourceOffset,
+  resourceTotalPages,
+} from '../lib/resourcePages'
 import type { FilesRoute } from '../router'
 import { filesHref, navigate } from '../router'
+import type { RecordCreatedHandler } from './graph/state'
 
 function formatBytes(value: number | null | undefined): string {
   if (value === null || value === undefined) return '—'
@@ -19,8 +27,10 @@ function formatBytes(value: number | null | undefined): string {
   return `${(value / 1024).toFixed(1)} KiB`
 }
 
-function FileDetail({ fileId }: { fileId: number }) {
+function FileDetail({ fileId, writesAdvertised }: { fileId: number; writesAdvertised: boolean }) {
+  const writeMode = useWriteMode(writesAdvertised)
   const detail = useApiData(`file-${fileId}`, (signal) => getFile(fileId, signal))
+  const [savedNotice, setSavedNotice] = useState<{ id: number } | null>(null)
   if (detail.state.status === 'loading')
     return <p className="p-4 text-[12px] text-muted">Loading file metadata…</p>
   if (detail.state.status === 'error') {
@@ -61,28 +71,78 @@ function FileDetail({ fileId }: { fileId: number }) {
         <DetailField label="Created">{formatDate(file.created_at)}</DetailField>
         <DetailField label="Updated">{formatDate(file.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          {savedNotice !== null && savedNotice.id === file.id && (
+            <p className="text-[11px] text-teal-ink" role="status">
+              Saved.
+            </p>
+          )}
+          <FileEditor
+            file={file}
+            onSaved={(updated) => {
+              setSavedNotice({ id: updated.id })
+              detail.retry()
+            }}
+            onEdited={() => setSavedNotice(null)}
+            onWriteRefused={() => undefined}
+          />
+          <FileDelete
+            file={file}
+            onDeleted={() => navigate(filesHref({}))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
     </div>
   )
 }
 
 export default function FilesScreen({
+  onRecordCreated,
   route,
   capabilities,
   retryCapabilities,
+  writesAdvertised = false,
+  listOnly = false,
 }: {
   route: FilesRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
+  writesAdvertised?: boolean
+  listOnly?: boolean
+  onRecordCreated?: RecordCreatedHandler
 }) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const [mimeInput, setMimeInput] = useState(route.mimeType ?? '')
   useEffect(() => setMimeInput(route.mimeType ?? ''), [route.mimeType])
+  const [searchInput, setSearchInput] = useState(route.q ?? '')
+  useEffect(() => setSearchInput(route.q ?? ''), [route.q])
   const files = featureState(capabilities, 'files')
   const canRead = files === 'enabled' || files === 'unknown'
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
   const list = useApiData(
-    `files-${route.page}-${route.projectId ?? ''}-${route.mimeType ?? ''}`,
-    (signal) =>
-      listFiles(
+    `files-${route.page}-${route.projectId ?? ''}-${route.mimeType ?? ''}-${route.q ?? ''}`,
+    async (signal) => {
+      if (route.q) {
+        const all = await collectResourcePages(async (limit, pageOffset, pageSignal) => {
+          const page = await listFiles(
+            { projectId: route.projectId, mimeType: route.mimeType, limit, offset: pageOffset },
+            pageSignal,
+          )
+          return { items: page.files, total: page.total, limit: page.limit, offset: page.offset }
+        }, signal)
+        const needle = route.q.toLowerCase()
+        const filtered = all.items.filter((f) => f.filename.toLowerCase().includes(needle))
+        return {
+          files: filtered.slice(offset, offset + RESOURCE_PAGE_SIZE),
+          total: filtered.length,
+          limit: RESOURCE_PAGE_SIZE,
+          offset,
+        }
+      }
+      return listFiles(
         {
           projectId: route.projectId,
           mimeType: route.mimeType,
@@ -90,19 +150,25 @@ export default function FilesScreen({
           offset,
         },
         signal,
-      ),
+      )
+    },
     canRead,
   )
   const items = list.state.status === 'ready' ? list.state.data.files : []
   const total = list.state.status === 'ready' ? list.state.data.total : 0
   const totalPages = resourceTotalPages(total, RESOURCE_PAGE_SIZE)
 
-  function update(params: { projectId?: number | null; mimeType?: string | null }) {
+  function update(params: {
+    projectId?: number | null
+    mimeType?: string | null
+    q?: string | null
+  }) {
     navigate(
       filesHref({
         fileId: route.fileId,
         projectId: route.projectId,
         mimeType: route.mimeType,
+        q: route.q,
         ...params,
       }),
     )
@@ -140,6 +206,7 @@ export default function FilesScreen({
         </div>
       )}
       <ResourceLayout
+        listOnly={listOnly}
         listTitle="Files"
         listSummary={
           list.state.status === 'ready' ? (
@@ -152,9 +219,34 @@ export default function FilesScreen({
           page: route.page,
           projectId: route.projectId,
           mimeType: route.mimeType,
+          q: route.q,
         })}
         list={
           <>
+            {writeMode && (
+              <div className="border-b border-line px-3 py-2.5">
+                {showCreate ? (
+                  <FileCreateForm
+                    onCreated={(result) => {
+                      if (onRecordCreated) {
+                        onRecordCreated('file', result.id)
+                      } else {
+                        navigate(filesHref({ fileId: result.id }))
+                      }
+                    }}
+                    onWriteRefused={() => undefined}
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setShowCreate(true)}
+                  >
+                    New file
+                  </button>
+                )}
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
               <ProjectSelect
                 value={route.projectId}
@@ -182,6 +274,28 @@ export default function FilesScreen({
                   Apply
                 </button>
               </form>
+              <form
+                className="flex min-w-0 items-center gap-1.5"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  update({ q: searchInput.trim() || null })
+                }}
+              >
+                <label htmlFor="file-search" className="sr-only">
+                  Search files by name
+                </label>
+                <input
+                  id="file-search"
+                  aria-label="Search files by name"
+                  value={searchInput}
+                  onChange={(event) => setSearchInput(event.target.value)}
+                  placeholder="Search titles"
+                  className="field max-w-[180px]"
+                />
+                <button type="submit" aria-label="Apply search" className="btn-compact">
+                  Apply
+                </button>
+              </form>
             </div>
             {list.state.status === 'loading' && (
               <p className="p-4 text-[12px] text-muted">Loading files…</p>
@@ -203,11 +317,13 @@ export default function FilesScreen({
                   firstHref={filesHref({
                     projectId: route.projectId,
                     mimeType: route.mimeType,
+                    q: route.q,
                   })}
                   lastHref={filesHref({
                     page: totalPages,
                     projectId: route.projectId,
                     mimeType: route.mimeType,
+                    q: route.q,
                   })}
                 />
               ) : (
@@ -225,6 +341,7 @@ export default function FilesScreen({
                         page: route.page,
                         projectId: route.projectId,
                         mimeType: route.mimeType,
+                        q: route.q,
                       })}
                       data-resource-id={file.id}
                       aria-current={route.fileId === file.id ? 'true' : undefined}
@@ -258,6 +375,7 @@ export default function FilesScreen({
                     page,
                     projectId: route.projectId,
                     mimeType: route.mimeType,
+                    q: route.q,
                   })
                 }
               />
@@ -266,7 +384,7 @@ export default function FilesScreen({
         }
         detail={
           route.fileId !== null ? (
-            <FileDetail fileId={route.fileId} />
+            <FileDetail fileId={route.fileId} writesAdvertised={writesAdvertised} />
           ) : (
             <div className="p-4">
               <p className="text-[13px] font-medium text-ink">Select a file</p>

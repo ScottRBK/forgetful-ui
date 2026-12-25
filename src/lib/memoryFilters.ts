@@ -16,7 +16,7 @@ export function datetimeLocalValueToIso(value: string): string | null {
 export function hasActiveMemoryFilters(
   route: Pick<
     MemoryRoute,
-    'projectId' | 'importanceMin' | 'importanceMax' | 'q' | 'updatedFrom' | 'updatedTo'
+    'projectId' | 'importanceMin' | 'importanceMax' | 'q' | 'updatedFrom' | 'updatedTo' | 'obsolete'
   >,
 ): boolean {
   return (
@@ -25,6 +25,7 @@ export function hasActiveMemoryFilters(
     route.importanceMax !== null ||
     route.q !== null ||
     route.updatedFrom !== null ||
-    route.updatedTo !== null
+    route.updatedTo !== null ||
+    route.obsolete !== null
   )
 }

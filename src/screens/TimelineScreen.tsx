@@ -1,23 +1,28 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listActivity } from '../api/client'
-import type { ActivityEventRecord } from '../api/types'
+import type { ActivityEventRecord, ActivityStreamFrame, TimelineDisplayEvent } from '../api/types'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
+import { type ActivityStreamStatus, useActivityStream } from '../hooks/useActivityStream'
 import { useApiData } from '../hooks/useApiData'
-import { asNumber, asString, formatDate } from '../lib/format'
+import { featureState, useCapabilities } from '../hooks/useCapabilities'
 import { pageItems } from '../lib/pagination'
-import type { TimelineRoute } from '../router'
-import {
-  codeHref,
-  documentsHref,
-  filesHref,
-  memoriesHref,
-  navigate,
-  plansHref,
-  projectsHref,
-  skillsHref,
-  timelineHref,
-} from '../router'
+import { PANEL_METRIC_CLASS } from './graph/panels'
+export interface TimelinePanelQuery {
+  page: number
+  entityType: string | null
+  action: string | null
+}
 
-const PAGE_SIZE = 20
+import {
+  ACTIONS,
+  EventRow,
+  liveRowsAheadOfHistory,
+  seqSet,
+  timelineEventKey,
+} from './timeline/eventRow'
+
+/** Default page size when the host does not fit rows to its height. */
+const DEFAULT_pageSize = 20
 const ENTITY_TYPES = [
   'memory',
   'project',
@@ -35,138 +40,52 @@ const ENTITY_TYPES = [
   'file',
   'skill',
 ]
-const ACTIONS = ['created', 'updated', 'deleted', 'read', 'queried']
-
-function eventLink(event: ActivityEventRecord): { href: string; label: string } | null {
-  switch (event.entity_type) {
-    case 'memory':
-      return {
-        href: memoriesHref({ memoryId: event.entity_id }),
-        label: `Open memory #${event.entity_id}`,
-      }
-    case 'project':
-      return {
-        href: projectsHref({ projectId: event.entity_id }),
-        label: `Open project #${event.entity_id}`,
-      }
-    case 'document':
-      return {
-        href: documentsHref({ documentId: event.entity_id }),
-        label: `Open document #${event.entity_id}`,
-      }
-    case 'code_artifact':
-      return {
-        href: codeHref({ artifactId: event.entity_id }),
-        label: `Open code artifact #${event.entity_id}`,
-      }
-    case 'file':
-      return {
-        href: filesHref({ fileId: event.entity_id }),
-        label: `Open file #${event.entity_id}`,
-      }
-    case 'skill':
-      return {
-        href: skillsHref({ skillId: event.entity_id }),
-        label: `Open skill #${event.entity_id}`,
-      }
-    case 'plan': {
-      const planId = event.entity_id || asNumber(event.snapshot?.id)
-      return planId ? { href: plansHref({ planId }), label: `Open plan #${planId}` } : null
-    }
-    case 'task': {
-      const planId = asNumber(event.snapshot?.plan_id)
-      return planId
-        ? {
-            href: plansHref({ planId, taskId: event.entity_id }),
-            label: `Open task #${event.entity_id}`,
-          }
-        : null
-    }
-    default:
-      return null
-  }
+export interface ExternalTimelineStream {
+  events: ActivityStreamFrame[]
+  status: ActivityStreamStatus
+  paused: boolean
+  subscribeNonce: number
+  gapNonce: number
+  onTogglePaused: () => void
+  onRetry: () => void
 }
 
-function EventRow({ event }: { event: ActivityEventRecord }) {
-  const link = eventLink(event)
-  const title =
-    asString(event.snapshot?.title) ??
-    asString(event.snapshot?.name) ??
-    asString(event.snapshot?.filename)
-  return (
-    <li className="border-b border-line last:border-0">
-      <details className="group">
-        <summary
-          className={`
-          flex cursor-pointer list-none flex-wrap items-center gap-x-3 gap-y-1
-          px-4 py-3 hover:bg-canvas/70
-        `}
-        >
-          <span className="text-[11px] font-medium text-ink">
-            {event.action} {event.entity_type} #{event.entity_id}
-          </span>
-          {title && <span className="min-w-0 flex-1 truncate text-[11px] text-muted">{title}</span>}
-          <span className="text-[10px] text-muted">{event.actor ?? 'unknown actor'}</span>
-          <span className="text-[10px] text-muted">{formatDate(event.created_at)}</span>
-          <span className="text-[10px] text-muted group-open:hidden">Details</span>
-          <span className="hidden text-[10px] text-muted group-open:inline">Close</span>
-        </summary>
-        <div className="border-t border-line bg-canvas/40 px-4 py-3">
-          <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-copper">
-            Historical snapshot — not current state
-          </p>
-          <p className="mt-1 text-[10px] text-muted">
-            A deleted or changed record may not match its current state or may no longer exist.
-          </p>
-          {link && (
-            <a href={link.href} className="mt-2 inline-block text-[11px] font-medium text-teal">
-              {link.label}
-            </a>
-          )}
-          <div className="mt-3 space-y-3">
-            <div>
-              <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted">
-                Snapshot
-              </p>
-              <pre className="detail-long-value mt-1">
-                {JSON.stringify(event.snapshot ?? {}, null, 2)}
-              </pre>
-            </div>
-            {event.changes && (
-              <div>
-                <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted">
-                  Changes
-                </p>
-                <pre className="detail-long-value mt-1">
-                  {JSON.stringify(event.changes, null, 2)}
-                </pre>
-              </div>
-            )}
-            {event.metadata && (
-              <div>
-                <p className="text-[10px] font-medium uppercase tracking-[0.1em] text-muted">
-                  Metadata
-                </p>
-                <pre className="detail-long-value mt-1">
-                  {JSON.stringify(event.metadata, null, 2)}
-                </pre>
-              </div>
-            )}
-          </div>
-        </div>
-      </details>
-    </li>
+export default function TimelineScreen({
+  route,
+  externalStream,
+  hrefForQuery,
+  onQueryChange,
+  pageSize = DEFAULT_pageSize,
+}: {
+  route: TimelinePanelQuery
+  externalStream?: ExternalTimelineStream
+  hrefForQuery?: (query: TimelinePanelQuery) => string
+  onQueryChange?: (query: TimelinePanelQuery) => void
+  /** Rows fitting the host's allotted height; the panel never
+   *  scrolls, so a shorter allotment reduces the page size. */
+  pageSize?: number
+}) {
+  const capabilities = useCapabilities()
+  const activityStreamFeature = featureState(capabilities.state, 'activity')
+  const activityStreamEnabled = activityStreamFeature === 'enabled'
+
+  const [ownPaused] = useState(false)
+  const [pendingLiveCount, setPendingLiveCount] = useState(0)
+  const [livePrepended, setLivePrepended] = useState<ActivityStreamFrame[]>([])
+  const [liveTotalBoost, setLiveTotalBoost] = useState(0)
+  const [catchUp, setCatchUp] = useState<{ events: ActivityEventRecord[]; total: number } | null>(
+    null,
   )
-}
+  const [streamRetryNonce, _setStreamRetryNonce] = useState(0)
+  const catchUpAbortRef = useRef<AbortController | null>(null)
 
-export default function TimelineScreen({ route }: { route: TimelineRoute }) {
-  const offset = (route.page - 1) * PAGE_SIZE
+  const offset = (route.page - 1) * pageSize
   const query = useApiData(
     `timeline-${route.page}-${route.entityType ?? ''}-${route.action ?? ''}`,
     (signal) =>
       listActivity(
         {
-          limit: PAGE_SIZE,
+          limit: pageSize,
           offset,
           entityType: route.entityType,
           action: route.action,
@@ -174,28 +93,176 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
         signal,
       ),
   )
-  const events = query.state.status === 'ready' ? query.state.data.events : []
-  const total = query.state.status === 'ready' ? query.state.data.total : 0
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const apiEvents = query.state.status === 'ready' ? query.state.data.events : []
+  const apiTotal = query.state.status === 'ready' ? query.state.data.total : 0
+  const events = catchUp?.events ?? apiEvents
+  const total = catchUp?.total ?? apiTotal
+
+  const eventsRef = useRef(events)
+  eventsRef.current = events
+  const livePrependedRef = useRef(livePrepended)
+  livePrependedRef.current = livePrepended
+  const routeKeyRef = useRef('')
+  routeKeyRef.current = `${route.page}|${route.entityType ?? ''}|${route.action ?? ''}`
+
+  const applyPage1Refresh = useCallback(
+    (data: { events: ActivityEventRecord[]; total: number }, routeKey: string) => {
+      if (routeKeyRef.current !== routeKey) return
+      const kept = liveRowsAheadOfHistory(livePrependedRef.current, data.events)
+      setCatchUp({ events: data.events, total: data.total })
+      setLivePrepended(kept)
+      setLiveTotalBoost(kept.length)
+    },
+    [],
+  )
+
+  const fetchPage1Snapshot = useCallback(
+    (routeKey: string, signal?: AbortSignal) => {
+      return listActivity(
+        {
+          limit: pageSize,
+          offset: 0,
+          entityType: route.entityType,
+          action: route.action,
+        },
+        signal,
+      ).then((data) => {
+        applyPage1Refresh(data, routeKey)
+      })
+    },
+    [applyPage1Refresh, route.entityType, route.action, pageSize],
+  )
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset live overlay when route filters change
+  useEffect(() => {
+    catchUpAbortRef.current?.abort()
+    catchUpAbortRef.current = null
+    setPendingLiveCount(0)
+    setLivePrepended([])
+    setLiveTotalBoost(0)
+    setCatchUp(null)
+  }, [route.page, route.entityType, route.action])
+
+  const handleLiveEvent = useCallback(
+    (event: ActivityStreamFrame) => {
+      // The graph-owned stream is unfiltered (the canvas patches from
+      // every event), so the panel applies its filters to live rows
+      // itself; history rows arrive server-filtered already.
+      if (route.entityType !== null && event.entity_type !== route.entityType) return
+      if (route.action !== null && event.action !== route.action) return
+      if (route.page !== 1) {
+        setPendingLiveCount((count) => count + 1)
+        return
+      }
+      const knownSeqs = seqSet([...eventsRef.current, ...livePrependedRef.current])
+      if (knownSeqs.has(event.seq)) return
+      setLivePrepended((prev) => [event, ...prev])
+      setLiveTotalBoost((boost) => boost + 1)
+    },
+    [route.page, route.entityType, route.action],
+  )
+
+  const handleGap = useCallback(() => {
+    if (route.page !== 1) return
+    const routeKey = routeKeyRef.current
+    catchUpAbortRef.current?.abort()
+    const controller = new AbortController()
+    catchUpAbortRef.current = controller
+    void fetchPage1Snapshot(routeKey, controller.signal).catch(() => {
+      // Silent catch-up: keep the current list visible on failure.
+    })
+  }, [route.page, fetchPage1Snapshot])
+
+  const handleSubscribe = useCallback(() => {
+    if (route.page !== 1) return
+    const routeKey = routeKeyRef.current
+    void fetchPage1Snapshot(routeKey).catch(() => {
+      // Keep current rows if subscribe refresh fails.
+    })
+  }, [route.page, fetchPage1Snapshot])
+
+  useActivityStream({
+    enabled:
+      activityStreamEnabled && externalStream === undefined && query.state.status === 'ready',
+    paused: ownPaused,
+    entityType: route.entityType ?? undefined,
+    action: route.action ?? undefined,
+    retryNonce: streamRetryNonce,
+    onEvent: handleLiveEvent,
+    onGap: handleGap,
+    onSubscribe: handleSubscribe,
+  })
+
+  // Shared-stream feeding: replay provider events the screen has not seen
+  // through the same handler the owned socket uses (dedupe by seq there).
+  const lastExternalSeqRef = useRef<number | null>(null)
+  const externalEvents = externalStream?.events
+  useEffect(() => {
+    if (!externalEvents) return
+    const fresh = externalEvents
+      .filter(
+        (frame) => lastExternalSeqRef.current === null || frame.seq > lastExternalSeqRef.current,
+      )
+      .sort((a, b) => a.seq - b.seq)
+    for (const frame of fresh) {
+      handleLiveEvent(frame)
+      lastExternalSeqRef.current = frame.seq
+    }
+  }, [externalEvents, handleLiveEvent])
+
+  const lastGapNonceRef = useRef(externalStream?.gapNonce ?? 0)
+  const externalGapNonce = externalStream?.gapNonce
+  useEffect(() => {
+    if (externalGapNonce === undefined) return
+    if (externalGapNonce !== lastGapNonceRef.current) {
+      lastGapNonceRef.current = externalGapNonce
+      handleGap()
+    }
+  }, [externalGapNonce, handleGap])
+
+  const lastSubscribeNonceRef = useRef(externalStream?.subscribeNonce ?? 0)
+  const externalSubscribeNonce = externalStream?.subscribeNonce
+  useEffect(() => {
+    if (externalSubscribeNonce === undefined) return
+    if (externalSubscribeNonce !== lastSubscribeNonceRef.current) {
+      lastSubscribeNonceRef.current = externalSubscribeNonce
+      handleSubscribe()
+    }
+  }, [externalSubscribeNonce, handleSubscribe])
+
+  const renderedEvents = useMemo((): TimelineDisplayEvent[] => {
+    if (route.page !== 1) return events
+    const seenSeqs = seqSet(events)
+    const extras = livePrepended.filter((item) => !seenSeqs.has(item.seq))
+    const merged: TimelineDisplayEvent[] = [...extras, ...events]
+    return merged.length > pageSize ? merged.slice(0, pageSize) : merged
+  }, [events, livePrepended, route.page, pageSize])
+
+  const renderedTotal = route.page === 1 ? total + liveTotalBoost : total
+  const totalPages = Math.max(1, Math.ceil(renderedTotal / pageSize))
   const pages = pageItems(route.page, totalPages)
 
+  function queryHref(query: TimelinePanelQuery): string {
+    return hrefForQuery ? hrefForQuery(query) : '#/graph'
+  }
+
   function update(params: { entityType?: string | null; action?: string | null }) {
-    navigate(
-      timelineHref({
-        page: 1,
-        entityType: params.entityType === undefined ? route.entityType : params.entityType,
-        action: params.action === undefined ? route.action : params.action,
-      }),
-    )
+    const next: TimelinePanelQuery = {
+      page: 1,
+      entityType: params.entityType === undefined ? route.entityType : params.entityType,
+      action: params.action === undefined ? route.action : params.action,
+    }
+    if (onQueryChange) {
+      onQueryChange(next)
+    } else if (hrefForQuery) {
+      window.location.hash = hrefForQuery(next).replace(/^#/, '')
+    }
   }
 
   return (
-    <div className="space-y-4 p-4 sm:p-5">
-      <section className="panel-raised overflow-hidden">
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5 sm:px-4">
-          <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Activity history
-          </h2>
+    <div className="flex h-full min-h-0 flex-col px-3 pb-2">
+      <section className="flex min-h-0 flex-1 flex-col">
+        <div className="flex flex-wrap items-center gap-2 border-b border-line px-0 py-2">
           <label htmlFor="timeline-entity-filter" className="sr-only">
             Entity type filter
           </label>
@@ -230,10 +297,41 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
               </option>
             ))}
           </select>
-          <span className="ml-auto text-[10px] text-muted">
-            {query.state.status === 'ready' ? `${total.toLocaleString()} events` : 'Loading'}
+          <span className={`ml-auto ${PANEL_METRIC_CLASS}`}>
+            {query.state.status === 'ready'
+              ? `${renderedTotal.toLocaleString()} events`
+              : 'Loading'}
           </span>
         </div>
+
+        {pendingLiveCount > 0 && route.page > 1 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center gap-2 border-b border-line bg-canvas/60 px-0 py-2 text-[11px] text-ink"
+          >
+            <span>
+              {pendingLiveCount} new live event{pendingLiveCount === 1 ? '' : 's'}
+            </span>
+            <a
+              href={queryHref({
+                page: 1,
+                entityType: route.entityType,
+                action: route.action,
+              })}
+              className="font-medium text-teal hover:underline"
+            >
+              Jump to page 1
+            </a>
+            <button
+              type="button"
+              className="text-muted underline decoration-dotted hover:text-ink"
+              onClick={() => setPendingLiveCount(0)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {query.state.status === 'loading' && (
           <p className="p-4 text-[12px] text-muted">Loading activity history…</p>
@@ -246,7 +344,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
           />
         )}
         {query.state.status === 'ready' &&
-          events.length === 0 &&
+          renderedEvents.length === 0 &&
           (total > 0 ? (
             <EmptyPanel title="No activity events on this page">
               <p>
@@ -256,7 +354,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
               </p>
               <p className="mt-3 flex flex-wrap items-center justify-center gap-3">
                 <a
-                  href={timelineHref({
+                  href={queryHref({
                     page: 1,
                     entityType: route.entityType,
                     action: route.action,
@@ -266,7 +364,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
                   First page
                 </a>
                 <a
-                  href={timelineHref({
+                  href={queryHref({
                     page: totalPages,
                     entityType: route.entityType,
                     action: route.action,
@@ -277,7 +375,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
                 </a>
                 {(route.entityType !== null || route.action !== null) && (
                   <a
-                    href={timelineHref({ page: 1 })}
+                    href={queryHref({ page: 1, entityType: null, action: null })}
                     className="font-medium text-teal hover:underline"
                   >
                     Clear filters
@@ -294,17 +392,17 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
               </p>
             </EmptyPanel>
           ))}
-        {events.length > 0 && (
-          <ul aria-label="Activity events">
-            {events.map((event) => (
-              <EventRow key={event.id} event={event} />
+        {renderedEvents.length > 0 && (
+          <ul aria-label="Activity events" className="min-h-0 flex-1 overflow-y-auto">
+            {renderedEvents.map((event) => (
+              <EventRow key={timelineEventKey(event)} event={event} />
             ))}
           </ul>
         )}
 
-        {query.state.status === 'ready' && events.length > 0 && (
-          <div className="pagination-bar">
-            <p className="text-[11px] text-muted">
+        {query.state.status === 'ready' && renderedEvents.length > 0 && (
+          <div className="pagination-bar shrink-0">
+            <p className={PANEL_METRIC_CLASS}>
               Page {route.page} of {totalPages}
             </p>
             <div className="flex flex-wrap items-center justify-end gap-2">
@@ -326,7 +424,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
                   ) : (
                     <a
                       key={item}
-                      href={timelineHref({
+                      href={queryHref({
                         page: item,
                         entityType: route.entityType,
                         action: route.action,
@@ -343,9 +441,12 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
           </div>
         )}
       </section>
-      <p className="text-[10px] leading-relaxed text-muted">
-        Timeline reads persisted activity history only. It does not open a live stream. Snapshots
-        describe the record at the time of the event.
+      <p className="timeline-caption shrink-0 text-[10px] leading-relaxed text-muted">
+        {activityStreamEnabled
+          ? 'Timeline lists stored activity history and subscribes to the live activity stream on page 1. Snapshots describe the record at the time of the event.'
+          : activityStreamFeature === 'disabled'
+            ? 'Timeline reads persisted activity history only. Live streaming is unavailable on this backend. Snapshots describe the record at the time of the event.'
+            : 'Timeline reads persisted activity history. Live streaming availability is unknown until capability discovery completes. Snapshots describe the record at the time of the event.'}
       </p>
     </div>
   )

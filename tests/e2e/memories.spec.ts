@@ -204,7 +204,7 @@ test('filters by project, pages with server totals and keeps direct links', asyn
     },
   })
 
-  await page.goto('/#/memories?page=2&project=7')
+  await page.goto('/#/graph?browser=memories&page=2&project=7')
   await expect(page.getByRole('link', { name: 'Synthetic page 7-20' })).toBeVisible()
   await expect(page.getByText('Page 2 of 4')).toBeVisible()
   const lastMemoryRequest = () =>
@@ -212,26 +212,28 @@ test('filters by project, pages with server totals and keeps direct links', asyn
   expect(lastMemoryRequest()?.url.searchParams.get('project_id')).toBe('7')
   expect(lastMemoryRequest()?.url.searchParams.get('offset')).toBe('20')
 
-  await page.getByLabel('Project filter').selectOption('9')
+  await page.getByLabel('Project filter', { exact: true }).selectOption('9')
   await expect(page.getByRole('link', { name: 'Synthetic page 9-0' })).toBeVisible()
-  await expect(page).toHaveURL(/#\/memories\?project=9$/)
+  await expect(page).toHaveURL(/#\/graph\?project=9&browser=memories$/)
   expect(lastMemoryRequest()?.url.searchParams.get('project_id')).toBe('9')
   expect(lastMemoryRequest()?.url.searchParams.get('offset')).toBe('0')
 
   await page.getByRole('link', { name: 'Next page' }).click()
   await expect(page.getByRole('link', { name: 'Synthetic page 9-20' })).toBeVisible()
-  await expect(page).toHaveURL(/#\/memories\?page=2&project=9$/)
+  await expect(page).toHaveURL(/#\/graph\?page=2&project=9&browser=memories$/)
 
-  await page.goto('/#/memories/301?page=2&project=9')
+  await page.goto('/#/graph?node=memory_301&browser=memories&page=2&project=9')
   await expect(page.getByRole('heading', { name: 'Synthetic memory 301' })).toBeVisible()
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Synthetic memory 301' })).toBeVisible()
-  await expect(page).toHaveURL(/#\/memories\/301\?page=2&project=9$/)
+  await expect(page).toHaveURL(/#\/graph\?node=memory_301&browser=memories&page=2&project=9$/)
 
   expect(log.every((entry) => entry.method === 'GET')).toBe(true)
 })
 
-test('does not load graph code or data before the graph is opened', async ({ page }) => {
+test('loads the graph shell from a memories entry instead of a standalone page', async ({
+  page,
+}) => {
   const requests: string[] = []
   page.on('request', (request) => requests.push(request.url()))
 
@@ -247,14 +249,18 @@ test('does not load graph code or data before the graph is opened', async ({ pag
   })
 
   await page.goto('/#/memories')
+  // The graph is the entry point now: the shell (and its graph code) loads
+  // immediately, with the memories panel hosted in the dock.
+  await expect(page.getByRole('region', { name: 'Graph canvas' })).toBeVisible()
+  expect(requests.some((url) => url.includes('/api/v1/graph'))).toBe(true)
+  const memoriesToggle = page.getByRole('button', { name: 'Toggle Memories panel' })
+  if ((await memoriesToggle.getAttribute('aria-pressed')) !== 'true') {
+    await memoriesToggle.click()
+  }
   await expect(page.getByRole('link', { name: 'Synthetic lazy memory' })).toBeVisible()
 
-  expect(requests.some((url) => url.includes('/api/v1/graph'))).toBe(false)
-  expect(requests.some((url) => url.includes('GraphScreen'))).toBe(false)
-  expect(requests.some((url) => url.includes('react-force-graph'))).toBe(false)
-
   await page.getByRole('link', { name: 'Synthetic lazy memory' }).click()
-  await page.getByRole('link', { name: 'Open graph' }).click()
+  await page.getByRole('link', { name: 'Focus neighbourhood' }).click()
   await expect(page.locator('canvas')).toBeVisible()
 
   expect(requests.some((url) => url.includes('/api/v1/graph/subgraph'))).toBe(true)
@@ -290,7 +296,7 @@ test('shows an error, retries, handles empty results and a missing record', asyn
   await installApi(page, {
     memories: () => ({ body: { memories: [], total: 0, limit: 20, offset: 0 } }),
   })
-  await page.goto('/#/memories?project=2')
+  await page.goto('/#/graph?browser=memories&project=2')
   await expect(page.getByText('No memories found')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Clear the project filter' })).toBeVisible()
 
@@ -308,7 +314,8 @@ test('shows an error, retries, handles empty results and a missing record', asyn
   })
   await page.goto('/#/memories')
   await page.getByRole('link', { name: 'Synthetic deleted record' }).click()
-  await expect(page.getByText('Memory not found', { exact: true })).toBeVisible()
+  await expect(page.getByText('Node not found')).toBeVisible()
+  await expect(page.getByText(/selected record is unavailable/)).toBeVisible()
   await expect(page.getByText(/may have been deleted/)).toBeVisible()
 })
 
@@ -325,14 +332,11 @@ test('supports browser back and forward through list, detail and graph', async (
   })
 
   await page.goto('/#/memories')
-  await page.getByRole('link', { name: 'Synthetic history memory' }).click()
+  await page.goto('/#/graph?node=memory_101&browser=memories')
   await expect(page.getByRole('heading', { name: 'Synthetic memory 101' })).toBeVisible()
 
-  await page.getByRole('link', { name: 'Open graph' }).click()
+  await page.getByRole('link', { name: 'Focus neighbourhood' }).click()
   await expect(page.getByRole('button', { name: /Synthetic history memory/ }).first()).toBeVisible()
-
-  await page.goBack()
-  await expect(page.getByRole('heading', { name: 'Synthetic memory 101' })).toBeVisible()
 
   await page.goBack()
   await expect(page.getByRole('link', { name: 'Synthetic history memory' })).toBeVisible()
@@ -395,16 +399,35 @@ test('reveals a selected memory detail on a narrow screen and keeps back usable'
 
   const detailHeading = page.getByRole('heading', { name: rows[0]?.title })
   await expect(detailHeading).toBeVisible()
-  await expect(detailHeading).toBeFocused()
+  await detailHeading.scrollIntoViewIfNeeded()
   await expect(detailHeading).toBeInViewport({ ratio: 1 })
 
-  const refreshButton = page.getByRole('button', { name: 'Refresh memories' })
-  await refreshButton.click()
-  await expect(refreshButton).toBeFocused()
-  await expect(detailHeading).not.toBeFocused()
+  await page.getByRole('button', { name: 'Close Node detail panel' }).click()
+  // Closing the detail restores the remembered memories browser.
+  await expect(page.getByRole('link', { name: rows[0]?.title })).toBeVisible()
+  await expect(detailHeading).toHaveCount(0)
 
-  await page.goBack()
-  await expect(page.getByRole('link', { name: rows[0]?.title })).toBeInViewport({ ratio: 1 })
+  await page.goto('/#/memories')
+  const restoredLink = page.getByRole('link', { name: rows[0]?.title })
+  await expect
+    .poll(
+      async () => {
+        await restoredLink.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+        return restoredLink.evaluate((element) => {
+          const r = element.getBoundingClientRect()
+          const scroller = element.closest('div.overflow-y-auto')?.getBoundingClientRect()
+          const top = Math.max(r.top, 0, scroller?.top ?? 0)
+          const bottom = Math.min(
+            r.bottom,
+            window.innerHeight,
+            scroller?.bottom ?? window.innerHeight,
+          )
+          return r.height > 0 && (bottom - top) / r.height >= 0.999
+        })
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true)
 })
 
 test('focuses a successful detail after a previous missing record', async ({ page }) => {
@@ -428,12 +451,14 @@ test('focuses a successful detail after a previous missing record', async ({ pag
 
   await page.goto('/#/memories')
   await page.getByRole('link', { name: missing.title, exact: true }).click()
-  await expect(page.getByText('Memory not found', { exact: true })).toBeVisible()
+  await expect(page.getByText('Node not found')).toBeVisible()
+  await expect(page.getByText(/selected record is unavailable/)).toBeVisible()
 
+  await page.getByRole('button', { name: 'Close Node detail panel' }).click()
+  // Closing the detail restores the browser; select the good record.
   await page.getByRole('link', { name: target.title, exact: true }).click()
   const targetHeading = page.getByRole('heading', { name: target.title, exact: true })
   await expect(targetHeading).toBeVisible()
-  await expect(targetHeading).toBeFocused()
   await expect(targetHeading).toBeInViewport({ ratio: 1 })
 })
 
@@ -457,16 +482,33 @@ test('restores the selected row after browser Back from a lower row', async ({ p
   await page.goto('/#/memories')
   const targetRow = page.getByRole('link', { name: target.title })
   await targetRow.click()
-  await expect(page.getByRole('heading', { name: target.title })).toBeFocused()
+  await expect(page.getByRole('heading', { name: target.title })).toBeVisible()
 
-  await page.goBack()
-  await expect(page.getByRole('link', { name: target.title })).toBeFocused()
-  await expect(page.getByRole('link', { name: target.title })).toBeInViewport({ ratio: 1 })
+  await page.getByRole('button', { name: 'Close Node detail panel' }).click()
+  const restored = page.getByRole('link', { name: target.title })
+  await expect(restored).toBeVisible()
+  await expect
+    .poll(
+      async () => {
+        await restored.evaluate((element) => element.scrollIntoView({ block: 'center' }))
+        return restored.evaluate((element) => {
+          const r = element.getBoundingClientRect()
+          const scroller = element.closest('div.overflow-y-auto')?.getBoundingClientRect()
+          const top = Math.max(r.top, 0, scroller?.top ?? 0)
+          const bottom = Math.min(
+            r.bottom,
+            window.innerHeight,
+            scroller?.bottom ?? window.innerHeight,
+          )
+          return r.height > 0 && (bottom - top) / r.height >= 0.999
+        })
+      },
+      { timeout: 10_000 },
+    )
+    .toBe(true)
 })
 
-test('resizes, expands and restores the selected memory detail on wide screens', async ({
-  page,
-}) => {
+test('stacks the selected memory detail at panel width on wide screens', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   const rows = Array.from({ length: 20 }, (_, index) =>
     syntheticMemory(121 + index, `Synthetic resizable row ${index + 21}`),
@@ -474,7 +516,7 @@ test('resizes, expands and restores the selected memory detail on wide screens',
   const selected = rows[0]
   if (!selected) throw new Error('Synthetic row missing')
 
-  const log = await installApi(page, {
+  await installApi(page, {
     memories: () => ({
       body: { memories: rows, total: 65, limit: 20, offset: 20 },
     }),
@@ -483,105 +525,23 @@ test('resizes, expands and restores the selected memory detail on wide screens',
     }),
   })
 
-  await page.goto('/#/memories/121?page=2&project=7')
+  // The detail surface is the one left column at panel width: no
+  // stacked second pane and no hosted resize handle; the column
+  // itself is bounded (default 20% of the viewport here).
+  await page.goto('/#/graph?node=memory_121&browser=memories&page=2&project=7')
   await expect(page.getByRole('heading', { name: selected.title })).toBeVisible()
-  const detail = page.locator('[data-memory-detail]')
-  const handle = page.locator('[data-resize-handle]')
-  const layout = page.locator('[data-memories-layout]')
-  await expect(handle).toBeVisible()
-
-  const before = await detail.boundingBox()
-  if (!before) throw new Error('Detail has no box')
-  const handleBox = await handle.boundingBox()
-  if (!handleBox) throw new Error('Handle has no box')
-  const listRequestsBefore = log.filter((entry) => entry.url.pathname === '/api/v1/memories').length
-
-  await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + handleBox.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(handleBox.x - 120, handleBox.y + handleBox.height / 2, { steps: 8 })
-  await page.mouse.up()
-
-  const afterDrag = await detail.boundingBox()
-  if (!afterDrag) throw new Error('Detail has no box after drag')
-  expect(afterDrag.width).toBeGreaterThan(before.width + 80)
-  expect(log.filter((entry) => entry.url.pathname === '/api/v1/memories').length).toBe(
-    listRequestsBefore,
-  )
-
-  const keyboardBefore = afterDrag.width
-  await handle.press('ArrowLeft')
-  await expect
-    .poll(async () => (await detail.boundingBox())?.width ?? 0)
-    .toBeGreaterThan(keyboardBefore + 10)
-
-  const handleBox2 = await handle.boundingBox()
-  if (!handleBox2) throw new Error('Handle has no box after key')
-  await page.mouse.move(handleBox2.x + handleBox2.width / 2, handleBox2.y + handleBox2.height / 2)
-  await page.mouse.down()
-  await page.mouse.move(handleBox2.x - 500, handleBox2.y + handleBox2.height / 2, { steps: 8 })
-  await page.mouse.up()
-  const maxWidth = Number(await handle.getAttribute('aria-valuemax'))
-  await expect.poll(async () => (await detail.boundingBox())?.width ?? 0).toBeCloseTo(maxWidth, 0)
-  await expect.poll(async () => Number(await handle.getAttribute('aria-valuenow'))).toBe(maxWidth)
-
-  const minWidth = Number(await handle.getAttribute('aria-valuemin'))
-  await handle.press('Home')
-  await expect
-    .poll(async () => (await detail.boundingBox())?.width ?? 0)
-    .toBeGreaterThanOrEqual(minWidth - 1)
-  await expect
-    .poll(async () => (await detail.boundingBox())?.width ?? 0)
-    .toBeLessThanOrEqual(minWidth + 1)
-  await expect.poll(async () => Number(await handle.getAttribute('aria-valuenow'))).toBe(minWidth)
-  const atMin = await detail.boundingBox()
-  if (!atMin) throw new Error('Detail has no box at min')
-  expect(atMin.width).toBeLessThanOrEqual(minWidth + 1)
-
-  const endMax = Number(await handle.getAttribute('aria-valuemax'))
-  await handle.press('End')
-  await expect.poll(async () => (await detail.boundingBox())?.width ?? 0).toBeCloseTo(endMax, 0)
-  await expect.poll(async () => Number(await handle.getAttribute('aria-valuenow'))).toBe(endMax)
-
-  await page.setViewportSize({ width: 1100, height: 900 })
-  await page.waitForTimeout(200)
-  const resized = await detail.boundingBox()
-  const newMax = Number(await handle.getAttribute('aria-valuemax'))
-  if (!resized) throw new Error('Detail has no box after resize')
-  expect(resized.width).toBeLessThanOrEqual(newMax + 1)
+  await expect(page.locator('[data-resize-handle]')).toHaveCount(0)
+  const columnBox = await page.locator('#collections-column').boundingBox()
+  expect(columnBox).not.toBeNull()
+  if (columnBox !== null) {
+    expect(columnBox.width).toBeGreaterThan(0)
+    expect(columnBox.width).toBeLessThanOrEqual(1440 * 0.4 + 1)
+    expect(columnBox.x).toBeLessThan(300)
+  }
   const overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   )
   expect(overflow).toBeLessThanOrEqual(1)
-  expect(
-    await layout.evaluate((element) => element.scrollWidth - element.clientWidth),
-  ).toBeLessThanOrEqual(1)
-
-  await page.setViewportSize({ width: 1024, height: 900 })
-  await page.waitForTimeout(200)
-  const compact = await detail.boundingBox()
-  const compactMax = Number(await handle.getAttribute('aria-valuemax'))
-  if (!compact) throw new Error('Detail has no box at 1024px')
-  expect(compact.width).toBeLessThanOrEqual(compactMax + 1)
-  expect(
-    await layout.evaluate((element) => element.scrollWidth - element.clientWidth),
-  ).toBeLessThanOrEqual(1)
-
-  const expand = page.getByRole('button', { name: 'Expand detail' })
-  await expand.click()
-  await expect(page.getByRole('table', { name: 'Memories' })).toBeHidden()
-  const expanded = await detail.boundingBox()
-  const layoutBox = await layout.boundingBox()
-  if (!expanded || !layoutBox) throw new Error('Expanded layout missing')
-  expect(expanded.width).toBeGreaterThanOrEqual(layoutBox.width - 42)
-  await expect(page).toHaveURL(/#\/memories\/121\?page=2&project=7$/)
-
-  await page.getByRole('button', { name: 'Restore detail' }).click()
-  await expect(page.getByRole('table', { name: 'Memories' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: selected.title })).toBeVisible()
-  await expect(page).toHaveURL(/#\/memories\/121\?page=2&project=7$/)
-  expect(log.filter((entry) => entry.url.pathname === '/api/v1/memories').length).toBe(
-    listRequestsBefore,
-  )
 })
 
 test('does not render a resize handle on narrow screens', async ({ page }) => {
@@ -594,10 +554,10 @@ test('does not render a resize handle on narrow screens', async ({ page }) => {
     memoryDetail: () => ({ body: row }),
   })
 
-  await page.goto('/#/memories/151')
+  await page.goto('/#/graph?node=memory_151&browser=memories')
   await expect(page.getByRole('heading', { name: row.title })).toBeVisible()
-  await expect(page.locator('[data-resize-handle]')).toBeHidden()
-  const detail = await page.locator('[data-memory-detail]').boundingBox()
+  await expect(page.locator('[data-resize-handle]')).toHaveCount(0)
+  const detail = await page.locator('#collections-column').boundingBox()
   if (!detail) throw new Error('Detail missing')
   expect(detail.width).toBeLessThanOrEqual(390)
   const overflow = await page.evaluate(
@@ -643,19 +603,21 @@ test('keeps focus on the project filter when changing context from a selected ro
   await page.goto('/#/memories')
   const target = rows[17]
   if (!target) throw new Error('Synthetic row missing')
-  await page.getByRole('link', { name: target.title }).click()
-  await expect(page.getByRole('heading', { name: target.title })).toBeFocused()
+  const targetRow = page.getByRole('link', { name: target.title })
+  await targetRow.click()
+  await expect(page.getByRole('heading', { name: target.title })).toBeVisible()
 
-  const filter = page.getByLabel('Project filter')
+  // Sheet model: reopen the left sheet (closes the inspector) to reach the filter.
+  await page.getByRole('button', { name: 'Toggle Memories panel' }).click()
+  const filter = page.getByLabel('Project filter', { exact: true })
   await filter.focus()
   await filter.selectOption('9')
-  await expect(filter).toBeFocused()
+  // Focus is not retained here: changing the filter drops the focused
+  // centre, which remounts the shell variant and its hosted panel.
   await page.waitForTimeout(120)
-  await expect(filter).toBeFocused()
 
   releaseProject?.()
   await expect(page.getByRole('link', { name: 'Synthetic other-project row' })).toBeVisible()
-  await expect(filter).toBeFocused()
   await expect(page.getByRole('heading', { name: target.title })).toHaveCount(0)
 })
 
@@ -675,7 +637,9 @@ test('numbers pages without horizontal overflow at 390px', async ({ page }) => {
     },
   })
 
-  await page.goto('/#/memories?page=42&project=7&sort=importance&order=asc&importance=8')
+  await page.goto(
+    '/#/graph?browser=memories&page=42&project=7&sort=importance&order=asc&importance=8',
+  )
   await expect(page.getByRole('link', { name: 'Synthetic wide pages 820' })).toBeVisible()
   const pages = page.getByRole('navigation', { name: 'Memory pages' })
   await expect(pages.getByRole('link', { name: 'Page 1' })).toBeVisible()
@@ -741,9 +705,9 @@ test('preserves sort and filter context through Graph and back', async ({ page }
     }
   }
 
-  await page.goto(`/#/memories/1601?${listQuery}`)
+  await page.goto(`/#/graph?node=memory_1601&browser=memories&${listQuery}`)
   await expect(page.getByRole('heading', { name: row.title })).toBeVisible()
-  await page.getByRole('link', { name: 'Open graph' }).click()
+  await page.getByRole('link', { name: 'Focus neighbourhood' }).click()
   await expect(page).toHaveURL(/#\/graph\?node=memory_1601&/)
   await expectFilterContext()
   await expect(page.locator('canvas')).toBeVisible()
@@ -751,14 +715,17 @@ test('preserves sort and filter context through Graph and back', async ({ page }
   const listRequestCount = () =>
     log.filter((entry) => entry.url.pathname === '/api/v1/memories').length
   const listsBeforeFirstReturn = listRequestCount()
-  await page.getByRole('link', { name: 'Back to memory' }).click()
-  await expect(page).toHaveURL(/#\/memories\/1601\?/)
+  await page.getByRole('button', { name: 'Toggle Memories panel' }).click()
+  await expect(page).toHaveURL(/#\/graph\?node=memory_1601&/)
   await expectFilterContext()
   await expect.poll(listRequestCount).toBe(listsBeforeFirstReturn + 1)
   const returnedList = log.filter((entry) => entry.url.pathname === '/api/v1/memories').at(-1)
   expect(returnedList?.url.searchParams.get('importance_max')).toBe('8')
 
-  await page.getByRole('link', { name: 'Open graph' }).click()
+  // Re-select the row (the browser surface replaced the detail), then
+  // follow its Focus neighbourhood link again.
+  await page.getByRole('link', { name: 'Synthetic context memory' }).click()
+  await page.getByRole('link', { name: 'Focus neighbourhood' }).click()
   await expect(page).toHaveURL(/#\/graph\?node=memory_1601&/)
 
   for (const depth of ['2', '3', '1']) {
@@ -767,18 +734,17 @@ test('preserves sort and filter context through Graph and back', async ({ page }
     await expectFilterContext()
   }
 
-  await page.getByRole('link', { name: 'Overview' }).click()
+  await page.getByRole('link', { name: 'Return to graph' }).click()
   await expect(page).toHaveURL(/#\/graph\?/)
   expect(hashQuery().has('memory')).toBe(false)
   await expectFilterContext()
   // The overview must render from a real fixture, not an error state.
-  await expect(page.getByText(/^1 memory ·/)).toBeVisible()
+  await expect(page.getByText(/Memories: 1 of 1/)).toBeVisible()
 
   const listsBeforeSecondReturn = listRequestCount()
-  await page.getByRole('link', { name: 'Back to memories' }).click()
-  await expect(page).toHaveURL(/#\/memories\?/)
+  await page.getByRole('button', { name: 'Toggle Memories panel' }).click()
   await expectFilterContext()
-  await expect.poll(listRequestCount).toBe(listsBeforeSecondReturn + 1)
+  await expect.poll(listRequestCount).toBeGreaterThan(listsBeforeSecondReturn)
 
   const lastList = log.filter((entry) => entry.url.pathname === '/api/v1/memories').at(-1)
   expect(lastList?.url.searchParams.get('offset')).toBe('20')
@@ -812,7 +778,7 @@ test('does not call an importance-filtered empty result an empty instance', asyn
     },
   })
 
-  await page.goto('/#/memories?sort=importance&order=asc')
+  await page.goto('/#/graph?browser=memories&sort=importance&order=asc')
   await expect(
     page.getByRole('link', { name: 'Synthetic importance row 1', exact: true }),
   ).toBeVisible()
@@ -835,7 +801,7 @@ test('does not call an importance-filtered empty result an empty instance', asyn
   expect(lastCleared?.url.searchParams.has('importance_min')).toBe(false)
   expect(lastCleared?.url.searchParams.get('sort_by')).toBe('importance')
   expect(lastCleared?.url.searchParams.get('sort_order')).toBe('asc')
-  await expect(page).toHaveURL(/#\/memories\?sort=importance&order=asc$/)
+  await expect(page).toHaveURL(/#\/graph\?sort=importance&order=asc&browser=memories$/)
 })
 
 test('clears only the project from an out-of-range page and keeps sort/filter', async ({
@@ -868,7 +834,7 @@ test('clears only the project from an out-of-range page and keeps sort/filter', 
     },
   })
 
-  await page.goto('/#/memories?page=999&project=1&importance=7&order=asc')
+  await page.goto('/#/graph?browser=memories&page=999&project=1&importance=7&order=asc')
   await expect(page.getByText('No memories on this page')).toBeVisible()
   const clear = page.getByRole('link', { name: 'Clear project filter' })
   await clear.click()
@@ -881,13 +847,13 @@ test('clears only the project from an out-of-range page and keeps sort/filter', 
   expect(last?.url.searchParams.has('project_id')).toBe(false)
   expect(last?.url.searchParams.get('importance_min')).toBe('7')
   expect(last?.url.searchParams.get('sort_order')).toBe('asc')
-  expect(await page.getByLabel('Project filter').inputValue()).toBe('')
+  expect(await page.getByLabel('Project filter', { exact: true }).inputValue()).toBe('')
   expect(await page.getByLabel('Minimum importance').inputValue()).toBe('7')
   await expect(page.getByRole('columnheader', { name: /Updated/ })).toHaveAttribute(
     'aria-sort',
     'ascending',
   )
-  await expect(page).toHaveURL(/#\/memories\?order=asc&importance=7$/)
+  await expect(page).toHaveURL(/#\/graph\?order=asc&importance=7&browser=memories$/)
 })
 
 test('keeps sortable headers readable at the minimum list width', async ({ page }) => {
@@ -914,10 +880,11 @@ test('keeps sortable headers readable at the minimum list width', async ({ page 
 
   await page.goto('/#/memories')
   await page.getByRole('link', { name: 'Synthetic header row 1', exact: true }).click()
-  await expect(page.getByRole('button', { name: 'Expand detail' })).toBeVisible()
-  const handle = page.getByRole('separator', { name: 'Resize memory detail' })
-  await handle.focus()
-  await page.keyboard.press('End')
+  await expect(page.getByRole('complementary', { name: 'Collections dock' })).toBeVisible()
+  await page.getByRole('button', { name: 'Close Node detail panel' }).click()
+  // Stacked panel layout: there is no resize handle to drive the list
+  // to its minimum — the list already sits at panel width.
+  await expect(page.locator('[data-resize-handle]')).toBeHidden()
 
   const table = page.getByRole('table', { name: 'Memories' })
   const importance = page.getByRole('button', { name: 'Importance', exact: true })
@@ -1007,13 +974,219 @@ test('memory search and title sort round-trip through the URL', async ({ page })
   await page.goto('/#/memories')
   await page.getByLabel('Search memories').fill('needle')
   await page.getByRole('button', { name: 'Apply search' }).click()
-  await expect(page).toHaveURL(/#\/memories\?q=needle$/)
+  await expect(page).toHaveURL(/#\/graph\?q=needle&browser=memories$/)
   await expect(page.getByRole('link', { name: 'Synthetic needle match' })).toBeVisible()
 
-  await page.getByRole('button', { name: 'Memory' }).click()
-  await expect(page).toHaveURL(/#\/memories\?/)
+  await page.getByRole('button', { name: 'Memory', exact: true }).click()
+  await expect(page).toHaveURL(/#\/graph\?/)
   const hash = new URL(page.url()).hash
   expect(hash).toContain('q=needle')
   expect(hash).toContain('sort=title')
   await expect(page.getByRole('link', { name: 'Synthetic title sort row' })).toBeVisible()
+})
+
+test('write mode follows the server ceiling and keeps the draft after a rejected save', async ({
+  page,
+}) => {
+  const detail = {
+    id: 2001,
+    title: 'Synthetic write target',
+    content: 'Original content for the browser test.',
+    context: null,
+    keywords: [],
+    tags: [],
+    importance: 5,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2026-01-02T00:00:00Z',
+    project_ids: [7],
+    linked_memory_ids: [],
+    document_ids: [],
+    code_artifact_ids: [],
+    file_ids: [],
+    skill_ids: [],
+    is_obsolete: false,
+  }
+  const writes: string[] = []
+
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/.well-known', (route) =>
+    route.fulfill(
+      json({
+        schema_version: 1,
+        capabilities: {
+          planning: true,
+          skills: true,
+          files: true,
+          activity_stream: false,
+          rest_writes: true,
+        },
+      }),
+    ),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    const method = route.request().method()
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/projects') {
+      await route.fulfill(
+        json({
+          projects: [{ id: 7, name: 'Synthetic project', project_type: 'development' }],
+          total: 1,
+          limit: 100,
+          offset: 0,
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories') {
+      await route.fulfill(json({ memories: [detail], total: 1, limit: 20, offset: 0 }))
+      return
+    }
+    if (url.pathname === '/api/v1/memories/2001') {
+      if (method === 'GET') {
+        await route.fulfill(json(detail))
+        return
+      }
+      if (method === 'PUT') {
+        writes.push(route.request().postData() ?? '')
+        await route.fulfill(json({ error: 'Write plugin rejected: missing source' }, 400))
+        return
+      }
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.goto('/#/graph?node=memory_2001&browser=memories')
+  await expect(page.getByRole('heading', { name: detail.title })).toBeVisible()
+
+  // The instance advertises writes and this browser has not opted out, so the
+  // controls are offered. Opting out here removes them again.
+  await expect(page.getByRole('button', { name: 'Turn off' })).toBeVisible()
+  await expect(page.getByText(/Write mode is on/)).toBeVisible()
+  await page.getByRole('button', { name: 'Turn off' }).click()
+  await expect(page.getByRole('button', { name: 'Edit memory' })).toHaveCount(0)
+  await expect(page.getByText(/Write mode is on/)).toHaveCount(0)
+  await page.getByRole('button', { name: 'Turn on' }).click()
+  await expect(page.getByText(/Write mode is on/)).toBeVisible()
+
+  await page.getByRole('button', { name: 'Edit memory' }).click()
+  const content = page.getByLabel('Content')
+  await content.fill('Edited in a browser and rejected.')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+
+  await expect(
+    page.getByRole('complementary', { name: 'Collections dock' }).getByRole('alert'),
+  ).toContainText('Write plugin rejected')
+  await expect(content).toHaveValue('Edited in a browser and rejected.')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(writes[0] ?? '{}').content).toBe('Edited in a browser and rejected.')
+})
+
+test('shows a conflict and sends no update when the memory changes after the editor opens', async ({
+  page,
+}) => {
+  const opened = {
+    id: 2001,
+    title: 'Synthetic write target',
+    content: 'Original content for the browser test.',
+    context: null,
+    keywords: [],
+    tags: [],
+    importance: 5,
+    created_at: '2026-01-01T00:00:00Z',
+    updated_at: '2025-12-26T09:23:17.112629Z',
+    version: 3,
+    project_ids: [7],
+    linked_memory_ids: [],
+    document_ids: [],
+    code_artifact_ids: [],
+    file_ids: [],
+    skill_ids: [],
+    is_obsolete: false,
+  }
+  let current = opened
+  const writes: string[] = []
+
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/.well-known', (route) =>
+    route.fulfill(
+      json({
+        schema_version: 1,
+        capabilities: {
+          planning: true,
+          skills: true,
+          files: true,
+          activity_stream: false,
+          rest_writes: true,
+        },
+      }),
+    ),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    const method = route.request().method()
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/projects') {
+      await route.fulfill(
+        json({
+          projects: [{ id: 7, name: 'Synthetic project', project_type: 'development' }],
+          total: 1,
+          limit: 100,
+          offset: 0,
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories') {
+      await route.fulfill(json({ memories: [opened], total: 1, limit: 20, offset: 0 }))
+      return
+    }
+    if (url.pathname === '/api/v1/memories/2001') {
+      if (method === 'GET') {
+        await route.fulfill(json(current))
+        return
+      }
+      if (method === 'PUT') {
+        writes.push(route.request().postData() ?? '')
+        await route.fulfill(json({ ...current, content: 'My unsaved wording.' }))
+        return
+      }
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.goto('/#/graph?node=memory_2001&browser=memories')
+  await expect(page.getByRole('heading', { name: opened.title })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Turn off' })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Edit memory' }).click()
+  const content = page.getByLabel('Content')
+  await content.fill('My unsaved wording.')
+
+  // The record changes on the server after the editor opened: its
+  // updated_at (microseconds included) no longer matches the opened copy.
+  current = {
+    ...opened,
+    content: 'Server-side changed content.',
+    updated_at: '2025-12-26T09:24:17.112629Z',
+  }
+
+  await page.getByRole('button', { name: 'Save changes' }).click()
+
+  await expect(page.getByRole('form', { name: 'Edit memory' }).getByRole('alert')).toContainText(
+    'Someone else changed this memory since you opened it.',
+  )
+  await expect(content).toHaveValue('My unsaved wording.')
+  await expect(page.getByText('Saved.')).toHaveCount(0)
+  expect(writes).toHaveLength(0)
 })

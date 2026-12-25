@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getCodeArtifact, listCodeArtifacts } from '../api/client'
+import { CodeCreateForm, CodeDelete, CodeEditor } from '../components/CodeWrite'
 import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
@@ -7,13 +8,28 @@ import { PaginationBar } from '../components/PaginationBar'
 import { ProjectSelect } from '../components/ProjectSelect'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
-import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
+import {
+  collectResourcePages,
+  RESOURCE_PAGE_SIZE,
+  resourceOffset,
+  resourceTotalPages,
+} from '../lib/resourcePages'
 import type { CodeRoute } from '../router'
 import { codeHref, navigate } from '../router'
+import type { RecordCreatedHandler } from './graph/state'
 
-function CodeDetail({ artifactId }: { artifactId: number }) {
+function CodeDetail({
+  artifactId,
+  writesAdvertised,
+}: {
+  artifactId: number
+  writesAdvertised: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
   const detail = useApiData(`code-${artifactId}`, (signal) => getCodeArtifact(artifactId, signal))
+  const [savedNotice, setSavedNotice] = useState<{ id: number } | null>(null)
   if (detail.state.status === 'loading')
     return <p className="p-4 text-[12px] text-muted">Loading code…</p>
   if (detail.state.status === 'error') {
@@ -58,18 +74,77 @@ function CodeDetail({ artifactId }: { artifactId: number }) {
         <DetailField label="Created">{formatDate(artifact.created_at)}</DetailField>
         <DetailField label="Updated">{formatDate(artifact.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          {savedNotice !== null && savedNotice.id === artifact.id && (
+            <p className="text-[11px] text-teal-ink" role="status">
+              Saved.
+            </p>
+          )}
+          <CodeEditor
+            artifact={artifact}
+            onSaved={(updated) => {
+              setSavedNotice({ id: updated.id })
+              detail.retry()
+            }}
+            onEdited={() => setSavedNotice(null)}
+            onWriteRefused={() => undefined}
+          />
+          <CodeDelete
+            artifact={artifact}
+            onDeleted={() => navigate(codeHref({}))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
     </div>
   )
 }
 
-export default function CodeScreen({ route }: { route: CodeRoute }) {
+export default function CodeScreen({
+  route,
+  writesAdvertised = false,
+  onRecordCreated,
+  listOnly = false,
+}: {
+  route: CodeRoute
+  writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
+  listOnly?: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const [languageInput, setLanguageInput] = useState(route.language ?? '')
+  const [searchInput, setSearchInput] = useState(route.q ?? '')
+  useEffect(() => setSearchInput(route.q ?? ''), [route.q])
   useEffect(() => setLanguageInput(route.language ?? ''), [route.language])
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
   const list = useApiData(
-    `code-list-${route.page}-${route.projectId ?? ''}-${route.language ?? ''}`,
-    (signal) =>
-      listCodeArtifacts(
+    `code-list-${route.page}-${route.projectId ?? ''}-${route.language ?? ''}-${route.q ?? ''}`,
+    async (signal) => {
+      if (route.q) {
+        const all = await collectResourcePages(async (limit, pageOffset, pageSignal) => {
+          const page = await listCodeArtifacts(
+            { projectId: route.projectId, language: route.language, limit, offset: pageOffset },
+            pageSignal,
+          )
+          return {
+            items: page.code_artifacts,
+            total: page.total,
+            limit: page.limit,
+            offset: page.offset,
+          }
+        }, signal)
+        const needle = route.q.toLowerCase()
+        const filtered = all.items.filter((a) => a.title.toLowerCase().includes(needle))
+        return {
+          code_artifacts: filtered.slice(offset, offset + RESOURCE_PAGE_SIZE),
+          total: filtered.length,
+          limit: RESOURCE_PAGE_SIZE,
+          offset,
+        }
+      }
+      return listCodeArtifacts(
         {
           projectId: route.projectId,
           language: route.language,
@@ -77,18 +152,24 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
           offset,
         },
         signal,
-      ),
+      )
+    },
   )
   const artifacts = list.state.status === 'ready' ? list.state.data.code_artifacts : []
   const total = list.state.status === 'ready' ? list.state.data.total : 0
   const totalPages = resourceTotalPages(total, RESOURCE_PAGE_SIZE)
 
-  function update(params: { projectId?: number | null; language?: string | null }) {
+  function update(params: {
+    projectId?: number | null
+    language?: string | null
+    q?: string | null
+  }) {
     navigate(
       codeHref({
         artifactId: route.artifactId,
         projectId: route.projectId,
         language: route.language,
+        q: route.q,
         ...params,
       }),
     )
@@ -96,6 +177,7 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
 
   return (
     <ResourceLayout
+      listOnly={listOnly}
       listTitle="Code artifacts"
       listSummary={
         list.state.status === 'ready' ? (
@@ -108,9 +190,30 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
         page: route.page,
         projectId: route.projectId,
         language: route.language,
+        q: route.q,
       })}
       list={
         <>
+          {writeMode && (
+            <div className="border-b border-line px-3 py-2.5">
+              {showCreate ? (
+                <CodeCreateForm
+                  onCreated={(result) => {
+                    if (onRecordCreated) {
+                      onRecordCreated('code_artifact', result.id, result.title)
+                    } else {
+                      navigate(codeHref({ artifactId: result.id }))
+                    }
+                  }}
+                  onWriteRefused={() => undefined}
+                />
+              ) : (
+                <button type="button" className="btn-secondary" onClick={() => setShowCreate(true)}>
+                  New code artifact
+                </button>
+              )}
+            </div>
+          )}
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
             <ProjectSelect
               value={route.projectId}
@@ -138,6 +241,28 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
                 Apply
               </button>
             </form>
+            <form
+              className="flex min-w-0 items-center gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault()
+                update({ q: searchInput.trim() || null })
+              }}
+            >
+              <label htmlFor="code-search" className="sr-only">
+                Search code artifacts by title
+              </label>
+              <input
+                id="code-search"
+                aria-label="Search code artifacts by title"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder="Search titles"
+                className="field max-w-[180px]"
+              />
+              <button type="submit" aria-label="Apply search" className="btn-compact">
+                Apply
+              </button>
+            </form>
           </div>
           {list.state.status === 'loading' && (
             <p className="p-4 text-[12px] text-muted">Loading code artifacts…</p>
@@ -159,11 +284,13 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
                 firstHref={codeHref({
                   projectId: route.projectId,
                   language: route.language,
+                  q: route.q,
                 })}
                 lastHref={codeHref({
                   page: totalPages,
                   projectId: route.projectId,
                   language: route.language,
+                  q: route.q,
                 })}
               />
             ) : (
@@ -181,6 +308,7 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
                       page: route.page,
                       projectId: route.projectId,
                       language: route.language,
+                      q: route.q,
                     })}
                     data-resource-id={artifact.id}
                     aria-current={route.artifactId === artifact.id ? 'true' : undefined}
@@ -214,6 +342,7 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
                   page,
                   projectId: route.projectId,
                   language: route.language,
+                  q: route.q,
                 })
               }
             />
@@ -222,7 +351,7 @@ export default function CodeScreen({ route }: { route: CodeRoute }) {
       }
       detail={
         route.artifactId !== null ? (
-          <CodeDetail artifactId={route.artifactId} />
+          <CodeDetail artifactId={route.artifactId} writesAdvertised={writesAdvertised} />
         ) : (
           <div className="p-4">
             <p className="text-[13px] font-medium text-ink">Select a code artifact</p>

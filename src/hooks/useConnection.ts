@@ -9,7 +9,7 @@ import {
 
 export type ConnectionState =
   | { status: 'checking' }
-  | { status: 'online'; auth: 'disabled' | 'unknown' }
+  | { status: 'online'; auth: 'disabled' | 'unknown'; forgetfulVersion: string | null }
   | { status: 'auth-required' }
   | { status: 'access-blocked'; reason: 'authentication' | 'access' }
   | { status: 'offline' }
@@ -58,9 +58,15 @@ export function useConnection(): ConnectionState {
         return
       }
 
+      const forgetfulVersion =
+        healthResult.status === 'fulfilled' && typeof healthResult.value.version === 'string'
+          ? healthResult.value.version
+          : null
+
       setState({
         status: 'online',
         auth: authResult.status === 'fulfilled' ? 'disabled' : 'unknown',
+        forgetfulVersion,
       })
     }
 

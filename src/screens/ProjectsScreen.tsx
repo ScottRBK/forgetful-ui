@@ -4,15 +4,30 @@ import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { OutOfRangePanel } from '../components/OutOfRangePanel'
 import { PaginationBar } from '../components/PaginationBar'
+import { ProjectCreateForm, ProjectDelete, ProjectEditor } from '../components/ProjectWrite'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
+import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
-import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
+import {
+  collectResourcePages,
+  RESOURCE_PAGE_SIZE,
+  resourceOffset,
+  resourceTotalPages,
+} from '../lib/resourcePages'
 import type { ProjectsRoute } from '../router'
 import { memoriesHref, navigate, projectsHref } from '../router'
+import type { RecordCreatedHandler } from './graph/state'
 
-function ProjectDetail({ projectId }: { projectId: number }) {
+function ProjectDetail({
+  projectId,
+  writesAdvertised = false,
+}: {
+  projectId: number
+  writesAdvertised?: boolean
+}) {
   const detail = useApiData(`project-${projectId}`, (signal) => getProject(projectId, signal))
+  const writeMode = useWriteMode(writesAdvertised)
   if (detail.state.status === 'loading') {
     return <div className="p-4 text-[12px] text-muted">Loading project…</div>
   }
@@ -57,6 +72,20 @@ function ProjectDetail({ projectId }: { projectId: number }) {
         <DetailField label="Created">{formatDate(project.created_at)}</DetailField>
         <DetailField label="Updated">{formatDate(project.updated_at)}</DetailField>
       </dl>
+      {writeMode && (
+        <div className="mt-4 space-y-3">
+          <ProjectEditor
+            project={project}
+            onSaved={detail.retry}
+            onWriteRefused={() => undefined}
+          />
+          <ProjectDelete
+            project={project}
+            onDeleted={() => navigate(projectsHref({}))}
+            onWriteRefused={() => undefined}
+          />
+        </div>
+      )}
       <a href={memoriesHref({ projectId: projectId, page: 1 })} className="btn-secondary mt-4">
         View project memories
       </a>
@@ -67,15 +96,49 @@ function ProjectDetail({ projectId }: { projectId: number }) {
   )
 }
 
-export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
+export default function ProjectsScreen({
+  route,
+  writesAdvertised = false,
+  onRecordCreated,
+  listOnly = false,
+}: {
+  route: ProjectsRoute
+  writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
+  listOnly?: boolean
+}) {
+  const writeMode = useWriteMode(writesAdvertised)
+  const [showCreate, setShowCreate] = useState(false)
   const [repoInput, setRepoInput] = useState(route.repoName ?? '')
   useEffect(() => setRepoInput(route.repoName ?? ''), [route.repoName])
+  const [searchInput, setSearchInput] = useState(route.q ?? '')
+  useEffect(() => setSearchInput(route.q ?? ''), [route.q])
 
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
   const list = useApiData(
-    `projects-${route.page}-${route.status ?? ''}-${route.repoName ?? ''}`,
-    (signal) =>
-      listProjects(
+    `projects-${route.page}-${route.status ?? ''}-${route.repoName ?? ''}-${route.q ?? ''}`,
+    async (signal) => {
+      if (route.q) {
+        // The server has no project name search: collect every page
+        // (status/repo filters still apply server-side) and substring
+        // filter by name client-side, with honest filtered totals.
+        const all = await collectResourcePages(async (limit, pageOffset, pageSignal) => {
+          const page = await listProjects(
+            { status: route.status, repoName: route.repoName, limit, offset: pageOffset },
+            pageSignal,
+          )
+          return { items: page.projects, total: page.total, limit: page.limit, offset: page.offset }
+        }, signal)
+        const needle = route.q.toLowerCase()
+        const filtered = all.items.filter((pr) => pr.name.toLowerCase().includes(needle))
+        return {
+          projects: filtered.slice(offset, offset + RESOURCE_PAGE_SIZE),
+          total: filtered.length,
+          limit: RESOURCE_PAGE_SIZE,
+          offset,
+        }
+      }
+      return listProjects(
         {
           status: route.status,
           repoName: route.repoName,
@@ -83,24 +146,31 @@ export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
           offset,
         },
         signal,
-      ),
+      )
+    },
   )
   const projects = list.state.status === 'ready' ? list.state.data.projects : []
   const total = list.state.status === 'ready' ? list.state.data.total : 0
   const totalPages = resourceTotalPages(total, RESOURCE_PAGE_SIZE)
 
-  function updateRoute(params: { status?: string | null; repoName?: string | null }) {
+  function updateRoute(params: {
+    status?: string | null
+    repoName?: string | null
+    q?: string | null
+  }) {
     navigate(
       projectsHref({
         projectId: route.projectId,
         status: params.status === undefined ? route.status : params.status,
         repoName: params.repoName === undefined ? route.repoName : params.repoName,
+        q: params.q === undefined ? route.q : params.q,
       }),
     )
   }
 
   return (
     <ResourceLayout
+      listOnly={listOnly}
       listTitle="Projects"
       listSummary={
         list.state.status === 'ready' ? (
@@ -109,7 +179,12 @@ export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
       }
       detailTitle="Project detail"
       selectedId={route.projectId}
-      backHref={projectsHref({ page: route.page, status: route.status, repoName: route.repoName })}
+      backHref={projectsHref({
+        page: route.page,
+        status: route.status,
+        repoName: route.repoName,
+        q: route.q,
+      })}
       list={
         <>
           <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
@@ -150,7 +225,46 @@ export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
                 Apply
               </button>
             </form>
+            <form
+              className="flex min-w-0 items-center gap-1.5"
+              onSubmit={(event) => {
+                event.preventDefault()
+                updateRoute({ q: searchInput.trim() || null })
+              }}
+            >
+              <label htmlFor="project-search" className="sr-only">
+                Search projects by name
+              </label>
+              <input
+                id="project-search"
+                aria-label="Search projects by name"
+                value={searchInput}
+                onChange={(event) => setSearchInput(event.target.value)}
+                placeholder="Search titles"
+                className="field max-w-[180px]"
+              />
+              <button type="submit" aria-label="Apply search" className="btn-compact">
+                Apply
+              </button>
+            </form>
+            {writeMode && !showCreate && (
+              <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
+                New project
+              </button>
+            )}
           </div>
+          {writeMode && showCreate && (
+            <div className="border-b border-line p-3">
+              <ProjectCreateForm
+                onCreated={(result) => {
+                  setShowCreate(false)
+                  list.retry()
+                  onRecordCreated?.('project', result.id)
+                }}
+                onWriteRefused={() => undefined}
+              />
+            </div>
+          )}
           {list.state.status === 'loading' && (
             <div className="p-4 text-[12px] text-muted">Loading projects…</div>
           )}
@@ -168,11 +282,16 @@ export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
                 page={route.page}
                 totalPages={totalPages}
                 itemName="projects"
-                firstHref={projectsHref({ status: route.status, repoName: route.repoName })}
+                firstHref={projectsHref({
+                  status: route.status,
+                  repoName: route.repoName,
+                  q: route.q,
+                })}
                 lastHref={projectsHref({
                   page: totalPages,
                   status: route.status,
                   repoName: route.repoName,
+                  q: route.q,
                 })}
               />
             ) : (
@@ -190,6 +309,7 @@ export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
                       page: route.page,
                       status: route.status,
                       repoName: route.repoName,
+                      q: route.q,
                     })}
                     data-resource-id={project.id}
                     className="flex items-center gap-3 px-4 py-2.5 hover:bg-canvas/70
@@ -229,6 +349,7 @@ export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
                   page,
                   status: route.status,
                   repoName: route.repoName,
+                  q: route.q,
                 })
               }
             />
@@ -237,7 +358,7 @@ export default function ProjectsScreen({ route }: { route: ProjectsRoute }) {
       }
       detail={
         route.projectId !== null ? (
-          <ProjectDetail projectId={route.projectId} />
+          <ProjectDetail projectId={route.projectId} writesAdvertised={writesAdvertised} />
         ) : (
           <div className="p-4">
             <p className="text-[13px] font-medium text-ink">Select a project</p>

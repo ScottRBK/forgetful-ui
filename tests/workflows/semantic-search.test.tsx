@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../../src/App'
@@ -117,7 +117,7 @@ describe('Semantic memory search screen', () => {
     expect(screen.getAllByRole('link', { name: 'Synthetic beta memory' })).toHaveLength(1)
     expect(screen.getByRole('link', { name: 'Synthetic linked memory' })).toHaveAttribute(
       'href',
-      expect.stringContaining('#/memories/204'),
+      expect.stringContaining('node=memory_204'),
     )
     expect(screen.getByText(/Semantic results ordered by relevance score/)).toBeInTheDocument()
     // Fewer than the requested 10 results came back, so no limit notice.
@@ -222,7 +222,11 @@ describe('Semantic memory search screen', () => {
   })
 
   it('falls back to substring search when the server refuses semantic search', async () => {
-    window.history.replaceState(null, '', '/#/memories/301?q=teal+notes&mode=semantic')
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?node=memory_301&browser=memories&q=teal+notes&mode=semantic',
+    )
     const lengthBefore = window.history.length
     const fetcher = installFetchStub([
       ...connectionRoutes,
@@ -253,6 +257,10 @@ describe('Semantic memory search screen', () => {
     ])
 
     render(<App />)
+    // The deep-linked memory opens in the detail surface; closing it
+    // restores the memories browser, where the refused semantic
+    // search falls back to substring (mode dropped from the address).
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Back to Memories' }))
     expect(
       await screen.findByRole('link', { name: 'Synthetic substring fallback result' }),
     ).toBeInTheDocument()
@@ -261,7 +269,7 @@ describe('Semantic memory search screen', () => {
     // the open memory stays open, and the entry was replaced, not pushed, so
     // Back cannot return to the refused semantic URL.
     await waitFor(() => {
-      expect(window.location.hash).toBe('#/memories/301?q=teal+notes')
+      expect(window.location.hash).toBe('#/graph?node=memory_301&q=teal+notes&browser=memories')
     })
     expect(window.history.length).toBe(lengthBefore)
     expect(screen.getByLabelText('Search mode')).toHaveValue('substring')
@@ -347,7 +355,9 @@ describe('Semantic memory search screen', () => {
 
     expect(await screen.findByRole('link', { name: 'Synthetic semantic hit' })).toBeInTheDocument()
     await waitFor(() => {
-      expect(window.location.hash).toBe('#/memories?q=meaningful+things&mode=semantic')
+      expect(window.location.hash).toBe(
+        '#/graph?q=meaningful+things&mode=semantic&browser=memories',
+      )
     })
     const searchesBeforeReload = searchRequests(fetcher).length
     expect(searchesBeforeReload).toBeGreaterThanOrEqual(1)
@@ -370,7 +380,7 @@ describe('Semantic memory search screen', () => {
   })
 
   it('does not fall back when a 400 names a different field', async () => {
-    window.history.replaceState(null, '', '/#/memories?q=teal+notes&mode=semantic')
+    window.history.replaceState(null, '', '/#/graph?browser=memories&q=teal+notes&mode=semantic')
     const fetcher = installFetchStub([
       ...connectionRoutes,
       {
@@ -393,7 +403,7 @@ describe('Semantic memory search screen', () => {
 
     render(<App />)
     expect(await screen.findByText('Could not load memories')).toBeInTheDocument()
-    expect(window.location.hash).toBe('#/memories?q=teal+notes&mode=semantic')
+    expect(window.location.hash).toBe('#/graph?browser=memories&q=teal+notes&mode=semantic')
     expect(listRequests(fetcher)).toEqual([])
   })
 
@@ -468,7 +478,12 @@ describe('Semantic memory search screen', () => {
   it('leaves semantic mode when the project filter changes', async () => {
     const fetcher = await renderSemantic()
     const user = userEvent.setup()
-    await user.selectOptions(screen.getByLabelText('Project filter'), '7')
+    await user.selectOptions(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).getByLabelText(
+        'Project filter',
+      ),
+      '7',
+    )
     expect(await screen.findByRole('link', { name: 'Synthetic substring hit' })).toBeInTheDocument()
     await waitFor(() => {
       expect(window.location.hash).toContain('project=7')
