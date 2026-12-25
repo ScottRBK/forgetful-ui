@@ -5,6 +5,7 @@ import ForceGraph2D from 'react-force-graph-2d'
 import type { GraphNodeRecord, SubgraphEdge } from '../api/types'
 import { edgeGroupStyleFor, edgeRelationshipSubtype, scaledDash } from '../lib/graphEdges'
 import { nodeColorFor } from '../lib/graphStyle'
+import type { GraphLoadMode } from '../router'
 import {
   boundsExceedView,
   computeLayoutPositions,
@@ -40,6 +41,7 @@ interface GraphCanvasProps {
    * Snapshot-restore resumes after the load lands.
    */
   loading?: boolean
+  loadMode?: GraphLoadMode
 }
 
 const HIGHLIGHT = '#f6d7d6'
@@ -127,6 +129,7 @@ export default function GraphCanvas({
   onSkippedEdges,
   theme = 'dark',
   loading = false,
+  loadMode,
 }: GraphCanvasProps) {
   const dark = theme !== 'light'
   const highlight = dark ? HIGHLIGHT : '#9d2c3d'
@@ -335,6 +338,21 @@ export default function GraphCanvas({
       }
     })()
   }
+  // Glide the camera to frame the current bounds (zoom and
+  // centre over a long transition). Used by the widen-only path
+  // (zoom out only when bounds spill) and by sequential loading,
+  // which reframes after every page so growth stays framed.
+  const glideToFitBounds = (graph: ForceGraphMethods<GraphNode, GraphLink>): void => {
+    const bounds = graphBounds(storeRef.current.nodes)
+    if (bounds === null || size.width === 0 || size.height === 0) return
+    try {
+      const fitK = fitZoomForBounds(bounds, size.width, size.height, 72)
+      graph.zoom(fitK, 600)
+      graph.centerAt((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, 600)
+    } catch {
+      // Camera not ready (canvas unsized): the next batch retries.
+    }
+  }
   // Incremental fit: when the placed bounds spill outside the
   // view, glide the camera (zoom out only, centre easing toward
   // the bounds centre over a long transition) so growth reads as
@@ -402,7 +420,7 @@ export default function GraphCanvas({
       for (const link of store.links) {
         const source = endpointId(link.source)
         const target = endpointId(link.target)
-        if (source && target && target.startsWith('project_')) projectOf.set(source, target)
+        if (source && target?.startsWith('project_')) projectOf.set(source, target)
       }
       projectOfRef.current = projectOf
       if (arrivedIds.length > 0) scheduleRefine(arrivedIds)
@@ -449,7 +467,13 @@ export default function GraphCanvas({
           if (!centerId) autoFitPending.current = false
           graph.zoomToFit(250, 72)
         } else if (!userInteractedRef.current) {
-          widenIfBoundsExceedView(graph)
+          // Sequential pages land one at a time: reframe smoothly
+          // after every page (and again at load completion via the
+          // settled refit) instead of only widening once the
+          // bounds spill past the view. Compact and parallel loads
+          // keep the widen-only behaviour.
+          if (loadMode === 'sequential') glideToFitBounds(graph)
+          else widenIfBoundsExceedView(graph)
         }
       }
       return
