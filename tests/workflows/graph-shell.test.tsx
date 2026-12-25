@@ -998,13 +998,71 @@ describe('activity fit', () => {
 })
 
 describe('bare browserId resolution', () => {
-  it('never resolves a bare id to a session; it says so and names the collections', async () => {
-    window.history.replaceState(null, '', '/#/graph?browserId=133&types=memory,plan')
-    installFetchStub(shellRoutes(false, true))
+  it('rewrites a unique bare id to its canonical collection in the url', async () => {
+    window.history.replaceState(null, '', '/#/graph?browserId=1')
+    installFetchStub(shellRoutes(false, false, true))
     render(<App />)
-    expect(await screen.findByText(/could belong to/)).toBeInTheDocument()
+    await waitFor(() => expect(window.location.hash).toContain('browser=memories'))
+    expect(window.location.hash).toContain('browserId=1')
+  })
+
+  it('shows a neutral resolving state for a bare id, never a wrong-type surface', async () => {
+    window.history.replaceState(null, '', '/#/graph?browserId=424242')
+    installFetchStub([
+      {
+        match: '/api/v1/graph',
+        handler: () =>
+          jsonResponse({
+            nodes: [],
+            edges: [],
+            meta: {
+              memory_count: 0,
+              total_memory_count: 0,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          }),
+      },
+      {
+        match: '/api/v1/memories/424242',
+        handler: () => new Promise(() => {}),
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    expect(await screen.findByText(/Resolving record/)).toBeInTheDocument()
+    expect(screen.queryByText(/Wrong record type/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Select a record to see its detail/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/Select a record to see its node detail/)).not.toBeInTheDocument()
+  })
+
+  it('never resolves a bare id to a session; it probes every collection instead', async () => {
+    window.history.replaceState(null, '', '/#/graph?browserId=133&types=memory,plan')
+    installFetchStub([
+      {
+        match: '/api/v1/memories/133',
+        handler: () => jsonResponse({ error: 'Memory not found' }, 404),
+      },
+      ...shellRoutes(false, true),
+    ])
+    render(<App />)
+    expect(
+      await screen.findByText(/No record with id 133 exists in any collection/),
+    ).toBeInTheDocument()
     expect(screen.queryByText(/Session not found/)).not.toBeInTheDocument()
     expect(screen.queryByText(/SESSION DETAIL/i)).not.toBeInTheDocument()
+    expect(window.location.hash).toContain('browserId=133')
+    expect(window.location.hash).not.toContain('browser=')
   })
 
   it('resolves a bare id only when exactly one record in the view carries it', async () => {
@@ -1031,6 +1089,20 @@ describe('bare browserId resolution', () => {
 
 describe('ambiguous and missing addressed records', () => {
   const ambiguousRoutes = () => [
+    {
+      match: '/api/v1/memories/133',
+      handler: () =>
+        jsonResponse({
+          id: 133,
+          title: 'Ambiguous memory',
+          content: 'c',
+          context: 'c',
+          importance: 5,
+          keywords: [],
+          tags: [],
+          project_id: 7,
+        }),
+    },
     {
       match: '/api/v1/graph',
       handler: () => {

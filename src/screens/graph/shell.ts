@@ -1,11 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { getSubgraph } from '../../api/client'
+import {
+  getCodeArtifact,
+  getDocument,
+  getEntity,
+  getFile,
+  getMemory,
+  getPlan,
+  getProject,
+  getSkill,
+  getSubgraph,
+  getTask,
+} from '../../api/client'
 import type { GraphNodeRecord, GraphNodeType } from '../../api/types'
 import type { CapabilityState } from '../../hooks/useCapabilities'
 import { featureState } from '../../hooks/useCapabilities'
 import { asNumber, nodeNumber } from '../../lib/format'
 import { nodeTypeLabel, parseGraphNodeId } from '../../lib/graphStyle'
-import { type GraphRoute, graphRouteHref, navigate, pushNavigate } from '../../router'
+import {
+  type GraphRoute,
+  graphRouteHref,
+  navigate,
+  pushNavigate,
+  replaceNavigate,
+} from '../../router'
+import { typeDisabledByCapability } from './clusters'
 import type { BrowserCollection } from './columns'
 import { browserCollectionFromParam, browserTypeForNodeType } from './columns'
 import type { useMergedGraph } from './patching'
@@ -245,15 +263,25 @@ const NODE_TYPE_PREFIXES: Record<string, GraphNodeType> = {
  * without one it is inferred from the current view, and ambiguity
  * or absence is reported rather than silently falling back.
  */
+export interface BareIdHit {
+  type: GraphNodeType
+  id: number
+  label: string
+  planId?: number
+}
+
 export function resolveUrlDetail(
   route: GraphRoute,
   mergedNodes: GraphNodeRecord[],
   planContextTask?: { planId: number; taskId: number } | null,
   capabilitiesReady = true,
+  bareHits: BareIdHit[] | null = null,
 ): {
   nodeId: string | null
   mismatch: string | null
-  candidates?: { type: GraphNodeType; id: number; label: string }[] | null
+  candidates?: (BareIdHit & { planId?: number })[] | null
+  pending?: boolean
+  canonical?: { browser: string; id: number; planId?: number } | null
 } {
   const raw = route.browserIdRaw
   if (raw === null) return { nodeId: null, mismatch: null }
@@ -344,29 +372,140 @@ export function resolveUrlDetail(
     return { nodeId: `plan_${numeric}`, mismatch: null }
   }
   if (expected !== null) return { nodeId: `${expected}_${numeric}`, mismatch: null }
-  // Bare-id inference is only sound once every collection's
-  // availability is known; before that the view is partial and a
-  // unique-looking hit may be a guess.
-  if (!capabilitiesReady) return { nodeId: null, mismatch: null }
-  const hits = mergedNodes.filter((node) => node.id.endsWith(`_${numeric}`))
-  const types = [...new Set(hits.map((node) => node.type))]
-  if (types.length === 1) return { nodeId: `${types[0]}_${numeric}`, mismatch: null }
-  if (types.length > 1) {
+  // A bare id (no browser type) is resolved against every
+  // collection on the server, never against the currently
+  // enabled view types: the view may simply not include the
+  // collection the id belongs to, and guessing from it picks
+  // the wrong record. Until discovery settles and the probe
+  // lands the resolution is pending — callers render a neutral
+  // loading state, never a mismatch or a placeholder detail.
+  if (!capabilitiesReady || bareHits === null) {
+    return { nodeId: null, mismatch: null, pending: true }
+  }
+  if (bareHits.length === 1) {
+    const hit = bareHits[0] as BareIdHit
     return {
-      nodeId: null,
+      nodeId: `${hit.type}_${hit.id}`,
       mismatch: null,
-      candidates: hits.map((node) => ({ type: node.type, id: numeric, label: node.label })),
+      canonical: {
+        browser: browserTypeForNodeType(hit.type),
+        id: hit.id,
+        ...(hit.planId !== undefined ? { planId: hit.planId } : {}),
+      },
     }
+  }
+  if (bareHits.length > 1) {
+    return { nodeId: null, mismatch: null, candidates: bareHits }
   }
   return {
     nodeId: null,
-    mismatch: `A bare record id (${numeric}) was addressed with no browser type; no record with that id is in the current view. It could belong to any collection (${Object.values(
-      COLLECTION_NODE_TYPES,
-    )
-      .filter((type) => type !== null && type !== 'session')
-      .map((type) => nodeTypeLabel(type as GraphNodeType).toLowerCase())
-      .join(', ')}); name the collection with the browser parameter.`,
+    mismatch: `No record with id ${numeric} exists in any collection.`,
   }
+}
+
+const bareProbeCache = new Map<string, BareIdHit[]>()
+
+/** Test hygiene: probe results are session state. */
+export function resetBareIdProbeCache(): void {
+  bareProbeCache.clear()
+}
+
+function bareRecordLabel(record: unknown, type: GraphNodeType, id: number): string {
+  if (record !== null && typeof record === 'object') {
+    const fields = record as Record<string, unknown>
+    for (const key of ['title', 'name', 'filename']) {
+      const value = fields[key]
+      if (typeof value === 'string' && value !== '') return value
+    }
+  }
+  return `${nodeTypeLabel(type)} #${id}`
+}
+
+const BARE_PROBE_FETCHERS: {
+  type: GraphNodeType
+  fetch: (id: number, signal: AbortSignal) => Promise<unknown>
+}[] = [
+  { type: 'memory', fetch: (id, signal) => getMemory(id, signal) },
+  { type: 'project', fetch: (id, signal) => getProject(id, signal) },
+  { type: 'entity', fetch: (id, signal) => getEntity(id, signal) },
+  { type: 'document', fetch: (id, signal) => getDocument(id, signal) },
+  { type: 'code_artifact', fetch: (id, signal) => getCodeArtifact(id, signal) },
+  { type: 'file', fetch: (id, signal) => getFile(id, signal) },
+  { type: 'skill', fetch: (id, signal) => getSkill(id, signal) },
+  { type: 'plan', fetch: (id, signal) => getPlan(id, signal) },
+  { type: 'task', fetch: (id, signal) => getTask(id, signal) },
+]
+
+/**
+ * Resolve a bare browserId (no collection named) by probing every
+ * capability-enabled collection for that id. Sessions are never
+ * probed: a bare id is never inferred to be a session.
+ */
+export function useBareBrowserIdProbe(
+  route: GraphRoute,
+  capabilities: CapabilityState,
+): { status: 'idle' | 'pending' | 'done'; hits: BareIdHit[] } {
+  const enabledTypes = useMemo(
+    () =>
+      BARE_PROBE_FETCHERS.filter(({ type }) => !typeDisabledByCapability(type, capabilities)).map(
+        ({ type }) => type,
+      ),
+    [capabilities],
+  )
+  const active = route.browser === null && route.focus === null && route.browserId !== null
+  const id = route.browserId
+  const cacheKey = active && id !== null ? `${id}:${enabledTypes.join(',')}` : null
+  const [state, setState] = useState<{ key: string; hits: BareIdHit[] } | null>(null)
+  const ready = capabilities.status === 'ready'
+  useEffect(() => {
+    if (!active || id === null || cacheKey === null || !ready) return
+    const cached = bareProbeCache.get(cacheKey)
+    if (cached !== undefined) {
+      setState({ key: cacheKey, hits: cached })
+      return
+    }
+    const controller = new AbortController()
+    let cancelled = false
+    void (async () => {
+      const fetchers = BARE_PROBE_FETCHERS.filter(({ type }) => enabledTypes.includes(type))
+      const results = await Promise.all(
+        fetchers.map(async ({ type, fetch }) => {
+          try {
+            const record = await fetch(id, controller.signal)
+            const planId =
+              type === 'task' &&
+              record !== null &&
+              typeof record === 'object' &&
+              typeof (record as { plan_id?: unknown }).plan_id === 'number'
+                ? (record as { plan_id: number }).plan_id
+                : undefined
+            return {
+              type,
+              id,
+              label: bareRecordLabel(record, type, id),
+              ...(planId !== undefined ? { planId } : {}),
+            } satisfies BareIdHit
+          } catch {
+            return null
+          }
+        }),
+      )
+      if (cancelled || controller.signal.aborted) return
+      const hits = results.filter((hit): hit is BareIdHit => hit !== null)
+      bareProbeCache.set(cacheKey, hits)
+      setState({ key: cacheKey, hits })
+    })()
+    return () => {
+      cancelled = true
+      controller.abort()
+    }
+  }, [active, cacheKey, enabledTypes, id, ready])
+  if (!active) return { status: 'idle', hits: [] }
+  if (!ready || cacheKey === null) return { status: 'pending', hits: [] }
+  const cached = bareProbeCache.get(cacheKey)
+  if (cached !== undefined) return { status: 'done', hits: cached }
+  if (state?.key === cacheKey) return { status: 'done', hits: state.hits }
+  return { status: 'pending', hits: [] }
 }
 
 /**
@@ -379,6 +518,7 @@ export function useUrlDetailSelection({
   mergedNodes,
   planContextTask,
   capabilitiesReady,
+  bareHits,
   setSelectedNodeId,
   clearSelection,
   setLeftView,
@@ -387,12 +527,20 @@ export function useUrlDetailSelection({
   mergedNodes: GraphNodeRecord[]
   planContextTask?: { planId: number; taskId: number } | null
   capabilitiesReady?: boolean
+  bareHits?: BareIdHit[] | null
   setSelectedNodeId: (id: string | null) => void
   clearSelection: () => void
   setLeftView: (view: 'browser' | 'detail') => void
 }) {
   const resolved = useMemo(
-    () => resolveUrlDetail(route, mergedNodes, planContextTask, capabilitiesReady ?? true),
+    () =>
+      resolveUrlDetail(
+        route,
+        mergedNodes,
+        planContextTask,
+        capabilitiesReady ?? true,
+        bareHits ?? null,
+      ),
     [
       route.browserIdRaw,
       route.browserId,
@@ -401,6 +549,7 @@ export function useUrlDetailSelection({
       mergedNodes,
       planContextTask,
       capabilitiesReady,
+      bareHits,
       route,
     ],
   )
@@ -419,6 +568,21 @@ export function useUrlDetailSelection({
       if (route.browser !== null && route.focus === null) setLeftView('browser')
     }
   }, [resolved.nodeId, route.browser, route.focus, setSelectedNodeId, clearSelection, setLeftView])
+  // A unique bare-id hit rewrites the address to its canonical
+  // collection (replace, so the untyped form leaves no history
+  // entry of its own).
+  const canonical = resolved.canonical
+  useEffect(() => {
+    if (canonical && route.browser === null) {
+      replaceNavigate(
+        graphRouteHref(route, {
+          browser: canonical.browser,
+          browserId: canonical.id,
+          ...(canonical.planId !== undefined ? { planAnchorId: canonical.planId } : {}),
+        }),
+      )
+    }
+  }, [canonical, route])
   return resolved
 }
 

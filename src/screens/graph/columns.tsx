@@ -135,6 +135,7 @@ export function LeftColumn({
   sessionDetailActive,
   urlMismatch,
   urlCandidates,
+  urlPending,
   urlDetailNodeId,
   route,
   capabilities,
@@ -169,7 +170,8 @@ export function LeftColumn({
   entitySummaries: Map<number, import('../../api/types').EntitySummary>
   sessionDetailActive: boolean
   urlMismatch?: string | null
-  urlCandidates?: { type: GraphNodeType; id: number; label: string }[] | null
+  urlCandidates?: { type: GraphNodeType; id: number; label: string; planId?: number }[] | null
+  urlPending?: boolean
   urlDetailNodeId?: string | null
   route: GraphRoute
   capabilities: CapabilityState
@@ -300,6 +302,7 @@ export function LeftColumn({
                           graphRouteHref(route, {
                             browser: browserTypeForNodeType(candidate.type),
                             browserId: candidate.id,
+                            planAnchorId: candidate.planId ?? null,
                           }),
                         )
                       }
@@ -315,6 +318,10 @@ export function LeftColumn({
             <div className="px-4 py-3 text-[12px] leading-relaxed text-ink-soft">
               <p className="font-semibold text-ink">Wrong record type</p>
               <p className="mt-1">{urlMismatch}</p>
+            </div>
+          ) : urlPending ? (
+            <div className="px-4 py-3 text-[12px] leading-relaxed text-ink-soft">
+              <p role="status">Resolving record…</p>
             </div>
           ) : sessionDetailActive && route.browserId !== null ? (
             <SessionDetail

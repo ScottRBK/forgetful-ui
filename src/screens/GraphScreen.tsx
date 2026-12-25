@@ -19,6 +19,7 @@ import { useFocusedGraph, useOverviewGraph } from './graph/data'
 import { ActivityStreamProvider, useMergedGraph, useNodeDetail } from './graph/patching'
 import {
   selectedPlanTaskFor,
+  useBareBrowserIdProbe,
   useBrowserSelect,
   useCanvasSelection,
   useCloseDetail,
@@ -258,11 +259,13 @@ function GraphShellOverview({
         },
   })
   mergeRef.current = merge
+  const bareProbe = useBareBrowserIdProbe(route, capabilities)
   const urlDetail = useUrlDetailSelection({
     route,
     mergedNodes: merge.mergedNodes,
     planContextTask,
     capabilitiesReady: capabilities.status === 'ready',
+    bareHits: bareProbe.status === 'done' ? bareProbe.hits : null,
     setSelectedNodeId,
     clearSelection,
     setLeftView,
@@ -305,6 +308,7 @@ function GraphShellOverview({
     sessionInspectorActive ||
     inspectorVisible ||
     urlDetail.mismatch !== null ||
+    urlDetail.pending === true ||
     (urlDetail.candidates?.length ?? 0) > 0
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
@@ -778,6 +782,7 @@ function GraphShellOverview({
             sessionDetailActive={sessionInspectorActive}
             urlMismatch={effectiveMismatch}
             urlCandidates={urlDetail.candidates ?? null}
+            urlPending={urlDetail.pending === true}
             urlDetailNodeId={urlDetail.nodeId}
             route={route}
             capabilities={capabilities}
