@@ -579,8 +579,14 @@ function GraphShellOverview({
       if (alreadyShowing) {
         pushNavigate(graphRouteHref(route, { browserId: null, browserIdRaw: null }))
       } else {
+        // While a neighbourhood is focussed, clicking another
+        // canvas node moves the focus to it: the address gains the
+        // new node= alongside browserId, and the new neighbourhood
+        // loads and frames. Browser-row selection is unchanged.
+        const refocus = route.focus !== null && id !== `${route.focus.type}_${route.focus.id}`
         pushNavigate(
           graphRouteHref(route, {
+            ...(refocus ? { focus: { type: parsed.type, id: parsed.id } } : {}),
             browser: browserTypeForNodeType(parsed.type),
             browserId: parsed.id,
             // A task selection carries its plan as the anchor, so a

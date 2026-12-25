@@ -415,7 +415,7 @@ describe('canvas-first shell (focused)', () => {
     expect(await screen.findByTestId('graph-canvas')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /Synthetic memory 102/ }))
     expect(await screen.findByRole('heading', { name: 'Synthetic memory 102' })).toBeInTheDocument()
-    expect(window.location.hash).toContain('node=memory_101')
+    expect(window.location.hash).toContain('node=memory_102')
   })
 
   it('edits a memory in the inspector without leaving the canvas', async () => {
@@ -1529,6 +1529,23 @@ describe('live updates switch, focus detail affordance and panel chrome', () => 
     installFetchStub(shellRoutes(false, false, true))
     render(<App />)
     expect(await screen.findByRole('button', { name: /Stream state: Paused/ })).toBeInTheDocument()
+  })
+
+  it('moves the focus when another node is picked while focussed', async () => {
+    window.history.replaceState(null, '', '/#/graph?node=memory_101')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (screen.queryByRole('region', { name: 'In this view' }) !== null) break
+      await user.click(await screen.findByRole('button', { name: 'Toggle in this view panel' }))
+    }
+    expect(await screen.findByRole('region', { name: 'In this view' })).toBeInTheDocument()
+    const neighbourRow = await screen.findByRole('button', { name: /Synthetic memory 102/ })
+    await user.click(neighbourRow)
+    await waitFor(() => expect(window.location.hash).toContain('node=memory_102'))
+    expect(window.location.hash).toContain('browserId=102')
+    expect(window.location.hash).not.toContain('node=memory_101&')
   })
 
   it('closes the in-view panel with the icon chrome and writes only the non-default inview state', async () => {
