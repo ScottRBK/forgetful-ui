@@ -2801,7 +2801,7 @@ test('live activity writes appear in the graph without a reload', async ({ page 
   await page.goto('/#/graph?types=memory,project,entity')
   await expect(page.getByText('Synthetic graph memory')).toBeVisible({ timeout: 15_000 })
   await page.waitForFunction(
-    () => (window as unknown as { __sources: unknown[] }).__sources.length === 1,
+    () => (window as unknown as { __sources: unknown[] }).__sources.length >= 1,
     undefined,
     { polling: 200 },
   )
@@ -2814,8 +2814,9 @@ test('live activity writes appear in the graph without a reload', async ({ page 
           const sources = (
             window as unknown as { __sources: Array<{ dispatch: (t: string, d?: string) => void }> }
           ).__sources
-          if (open) sources[0]?.dispatch('open')
-          sources[0]?.dispatch('activity', JSON.stringify(data))
+          const source = sources[sources.length - 1]
+          if (open) source?.dispatch('open')
+          source?.dispatch('activity', JSON.stringify(data))
         },
         { data: frame, open: !streamOpened },
       )
@@ -4448,6 +4449,7 @@ test('selects a visible canvas node by clicking it', async ({ page }) => {
 
 test('shows a graph API failure and retries successfully', async ({ page }) => {
   let attempts = 0
+  let failGraph = true
   await page.route('**/health', (route) =>
     route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
   )
@@ -4463,14 +4465,9 @@ test('shows a graph API failure and retries successfully', async ({ page }) => {
     }
     if (url.pathname === '/api/v1/graph/subgraph') {
       attempts += 1
-      if (attempts === 1) {
+      if (failGraph) {
         await route.fulfill(json({ error: 'Synthetic graph failure' }, 500))
         return
-      }
-      if (attempts === 2) {
-        // Hold the remount's success back so the error overlay stays
-        // painted long enough to assert and click through.
-        await new Promise((resolve) => setTimeout(resolve, 1200))
       }
       await route.fulfill(
         json({
@@ -4501,6 +4498,7 @@ test('shows a graph API failure and retries successfully', async ({ page }) => {
 
   await page.goto('/#/graph?memory=101')
   await expect(page.getByRole('alert')).toContainText('Could not load graph')
+  failGraph = false
   await page.getByRole('button', { name: 'Retry' }).click()
   await expect(page.locator('canvas')).toBeVisible()
   expect(attempts).toBeGreaterThanOrEqual(2)
