@@ -256,7 +256,6 @@ export function InViewStatus({
   onClearProjectFilter,
   onShowHiddenTypes,
   skippedEdges,
-  panelFilteredCount = 0,
   browseNotice = null,
 }: {
   isFocused: boolean
@@ -270,7 +269,6 @@ export function InViewStatus({
   onClearProjectFilter: () => void
   onShowHiddenTypes: () => void
   skippedEdges: number
-  panelFilteredCount?: number
   browseNotice?: string | null
 }) {
   return (
@@ -411,15 +409,6 @@ export function InViewStatus({
             <dt className="shrink-0 font-medium text-ink-soft">Outside this view</dt>
             <dd>
               {browseNotice} is not in the current view — clear a filter or widen scope to see it.
-            </dd>
-          </div>
-        )}
-        {panelFilteredCount > 0 && (
-          <div className="flex gap-1">
-            <dt className="shrink-0 font-medium text-ink-soft">Panel filter</dt>
-            <dd>
-              {panelFilteredCount} {panelFilteredCount === 1 ? 'node' : 'nodes'} hidden by the open
-              panel filter
             </dd>
           </div>
         )}

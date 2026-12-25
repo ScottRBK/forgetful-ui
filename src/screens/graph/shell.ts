@@ -27,7 +27,7 @@ import { typeDisabledByCapability } from './clusters'
 import type { BrowserCollection } from './columns'
 import { browserCollectionFromParam, browserTypeForNodeType } from './columns'
 import type { useMergedGraph } from './patching'
-import { type GraphLayoutState, panelFilteredNodes, readGraphPrefs, saveGraphPrefs } from './state'
+import { type GraphLayoutState, readGraphPrefs, saveGraphPrefs } from './state'
 
 export function useBrowserSelect({
   merge,
@@ -164,9 +164,9 @@ export function useBrowserSelect({
     )
   }
   // Create-reveal: fetch the new record's neighbourhood slice, honour
-  // the open panel's filter predicate and merged-graph scope, then
-  // select it in place (pan + detail). When a filter/scope hides it,
-  // say so via the notice instead of silently staying put.
+  // the merged-graph scope (browser list filters never hide a record
+  // from the graph), then select it in place (pan + detail). When
+  // scope hides it, say so via the notice instead of silently staying put.
   const handleRecordCreated = useCallback(
     async (type: GraphNodeType, id: number, label?: string) => {
       const nodeId = `${type}_${id}`
@@ -184,10 +184,6 @@ export function useBrowserSelect({
         const incoming = await getSubgraph({ nodeId, depth: 1, maxNodes: 25 })
         const node = incoming.nodes.find((candidate) => candidate.id === nodeId)
         const displayLabel = label ?? node?.label ?? `${nodeTypeLabel(type)} #${id}`
-        if (node && panelFilteredNodes(route, [node]).length === 0) {
-          setBrowseNotice(displayLabel)
-          return
-        }
         if (node && merge.addGraphNodes(incoming.nodes, incoming.edges, nodeId)) {
           revealCreated()
           return

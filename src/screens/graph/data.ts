@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ApiError, getGraphOverview, getSubgraph, isAbortError } from '../../api/client'
+import { ApiError, getSubgraph, isAbortError } from '../../api/client'
 import type {
   GraphNodeRecord,
   GraphNodeType,
-  GraphOverviewMeta,
   SubgraphEdge,
   SubgraphResponse,
 } from '../../api/types'
@@ -11,7 +10,6 @@ import type { CapabilityState } from '../../hooks/useCapabilities'
 import { type EdgeGroupId, edgeGroupFor, normalizeHiddenEdgeGroups } from '../../lib/graphEdges'
 import {
   GRAPH_NODE_TYPES,
-  isGraphNodeType,
   nodeFocusLabel,
   normalizeGraphNodeTypes,
   normalizeHiddenGraphNodeTypes,
@@ -27,18 +25,13 @@ import {
   errorMessage,
   formatGraphCount,
   type GraphState,
-  graphNumber,
   graphRouteHref,
-  MAX_NODES,
   maxNodesForBudget,
   nextGraphBudget,
-  OVERVIEW_PAGE_SIZE,
   type OverviewData,
   type OverviewProgress,
   type OverviewState,
-  panelFilteredNodes,
   scopeOverviewData,
-  truncatedCollectionsFromMeta,
   UNLIMITED_MAX_NODES,
 } from './state'
 
@@ -199,8 +192,7 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
     const hiddenTypes = new Set(route.hiddenNodeTypes)
     const visibleTypes = new Set(effectiveTypes)
     const hiddenGroups = new Set(route.hiddenEdgeGroups)
-    const panelNodes = panelFilteredNodes(route, scoped.nodes)
-    const nodes = panelNodes.filter(
+    const nodes = scoped.nodes.filter(
       (node) => visibleTypes.has(node.type) && !hiddenTypes.has(node.type),
     )
     const ids = new Set(nodes.map((node) => node.id))
@@ -214,7 +206,6 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
             !hiddenGroups.has(edgeGroupFor(edge.type)),
         ),
       },
-      panelFilteredCount: scoped.nodes.length - panelNodes.length,
     }
   }, [scoped, route, effectiveTypes])
   const display = displayInfo.display
@@ -345,7 +336,6 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
     rawData,
     scoped,
     display,
-    panelFilteredCount: displayInfo.panelFilteredCount,
     visibilityEmpty,
     effectiveTypes,
     refreshGraphData,

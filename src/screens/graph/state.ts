@@ -17,7 +17,7 @@ import {
   GRAPH_NODE_TYPES,
   normalizeHiddenGraphNodeTypes,
 } from '../../lib/graphStyle'
-import type { GraphFocus, GraphNodeBudget, GraphRoute, MemoryQuery } from '../../router'
+import type { GraphNodeBudget, MemoryQuery } from '../../router'
 import { GRAPH_BUDGET_MAX } from '../../router'
 
 export function memoryQueryContext(route: MemoryQuery): MemoryQuery {
@@ -272,73 +272,6 @@ export function scopeOverviewData(
   return {
     nodes: data.nodes.filter((node) => keep.has(node.id)),
     edges: data.edges.filter((edge) => keep.has(edge.source) && keep.has(edge.target)),
-  }
-}
-
-/**
- * The open panel's filters narrow the overview graph for that
- * panel's own type only (other types stay as context). Only
- * attributes the server puts on graph nodes can apply: memory
- * importance, project status, document type, code language,
- * file mime type, skill importance and entity type. Memory
- * dates (no updated_at on graph nodes) and project repo (no
- * repo_name on graph nodes) cannot apply and are not faked.
- * The substring search matches the node label (its title).
- */
-export function panelFilteredNodes(route: GraphRoute, nodes: GraphNodeRecord[]): GraphNodeRecord[] {
-  const needle = route.q?.toLowerCase() ?? null
-  const byLabel = (node: GraphNodeRecord): boolean =>
-    needle === null || node.label.toLowerCase().includes(needle)
-  const eq = (node: GraphNodeRecord, field: string, value: string | null): boolean =>
-    value === null || (asString(node.data[field])?.toLowerCase() ?? null) === value.toLowerCase()
-  switch (route.browser) {
-    case 'memories':
-      return nodes.filter(
-        (node) =>
-          node.type !== 'memory' ||
-          (byLabel(node) &&
-            (route.importanceMin === null ||
-              (asNumber(node.data.importance) ?? -1) >= route.importanceMin) &&
-            (route.importanceMax === null ||
-              (asNumber(node.data.importance) ?? 99) <= route.importanceMax)),
-      )
-    case 'projects':
-      return nodes.filter(
-        (node) =>
-          node.type !== 'project' || (byLabel(node) && eq(node, 'status', route.projectStatus)),
-      )
-    case 'documents':
-      return nodes.filter(
-        (node) =>
-          node.type !== 'document' ||
-          (byLabel(node) && eq(node, 'document_type', route.documentType)),
-      )
-    case 'code':
-      return nodes.filter(
-        (node) =>
-          node.type !== 'code_artifact' || (byLabel(node) && eq(node, 'language', route.language)),
-      )
-    case 'files':
-      return nodes.filter(
-        (node) => node.type !== 'file' || (byLabel(node) && eq(node, 'mime_type', route.mimeType)),
-      )
-    case 'skills':
-      return nodes.filter(
-        (node) =>
-          node.type !== 'skill' ||
-          (byLabel(node) &&
-            (route.importanceMin === null ||
-              (asNumber(node.data.importance) ?? -1) >= route.importanceMin)),
-      )
-    case 'entities':
-      return nodes.filter(
-        (node) =>
-          node.type !== 'entity' || (byLabel(node) && eq(node, 'entity_type', route.entityType)),
-      )
-    case 'plans':
-      return nodes.filter((node) => node.type !== 'plan' || eq(node, 'status', route.planStatus))
-    default:
-      return nodes
   }
 }
 

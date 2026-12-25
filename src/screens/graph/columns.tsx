@@ -317,7 +317,9 @@ export function LeftColumn({
           ) : urlMismatch ? (
             <div className="px-4 py-3 text-[12px] leading-relaxed text-ink-soft">
               <p className="font-semibold text-ink">
-                {urlMismatch.startsWith('No record with id') ? 'Record not found' : 'Wrong record type'}
+                {urlMismatch.startsWith('No record with id')
+                  ? 'Record not found'
+                  : 'Wrong record type'}
               </p>
               <p className="mt-1">{urlMismatch}</p>
             </div>
@@ -732,7 +734,6 @@ export function RightColumn({
             onClearProjectFilter={onClearProjectFilter}
             onShowHiddenTypes={onShowHiddenTypes}
             skippedEdges={skippedEdges}
-            panelFilteredCount={ov.panelFilteredCount}
             browseNotice={browseNotice}
           />
         </PanelShell>

@@ -621,21 +621,121 @@ describe('timeline overlay', () => {
     expect(screen.getByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
   }, 15000)
 
+  it('resyncs the overview when the stream reports a sequence gap', async () => {
+    const eventSource = installEventSourceMock()
+    window.history.replaceState(null, '', '/#/graph')
+    const stub = installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    await waitFor(() => expect(eventSource.instances).toHaveLength(1))
+    const source = eventSource.last()
+    const graphRequests = () =>
+      stub.requests.filter((request) => request.url.pathname === '/api/v1/graph').length
+    await act(async () => {
+      source?.dispatch('open')
+      source?.dispatch(
+        'activity',
+        JSON.stringify({
+          seq: 1,
+          entity_type: 'memory',
+          entity_id: 902,
+          action: 'created',
+          snapshot: { id: 902, title: 'Gap created memory', importance: 5 },
+          created_at: '2026-01-03T00:00:00Z',
+        }),
+      )
+    })
+    await waitFor(
+      () =>
+        expect(
+          stub.requests.filter((request) => request.url.pathname === '/api/v1/graph/subgraph')
+            .length,
+        ).toBeGreaterThan(0),
+      { timeout: 6000 },
+    )
+    const before = graphRequests()
+    await act(async () => {
+      source?.dispatch(
+        'activity',
+        JSON.stringify({
+          seq: 10,
+          entity_type: 'memory',
+          entity_id: 902,
+          action: 'updated',
+          snapshot: { id: 902, title: 'Gap renamed memory', importance: 5 },
+          created_at: '2026-01-03T00:00:00Z',
+        }),
+      )
+    })
+    await waitFor(() => expect(graphRequests()).toBeGreaterThan(before), { timeout: 6000 })
+  })
+
+  it.each([
+    ['memories', 'q=zzz-no-match'],
+    ['projects', 'q=zzz-no-match'],
+    ['documents', 'q=zzz-no-match'],
+    ['code', 'q=zzz-no-match'],
+    ['files', 'q=zzz-no-match'],
+    ['skills', 'q=zzz-no-match'],
+    ['entities', 'q=zzz-no-match'],
+    ['plans', 'planStatus=draft'],
+  ])('the %s browser filter leaves the graph unchanged', async (browser, query) => {
+    window.history.replaceState(null, '', `/#/graph?browser=${browser}&${query}`)
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Synthetic project 3/ })).toBeInTheDocument()
+    expect(screen.getByText(/2 nodes/)).toBeInTheDocument()
+    expect(screen.queryByText(/hidden by the open panel filter/)).not.toBeInTheDocument()
+  })
+
+  it('typing in the memory browser search filters only the list', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=memories')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
+    const search = await screen.findByLabelText(/Search memories/i)
+    await user.type(search, 'zzz-no-match')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(window.location.hash).toContain('q=zzz-no-match'))
+    expect(screen.getByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
+    expect(screen.getByText(/2 nodes/)).toBeInTheDocument()
+  })
+
   it('shows created, updated and deleted live writes in the graph without a reload', async () => {
     const eventSource = installEventSourceMock()
     window.history.replaceState(null, '', '/#/graph')
-    const stub = installFetchStub([
+    const _stub = installFetchStub([
       {
         match: '/api/v1/graph/subgraph',
         handler: (request) => {
           if (request.url.searchParams.get('node_id') === 'memory_902') {
             return jsonResponse({
               nodes: [
-                { id: 'memory_902', type: 'memory', label: 'Live created memory', depth: 0, data: { importance: 5 } },
-                { id: 'memory_1', type: 'memory', label: 'Memory 1', depth: 1, data: { importance: 5 } },
+                {
+                  id: 'memory_902',
+                  type: 'memory',
+                  label: 'Live created memory',
+                  depth: 0,
+                  data: { importance: 5 },
+                },
+                {
+                  id: 'memory_1',
+                  type: 'memory',
+                  label: 'Memory 1',
+                  depth: 1,
+                  data: { importance: 5 },
+                },
               ],
               edges: [
-                { id: 'e902', source: 'memory_902', target: 'memory_1', type: 'memory_link', data: null },
+                {
+                  id: 'e902',
+                  source: 'memory_902',
+                  target: 'memory_1',
+                  type: 'memory_link',
+                  data: null,
+                },
               ],
               meta: { truncated: false },
             })
@@ -680,7 +780,9 @@ describe('timeline overlay', () => {
       snapshot: { id: 902, title: 'Live created memory', importance: 5 },
       created_at: '2026-01-03T00:00:00Z',
     })
-    expect(await screen.findByRole('button', { name: /Live created memory/ }, { timeout: 6000 })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: /Live created memory/ }, { timeout: 6000 }),
+    ).toBeInTheDocument()
     await dispatch({
       seq: 2,
       entity_type: 'memory',
@@ -689,7 +791,9 @@ describe('timeline overlay', () => {
       snapshot: { id: 902, title: 'Live renamed memory', importance: 6 },
       created_at: '2026-01-03T00:00:00Z',
     })
-    expect(await screen.findByRole('button', { name: /Live renamed memory/ }, { timeout: 6000 })).toBeInTheDocument()
+    expect(
+      await screen.findByRole('button', { name: /Live renamed memory/ }, { timeout: 6000 }),
+    ).toBeInTheDocument()
     await dispatch({
       seq: 3,
       entity_type: 'memory',
@@ -700,7 +804,9 @@ describe('timeline overlay', () => {
     })
     await waitFor(
       () =>
-        expect(screen.queryByRole('button', { name: /Live renamed memory/ })).not.toBeInTheDocument(),
+        expect(
+          screen.queryByRole('button', { name: /Live renamed memory/ }),
+        ).not.toBeInTheDocument(),
       { timeout: 6000 },
     )
   }, 15000)
