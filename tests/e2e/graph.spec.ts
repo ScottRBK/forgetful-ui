@@ -2631,6 +2631,251 @@ test('graph overview refreshes on demand without polling', async ({ page }) => {
   expect(graphRequests).toBe(3)
 })
 
+test('live activity writes appear in the graph without a reload', async ({ page }) => {
+  await page.addInitScript(() => {
+    class MockEventSource {
+      static CONNECTING = 0
+      static OPEN = 1
+      static CLOSED = 2
+      readyState = 0
+      onopen: ((event: Event) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      private listeners = new Map<string, Array<(event: Event) => void>>()
+      constructor(public url: string) {
+        ;(window as unknown as { __sources: unknown[] }).__sources.push(this)
+      }
+      addEventListener(type: string, listener: (event: Event) => void) {
+        const list = this.listeners.get(type) ?? []
+        list.push(listener)
+        this.listeners.set(type, list)
+      }
+      removeEventListener(type: string, listener: (event: Event) => void) {
+        this.listeners.set(
+          type,
+          (this.listeners.get(type) ?? []).filter((l) => l !== listener),
+        )
+      }
+      close() {
+        this.readyState = 2
+      }
+      dispatch(type: string, data?: string) {
+        const event = new MessageEvent(type, { data })
+        if (type === 'open') this.onopen?.(event)
+        for (const l of this.listeners.get(type) ?? []) l(event)
+      }
+    }
+    ;(window as unknown as { __sources: unknown[] }).__sources = []
+    ;(window as unknown as { EventSource: unknown }).EventSource = MockEventSource
+  })
+  await page.route('**/.well-known', (route) =>
+    route.fulfill(
+      json({
+        schema_version: 1,
+        capabilities: {
+          planning: true,
+          skills: true,
+          files: true,
+          activity_stream: true,
+          sessions: false,
+          rest_writes: false,
+        },
+      }),
+    ),
+  )
+  let graphRequests = 0
+  const memoryNode = (id: number, label: string) => ({
+    id: `memory_${id}`,
+    type: 'memory',
+    label,
+    data: { id, importance: 5 },
+  })
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+
+    if (url.pathname === '/api/v1/graph') {
+      graphRequests += 1
+      await route.fulfill(
+        json({
+          nodes: [
+            memoryNode(101, 'Synthetic graph memory'),
+            { id: 'project_7', type: 'project', label: 'Synthetic graph project', data: { id: 7 } },
+          ],
+          edges: [],
+          meta: {
+            memory_count: 1,
+            total_memory_count: 1,
+            offset: 0,
+            limit: 100,
+            has_more: false,
+            entity_count: 0,
+            project_count: 1,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 0,
+          },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph/subgraph') {
+      const centre = url.searchParams.get('node_id')
+      const nodes =
+        centre === 'memory_902'
+          ? [memoryNode(902, 'Live created memory'), memoryNode(101, 'Synthetic graph memory')]
+          : centre === 'entity_9017'
+            ? [
+                {
+                  id: 'entity_9017',
+                  type: 'entity',
+                  label: 'Live created entity',
+                  data: { id: 9017 },
+                },
+                memoryNode(101, 'Synthetic graph memory'),
+              ]
+            : centre === 'entity_9017'
+              ? []
+              : [memoryNode(101, 'Synthetic graph memory')]
+      await route.fulfill(
+        json({
+          nodes,
+          edges:
+            centre === 'memory_902'
+              ? [
+                  {
+                    id: 'memory_902_memory_101',
+                    source: 'memory_902',
+                    target: 'memory_101',
+                    type: 'memory_link',
+                    data: null,
+                  },
+                ]
+              : [],
+          meta: { truncated: false },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories/902') {
+      await route.fulfill(
+        json({
+          id: 902,
+          title: 'Live renamed memory',
+          content: 'live content',
+          context: 'live context',
+          importance: 5,
+          keywords: [],
+          tags: [],
+          project_id: 7,
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories/101') {
+      await route.fulfill(
+        json({
+          id: 101,
+          title: 'Synthetic graph memory',
+          content: 'c',
+          context: 'c',
+          importance: 5,
+          keywords: [],
+          tags: [],
+          project_id: 7,
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+  await page.goto('/#/graph?types=memory,project,entity')
+  await expect(page.getByText('Synthetic graph memory')).toBeVisible({ timeout: 15_000 })
+  await page.waitForFunction(
+    () => (window as unknown as { __sources: unknown[] }).__sources.length === 1,
+    undefined,
+    { polling: 200 },
+  )
+  const initialGraphRequests = graphRequests
+  let streamOpened = false
+  const dispatch = (frame: Record<string, unknown>) =>
+    page.evaluate(
+      ({ data, open }: { data: Record<string, unknown>; open: boolean }) => {
+        const sources = (window as unknown as { __sources: Array<{ dispatch: (t: string, d?: string) => void }> }).__sources
+        if (open) sources[0]?.dispatch('open')
+        sources[0]?.dispatch('activity', JSON.stringify(data))
+      },
+      { data: frame, open: !streamOpened },
+    ).then(() => {
+      streamOpened = true
+    })
+  await dispatch({
+    seq: 1,
+    entity_type: 'memory',
+    entity_id: 902,
+    action: 'created',
+    snapshot: {
+      id: 902,
+      title: 'Live created memory',
+      content: 'live content',
+      context: 'live context',
+      importance: 5,
+      keywords: [],
+      tags: [],
+      project_id: 7,
+    },
+    created_at: '2026-01-03T00:00:00Z',
+  })
+  await expect(page.getByText('Live created memory')).toBeVisible({ timeout: 10_000 })
+  await dispatch({
+    seq: 2,
+    entity_type: 'memory',
+    entity_id: 902,
+    action: 'updated',
+    snapshot: {
+      id: 902,
+      title: 'Live renamed memory',
+      content: 'live content v2',
+      context: 'live context',
+      importance: 6,
+      keywords: [],
+      tags: [],
+      project_id: 7,
+    },
+    created_at: '2026-01-03T00:00:00Z',
+  })
+  await expect(page.getByText('Live renamed memory')).toBeVisible({ timeout: 10_000 })
+  await dispatch({
+    seq: 3,
+    entity_type: 'entity',
+    entity_id: 9017,
+    action: 'created',
+    snapshot: { id: 9017, name: 'Live created entity', entity_type: 'Team', description: '' },
+    created_at: '2026-01-03T00:00:00Z',
+  })
+  await expect(page.getByText('Live created entity')).toBeVisible({ timeout: 10_000 })
+  await dispatch({
+    seq: 4,
+    entity_type: 'memory',
+    entity_id: 902,
+    action: 'deleted',
+    snapshot: { id: 902, title: 'Live renamed memory' },
+    created_at: '2026-01-03T00:00:00Z',
+  })
+  await expect(page.getByText('Live renamed memory')).toHaveCount(0, { timeout: 10_000 })
+  // No full overview reload at any point: only the initial load ran.
+  expect(graphRequests).toBe(initialGraphRequests)
+})
+
 test('authentication required stops graph reads', async ({ page }) => {
   const requests: URL[] = []
   page.on('request', (request) => requests.push(new URL(request.url())))
