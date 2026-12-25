@@ -98,6 +98,20 @@ export interface GraphRoute extends MemoryQuery {
   browserIdRaw: string | null
   /** Legacy plan anchor for a task addressed inside another plan (internal, not serialized). */
   planAnchorId: number | null
+  /**
+   * Surface grammar (the whole contract, also in
+   * docs/graph-url-parameters.md): `browser` = left browser open at
+   * that collection; `browserId` = detail open in front of it;
+   * `board` = task board open on the canvas for that plan;
+   * `inview` = in-view panel ('1' open, '0' closed, absent = the
+   * persisted default, open); `stream` = activity stream panel
+   * ('1' open, '0' closed, absent = the persisted default, closed);
+   * `node`+`depth` = focussed neighbourhood. Every surface change
+   * pushes a history entry, so Back/Forward restore surfaces too.
+   */
+  boardPlanId: number | null
+  inViewParam: boolean | null
+  streamParam: boolean | null
   /** Hosted-panel filter state for the non-memory collections. */
   projectStatus: string | null
   projectRepo: string | null
@@ -373,6 +387,9 @@ function graphRouteFromParams(params: URLSearchParams, query: string): GraphRout
     planStatus: textParam(params, 'planStatus'),
     planView: params.get('planView') === 'deps' ? 'deps' : 'board',
     streamOpen: params.get('stream') === '1',
+    boardPlanId: optionalPositiveInt(params.get('board')),
+    inViewParam: params.get('inview') === '1' ? true : params.get('inview') === '0' ? false : null,
+    streamParam: params.get('stream') === '1' ? true : params.get('stream') === '0' ? false : null,
     streamEntity: textParam(params, 'streamEntity'),
     streamAction: textParam(params, 'streamAction'),
     streamPage: positiveInt(params.get('streamPage'), 1),
@@ -582,6 +599,9 @@ export function graphHref(params: {
   planStatus?: string | null
   planView?: PlansView
   streamOpen?: boolean
+  boardPlanId?: number | null
+  inViewParam?: boolean | null
+  streamParam?: boolean | null
   streamEntity?: string | null
   streamAction?: string | null
   streamPage?: number
@@ -625,7 +645,21 @@ export function graphHref(params: {
     entityType: params.entityType ?? null,
     planStatus: params.planStatus ?? null,
     planView: params.planView === 'deps' ? 'deps' : null,
-    stream: params.streamOpen ? '1' : null,
+    stream:
+      params.streamParam !== undefined && params.streamParam !== null
+        ? params.streamParam
+          ? '1'
+          : '0'
+        : params.streamOpen
+          ? '1'
+          : null,
+    board: params.boardPlanId ?? null,
+    inview:
+      params.inViewParam === undefined || params.inViewParam === null
+        ? null
+        : params.inViewParam
+          ? '1'
+          : '0',
     streamEntity: params.streamEntity ?? null,
     streamAction: params.streamAction ?? null,
     streamPage: params.streamPage !== undefined && params.streamPage > 1 ? params.streamPage : null,
@@ -648,6 +682,11 @@ export function graphHref(params: {
         ['hideEdges', params.hiddenEdgeGroups !== undefined],
         ['budget', params.budget !== undefined],
         ['cross', params.crossPageEdges !== undefined],
+        // Surface state carries too: an anchor built for one record
+        // must not silently close the board or panels behind it.
+        ['board', params.boardPlanId !== undefined],
+        ['inview', params.inViewParam !== undefined],
+        ['stream', params.streamParam !== undefined || params.streamOpen !== undefined],
       ]
       let changed = false
       for (const [key, specified] of checks) {
@@ -692,6 +731,9 @@ export function graphRouteHref(
     planStatus?: string | null
     planView?: PlansView
     streamOpen?: boolean
+    boardPlanId?: number | null
+    inViewParam?: boolean | null
+    streamParam?: boolean | null
     streamEntity?: string | null
     streamAction?: string | null
     streamPage?: number
@@ -732,6 +774,9 @@ export function graphRouteHref(
     planStatus: overrides.planStatus === undefined ? route.planStatus : overrides.planStatus,
     planView: overrides.planView ?? route.planView,
     streamOpen: overrides.streamOpen ?? route.streamOpen,
+    boardPlanId: overrides.boardPlanId === undefined ? route.boardPlanId : overrides.boardPlanId,
+    inViewParam: overrides.inViewParam === undefined ? route.inViewParam : overrides.inViewParam,
+    streamParam: overrides.streamParam === undefined ? route.streamParam : overrides.streamParam,
     streamEntity:
       overrides.streamEntity === undefined ? route.streamEntity : overrides.streamEntity,
     streamAction:

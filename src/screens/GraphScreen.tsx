@@ -6,7 +6,7 @@ import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
 import type { EdgeGroupId } from '../lib/graphEdges'
 import { nodeFocusLabel, nodeTypeLabel, parseGraphNodeId } from '../lib/graphStyle'
 import type { GraphNodeBudget, GraphRoute } from '../router'
-import { navigate, pushNavigate } from '../router'
+import { navigate, pushNavigate, replaceNavigate } from '../router'
 import { GraphBoardSection } from './graph/canvas'
 import { focusGate, summarizeGraphEdges } from './graph/clusters'
 import {
@@ -90,7 +90,7 @@ function GraphShellOverview({
   // Below 1280px the columns are sheets over the canvas (only one
   // open at a time) so the canvas keeps the full width minus the
   // rail; at desktop widths they push as before.
-  const [boardPlanId, setBoardPlanId] = useState<number | null>(null)
+  const boardPlanId = route.boardPlanId
   const [planContextTask, setPlanContextTask] = useState<{
     planId: number
     taskId: number
@@ -278,8 +278,8 @@ function GraphShellOverview({
     if (sel === null) return
     if (sel.type === 'task') return
     if (sel.type === 'plan' && parseGraphNodeId(sel.id)?.id === boardPlanId) return
-    setBoardPlanId(null)
-  }, [boardPlanId, effectiveNode, focusFallbackNode])
+    replaceNavigate(graphRouteHref(route, { boardPlanId: null }))
+  }, [boardPlanId, effectiveNode, focusFallbackNode, route])
   const urlFallbackNode = useMemo(() => {
     if (effectiveNode !== null || focusFallbackNode !== null || urlDetail.nodeId === null)
       return null
@@ -467,9 +467,9 @@ function GraphShellOverview({
     if (effectiveNodeRef.current?.type === 'task' && boardPlanId !== null) {
       handleBackToPlan(boardPlanId)
     }
-    setBoardPlanId(null)
+    pushNavigate(graphRouteHref(route, { boardPlanId: null }))
     queueMicrotask(() => document.querySelector<HTMLElement>('[data-open-board]')?.focus())
-  }, [handleBackToPlan, boardPlanId])
+  }, [handleBackToPlan, boardPlanId, route])
   closeBoardRef.current = closeBoard
 
   // Canvas and in-view list selection write the url too: opening a
@@ -517,6 +517,7 @@ function GraphShellOverview({
   const selectedPlanTask = selectedPlanTaskFor(route, effectiveNode)
   const toggleStreamPanel = useCallback(() => {
     const opening = !effectiveStreamOpen
+    pushNavigate(graphRouteHref(route, { streamOpen: opening, streamParam: opening }))
     if (opening) setMobileOpened((current) => ({ ...current, stream: true }))
     setLayout((current) => {
       if (opening && sheetLayout) {
@@ -524,7 +525,7 @@ function GraphShellOverview({
       }
       return { ...current, streamOpen: opening }
     })
-  }, [sheetLayout, effectiveStreamOpen])
+  }, [sheetLayout, effectiveStreamOpen, route])
   // The badge is the stream-state control only: pause/resume/reconnect.
   // Opening the panel moved to its own button beside In this view.
   const handleStreamControlClick = useCallback(() => {
@@ -576,13 +577,33 @@ function GraphShellOverview({
   )
   const toggleInViewPanel = useCallback(() => {
     const opening = !showInView
+    pushNavigate(graphRouteHref(route, { inViewParam: opening }))
     if (opening) setMobileOpened((current) => ({ ...current, inView: true }))
     setLayout((current) => ({
       ...current,
       inViewOpen: opening,
       ...(sheetLayout && opening ? { leftOpen: false } : {}),
     }))
-  }, [showInView, sheetLayout])
+  }, [showInView, sheetLayout, route])
+  // Url surface params for the two right-column panels: when the
+  // address names them, they win over the persisted layout, so
+  // Back/Forward restore them with the rest of the surface state.
+  useEffect(() => {
+    const inViewParam = route.inViewParam
+    if (inViewParam !== null) {
+      setLayout((current) =>
+        current.inViewOpen === inViewParam ? current : { ...current, inViewOpen: inViewParam },
+      )
+    }
+  }, [route.inViewParam])
+  useEffect(() => {
+    const streamParam = route.streamParam
+    if (streamParam !== null) {
+      setLayout((current) =>
+        current.streamOpen === streamParam ? current : { ...current, streamOpen: streamParam },
+      )
+    }
+  }, [route.streamParam])
   const overviewNextBudget = ov.overviewNextBudget
   useEffect(() => {
     const onFocusSearch = () => {
@@ -659,7 +680,12 @@ function GraphShellOverview({
             }}
             onCloseDetail={closeDetail}
             onBackToPlan={handleBackToPlan}
-            onOpenBoardPlan={setBoardPlanId}
+            onOpenBoardPlan={(planId) =>
+              pushNavigate(
+                graphRouteHref(route, { browser: 'plans', browserId: planId, boardPlanId: planId }),
+              )
+            }
+            boardOpenPlanId={boardPlanId}
             detailTitle={detailTitle}
             entitySummaries={entitySummaries}
             onEntitySummaries={onListSummaries}

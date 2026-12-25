@@ -27,6 +27,7 @@ export function PlanDetailPanel({
   onClose,
   focusHref,
   onOpenBoard,
+  boardOpen,
 }: {
   planId: number
   route: PlansRoute
@@ -38,6 +39,7 @@ export function PlanDetailPanel({
   onClose: () => void
   focusHref?: string | null
   onOpenBoard?: (planId: number) => void
+  boardOpen?: boolean
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const planning = featureState(capabilities, 'planning')
@@ -194,7 +196,7 @@ export function PlanDetailPanel({
                 Focus neighbourhood
               </a>
             ) : null}
-            {onOpenBoard ? (
+            {onOpenBoard && !boardOpen ? (
               <button
                 type="button"
                 className="btn-secondary inline-flex items-center gap-1.5"

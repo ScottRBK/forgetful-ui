@@ -343,7 +343,6 @@ describe('Plans dependency workflow', () => {
     expect(
       await screen.findByRole('region', { name: 'Plan task dependency graph' }),
     ).toBeInTheDocument()
-    expect(screen.getByText('Dependency graph')).toBeInTheDocument()
 
     const graph = document.querySelector('[data-plan-deps-graph]')
     expect(graph).not.toBeNull()
@@ -351,7 +350,7 @@ describe('Plans dependency workflow', () => {
     const user = userEvent.setup()
     const leafLink = graph?.querySelector('[data-task-graph-id="67"]') as HTMLAnchorElement | null
     expect(leafLink?.getAttribute('href')).toBe(
-      '#/graph?node=task_67&browser=plans&browserId=67&planView=deps',
+      '#/graph?node=task_67&browser=plans&browserId=67&planView=deps&board=55',
     )
     navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     expect(await screen.findByRole('heading', { name: 'Leaf task' })).toBeInTheDocument()
@@ -373,19 +372,19 @@ describe('Plans dependency workflow', () => {
     // focus until the next navigation.
     expect(await screen.findByRole('heading', { name: 'Dependency plan' })).toBeInTheDocument()
     expect(screen.queryByLabelText('Task detail')).not.toBeInTheDocument()
-    expect(screen.getByText('Dependency graph')).toBeInTheDocument()
+    expect(screen.queryAllByText('Dependency graph')).toHaveLength(1)
 
     await user.click(
       within(document.querySelector('[data-plan-stage]') as HTMLElement).getByRole('link', {
         name: 'Board',
       }),
     )
-    expect(window.location.hash).toBe('#/graph?node=plan_55&browser=plans&browserId=55')
+    expect(window.location.hash).toBe('#/graph?node=plan_55&browser=plans&browserId=55&board=55')
     expect(document.querySelector('[data-plan-stage] [data-plan-board]')).not.toBeNull()
 
     expect(fetchStub.requests.every((request) => request.method === 'GET')).toBe(true)
     expect(plansHref({ planId: 55, view: 'deps' })).toBe(
-      '#/graph?node=plan_55&browser=plans&browserId=55&planView=deps',
+      '#/graph?node=plan_55&browser=plans&browserId=55&planView=deps&board=55',
     )
     const parsed = parseRoute('#/plans/55?task=66&view=deps')
     expect(parsed.kind).toBe('graph')
