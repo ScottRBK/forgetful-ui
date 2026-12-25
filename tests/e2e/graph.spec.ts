@@ -2808,16 +2808,20 @@ test('live activity writes appear in the graph without a reload', async ({ page 
   const initialGraphRequests = graphRequests
   let streamOpened = false
   const dispatch = (frame: Record<string, unknown>) =>
-    page.evaluate(
-      ({ data, open }: { data: Record<string, unknown>; open: boolean }) => {
-        const sources = (window as unknown as { __sources: Array<{ dispatch: (t: string, d?: string) => void }> }).__sources
-        if (open) sources[0]?.dispatch('open')
-        sources[0]?.dispatch('activity', JSON.stringify(data))
-      },
-      { data: frame, open: !streamOpened },
-    ).then(() => {
-      streamOpened = true
-    })
+    page
+      .evaluate(
+        ({ data, open }: { data: Record<string, unknown>; open: boolean }) => {
+          const sources = (
+            window as unknown as { __sources: Array<{ dispatch: (t: string, d?: string) => void }> }
+          ).__sources
+          if (open) sources[0]?.dispatch('open')
+          sources[0]?.dispatch('activity', JSON.stringify(data))
+        },
+        { data: frame, open: !streamOpened },
+      )
+      .then(() => {
+        streamOpened = true
+      })
   await dispatch({
     seq: 1,
     entity_type: 'memory',
