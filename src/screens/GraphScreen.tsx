@@ -880,6 +880,7 @@ function GraphShellOverview({
             effectiveStreamOpen={effectiveStreamOpen}
             effectiveInViewOpen={showInView}
             sheetCovering={isMobile && (leftSurfaceVisible || effectiveStreamOpen || showInView)}
+            titleCovered={sheetLayout && leftSurfaceVisible}
             onToggleInView={toggleInViewPanel}
             boardPlanId={boardPlanId}
             boardLiveSeq={boardLiveSeq}

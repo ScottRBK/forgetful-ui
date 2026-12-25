@@ -603,6 +603,7 @@ export function GraphBoardSection({
   effectiveStreamOpen,
   effectiveInViewOpen,
   sheetCovering,
+  titleCovered,
   boardPlanId,
   boardLiveSeq,
   onLoadModeChange,
@@ -653,6 +654,7 @@ export function GraphBoardSection({
   effectiveStreamOpen?: boolean
   effectiveInViewOpen?: boolean
   sheetCovering?: boolean
+  titleCovered?: boolean
   boardPlanId?: number | null
   boardLiveSeq?: number
   onLoadModeChange?: (mode: GraphLoadMode) => void
@@ -683,6 +685,7 @@ export function GraphBoardSection({
           onBatchSizeChange={onBatchSizeChange}
           focusDetailLabel={focusDetailLabel}
           onShowFocusDetail={onShowFocusDetail}
+          titleCovered={titleCovered}
           isFocused={isFocused}
           focus={focus}
           fg={fg}
