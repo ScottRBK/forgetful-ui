@@ -243,16 +243,14 @@ export function EdgeGroupFilter({
   onSetAllGroups?: (checked: boolean) => void
   counts?: ReadonlyMap<EdgeGroupId, number>
 }) {
-  const totalEdges = counts ? [...counts.values()].reduce((sum, n) => sum + n, 0) : null
+  const totalEdges =
+    counts && counts.size > 0 ? [...counts.values()].reduce((sum, n) => sum + n, 0) : null
   const allOn = hidden.length === 0
   const allOff = hidden.length === EDGE_GROUP_ORDER.length
   return (
     <fieldset className="mt-2 min-w-0">
       <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
         Connection groups
-        {totalEdges !== null && (
-          <span className="normal-case text-muted-dark"> ({totalEdges} edges)</span>
-        )}
       </legend>
       <p className="mt-1 text-[10px] leading-relaxed text-muted-dark">
         Unchecked groups are hidden from this view and kept in the address bar.
@@ -282,6 +280,9 @@ export function EdgeGroupFilter({
             />
             None
           </label>
+          {totalEdges !== null && (
+            <span className="ml-auto text-[10px] text-muted-dark">{totalEdges} edges</span>
+          )}
         </div>
       )}
       <div className="mt-1 grid gap-y-1.5">

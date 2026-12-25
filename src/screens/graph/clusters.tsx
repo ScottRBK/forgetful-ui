@@ -371,17 +371,14 @@ export function GraphNodeTypeFilter({
   )
   const allOn = applicable.every(typeVisible)
   const allOff = applicable.every((type) => !typeVisible(type))
-  const totalNodes = counts ? Object.values(counts).reduce((sum, n) => sum + (n ?? 0), 0) : null
+  const totalNodes =
+    counts && Object.keys(counts).length > 0
+      ? Object.values(counts).reduce((sum, n) => sum + (n ?? 0), 0)
+      : null
   return (
     <fieldset className="mt-2 min-w-0">
       <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
         Node types
-        {totalNodes !== null && (
-          <span className="normal-case text-muted-dark">
-            {' '}
-            ({formatGraphCount(totalNodes)} nodes)
-          </span>
-        )}
       </legend>
       {onSetAllTypes && (
         <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-soft">
@@ -408,6 +405,11 @@ export function GraphNodeTypeFilter({
             />
             None
           </label>
+          {totalNodes !== null && (
+            <span className="ml-auto text-[10px] text-muted-dark">
+              {formatGraphCount(totalNodes)} nodes
+            </span>
+          )}
         </div>
       )}
       <div className="mt-1 grid gap-y-1.5">
