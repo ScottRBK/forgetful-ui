@@ -142,6 +142,13 @@ export default function GraphCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const graphRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined)
   const autoFitPending = useRef(true)
+  // Only the initial entry fits immediately; view-mode changes arm
+  // the settled fit, because the nodes still sit in the previous
+  // view's layout until the reheat settles them into the new one.
+  const autoFitImmediate = useRef(true)
+  // Set by the immediate entry fit: the settled refit at the first
+  // engine stop then glides to the spread layout's bounds.
+  const earlyRefitPending = useRef(false)
   // Camera before the latest batch: react-force-graph auto-zooms to
   // 4/cbrt(nodeCount) on every data update while zoom is untouched,
   // which would move the camera on every page arrival. Restoring
@@ -448,12 +455,14 @@ export default function GraphCanvas({
       return
     }
     loadingFitDoneRef.current = false
-    if (autoFitPending.current && !centerId && storeRef.current.nodes.length > 0) {
+    if (autoFitPending.current && autoFitImmediate.current && !centerId && storeRef.current.nodes.length > 0) {
       // Fit before the settled jump: glide from the library
       // auto-zoom to the fitted framing in the same commit the
       // data lands, so first paint is already travelling to the
       // fit instead of snapping to it at engine stop.
       autoFitPending.current = false
+      autoFitImmediate.current = false
+      earlyRefitPending.current = true
       graph.zoomToFit(600, 72)
     } else {
       const snapshot = cameraSnapshot.current
@@ -564,6 +573,7 @@ export default function GraphCanvas({
     // the nodes in. User pan/zoom inside the view still wins because
     // the fit fires once and the snapshot takes over from there.
     autoFitPending.current = true
+    autoFitImmediate.current = false
   }, [centerId])
 
   // unchanged unless it was off-screen and too small to read).
@@ -830,13 +840,23 @@ export default function GraphCanvas({
           onEngineStop={() => {
             const graph = graphRef.current
             if (!graph || loading) return
-            if (autoFitPending.current && storeRef.current.nodes.length > 0) {
+            const needsFit = autoFitPending.current || earlyRefitPending.current
+            if (needsFit && storeRef.current.nodes.length > 0) {
               autoFitPending.current = false
-              // Instant here by design: the zoom clamp below reads the
-              // fitted zoom, which a transitioning fit would not have
-              // reached yet. Focussed neighbourhoods fit once, settled.
-              graph.zoomToFit(0, 72)
-              if (graph.zoom() > 1.5) graph.zoom(1.5, 0)
+              earlyRefitPending.current = false
+              // Glide to the settled fit unless it would clamp past
+              // 1.5, which stays instant (the clamp reads zoom()).
+              const bounds = graphBounds(storeRef.current.nodes)
+              const fitK =
+                bounds !== null && size.width > 0
+                  ? fitZoomForBounds(bounds, size.width, size.height, 72)
+                  : null
+              if (fitK !== null && fitK > 1.5) {
+                graph.zoomToFit(0, 72)
+                graph.zoom(1.5, 0)
+              } else {
+                graph.zoomToFit(600, 72)
+              }
             }
             if (containerRef.current) containerRef.current.dataset.graphEngine = 'stopped'
           }}
