@@ -43,6 +43,7 @@ interface GraphCanvasProps {
   loading?: boolean
   loadMode?: GraphLoadMode
   depth?: number
+  onUserInteracted?: () => void
 }
 
 const HIGHLIGHT = '#f6d7d6'
@@ -132,6 +133,7 @@ export default function GraphCanvas({
   loading = false,
   loadMode,
   depth,
+  onUserInteracted,
 }: GraphCanvasProps) {
   const dark = theme !== 'light'
   const highlight = dark ? HIGHLIGHT : '#9d2c3d'
@@ -163,7 +165,7 @@ export default function GraphCanvas({
   const prevSelectedRef = useRef<string | null>(null)
   const lastDragEndAtRef = useRef(0)
   const userInteractedRef = useRef(false)
-  const prevDepthRef = useRef<number | null>(null)
+  const prevSyncDepthRef = useRef<number | null>(null)
   const loadingRef = useRef(loading)
   loadingRef.current = loading
   const loadingFitDoneRef = useRef(false)
@@ -427,19 +429,26 @@ export default function GraphCanvas({
       }
       projectOfRef.current = projectOf
       if (arrivedIds.length > 0) scheduleRefine(arrivedIds)
-      // Sequential pages land one at a time: reframe smoothly after
-      // every page (the settled refit at load completion frames the
-      // final bounds again) instead of only widening once the
-      // bounds spill past the view. Driven from this sync effect,
-      // which runs per batch, rather than the restore effect whose
-      // glide-bump guard can consume the batch.
-      if (
-        loadMode === 'sequential' &&
+      // Paged loads (sequential one page at a time, parallel in
+      // batches) reframe smoothly after every batch (the settled
+      // refit at load completion frames the final bounds again)
+      // instead of only widening once the bounds spill past the
+      // view. Driven from this sync effect, which runs per batch,
+      // rather than the restore effect whose glide-bump guard can
+      // consume the batch. A depth change arms one refit here, where
+      // the new neighbourhood has just landed: reframing on the
+      // depth change itself would fit the old bounds.
+      const depthChanged =
+        centerId !== undefined &&
+        prevSyncDepthRef.current !== null &&
+        depth !== undefined &&
+        depth !== prevSyncDepthRef.current
+      if (depth !== undefined) prevSyncDepthRef.current = depth
+      const pagedRefit =
+        (loadMode === 'sequential' || loadMode === 'parallel') &&
         loadingRef.current &&
-        !userInteractedRef.current &&
-        graphRef.current &&
-        store.nodes.length > 0
-      ) {
+        !userInteractedRef.current
+      if ((pagedRefit || depthChanged) && graphRef.current && store.nodes.length > 0) {
         glideToFitBounds(graphRef.current)
       }
       onSkippedEdges?.(skippedEdges)
@@ -484,26 +493,17 @@ export default function GraphCanvas({
           // keeps it pending so the settled neighbourhood gets its fit.
           if (!centerId) autoFitPending.current = false
           graph.zoomToFit(250, 72)
-        } else if (!userInteractedRef.current && loadMode !== 'sequential') {
+        } else if (
+          !userInteractedRef.current &&
+          loadMode !== 'sequential' &&
+          loadMode !== 'parallel'
+        ) {
           widenIfBoundsExceedView(graph)
         }
       }
       return
     }
     loadingFitDoneRef.current = false
-    // A depth change grows (or shrinks) the focussed neighbourhood
-    // around the same centre: reframe to the new bounds instead of
-    // restoring the old camera over the new neighbourhood.
-    const depthChanged =
-      centerId !== undefined &&
-      prevDepthRef.current !== null &&
-      depth !== undefined &&
-      depth !== prevDepthRef.current
-    prevDepthRef.current = depth ?? null
-    if (depthChanged) {
-      glideToFitBounds(graph)
-      return
-    }
     if (
       autoFitPending.current &&
       autoFitImmediate.current &&
@@ -814,9 +814,11 @@ export default function GraphCanvas({
       onPointerLeave={() => setHoveredId(null)}
       onPointerDown={() => {
         userInteractedRef.current = true
+        onUserInteracted?.()
       }}
       onWheel={() => {
         userInteractedRef.current = true
+        onUserInteracted?.()
       }}
     >
       {size.width > 0 && size.height > 0 && canvasSupported && (

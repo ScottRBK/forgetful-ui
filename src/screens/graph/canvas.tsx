@@ -45,6 +45,7 @@ export function GraphCanvasPanel({
   loading = false,
   loadMode,
   depth,
+  onUserInteracted,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -56,6 +57,7 @@ export function GraphCanvasPanel({
   loading?: boolean
   loadMode?: GraphLoadMode
   depth?: number
+  onUserInteracted?: () => void
 }) {
   return (
     <div className="absolute inset-0" aria-busy={loading || undefined}>
@@ -80,6 +82,7 @@ export function GraphCanvasPanel({
           loading={loading}
           loadMode={loadMode}
           depth={depth}
+          onUserInteracted={onUserInteracted}
         />
       </Suspense>
       {loading && (
@@ -606,6 +609,8 @@ export function GraphBoardSection({
   titleCovered,
   boardPlanId,
   boardLiveSeq,
+  onCanvasUserInteracted,
+  reframePaused,
   onLoadModeChange,
   onBatchSizeChange,
   focusDetailLabel,
@@ -657,6 +662,8 @@ export function GraphBoardSection({
   titleCovered?: boolean
   boardPlanId?: number | null
   boardLiveSeq?: number
+  onCanvasUserInteracted?: () => void
+  reframePaused?: boolean
   onLoadModeChange?: (mode: GraphLoadMode) => void
   onBatchSizeChange?: (batchSize: number) => void
   focusDetailLabel?: string | null
@@ -708,6 +715,14 @@ export function GraphBoardSection({
               : 'absolute inset-0'
           }
         >
+          {reframePaused && (
+            <p
+              role="status"
+              className="absolute bottom-14 left-1/2 z-10 -translate-x-1/2 rounded-full border border-line-dark bg-surface-raised px-3 py-1 text-[11px] whitespace-nowrap text-ink-soft shadow-sm"
+            >
+              Automatic reframing paused — you took the camera
+            </p>
+          )}
           <GraphCanvasPanel
             nodes={merge.mergedNodes}
             edges={merge.mergedEdges}
@@ -719,6 +734,7 @@ export function GraphBoardSection({
             loading={graphLoading}
             loadMode={route.loadMode}
             depth={route.depth}
+            onUserInteracted={onCanvasUserInteracted}
           />
         </div>
       ) : boardPlanId === null || boardPlanId === undefined ? (

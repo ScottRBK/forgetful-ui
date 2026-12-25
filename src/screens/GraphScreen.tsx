@@ -768,6 +768,18 @@ function GraphShellOverview({
   const graphLoading = isFocused
     ? gate === 'open' && fg.graphState.status === 'loading'
     : ov.overviewState.status === 'loading'
+  // Manual pan/zoom during a paged load stops automatic reframing;
+  // say so while it lasts instead of letting the camera freeze
+  // unexplained.
+  const [reframePaused, setReframePaused] = useState(false)
+  const handleCanvasUserInteracted = useCallback(() => setReframePaused(true), [])
+  const wasGraphLoadingRef = useRef(false)
+  useEffect(() => {
+    // A new load re-arms automatic reframing (and clears the notice).
+    if (graphLoading && !wasGraphLoadingRef.current) setReframePaused(false)
+    wasGraphLoadingRef.current = graphLoading
+  }, [graphLoading])
+
   const onBudgetChange = isFocused
     ? (next: GraphNodeBudget | string | null) => navigate(graphRouteHref(route, { budget: next }))
     : (next: GraphNodeBudget | string | null) => ov.updateRoute({ budget: next })
@@ -884,6 +896,8 @@ function GraphShellOverview({
             onToggleInView={toggleInViewPanel}
             boardPlanId={boardPlanId}
             boardLiveSeq={boardLiveSeq}
+            onCanvasUserInteracted={handleCanvasUserInteracted}
+            reframePaused={reframePaused && route.loadMode !== 'compact'}
             onLoadModeChange={onLoadModeChange}
             onBatchSizeChange={onBatchSizeChange}
             focusDetailLabel={focusDetailLabel}

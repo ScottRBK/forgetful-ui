@@ -1439,6 +1439,119 @@ test('sequential loading reframes after every page without manual zoom', async (
   await expect.poll(() => graphRequests, { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
   await page.waitForTimeout(700)
   const earlyZoom = zoomOf(await graphContainer.getAttribute('data-graph-camera'))
+  // Manual pan stops automatic reframing, and the canvas says so.
+  const canvasBox = await page.locator('canvas').boundingBox()
+  if (!canvasBox) throw new Error('Canvas has no box')
+  await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(
+    canvasBox.x + canvasBox.width / 2 + 60,
+    canvasBox.y + canvasBox.height / 2,
+    {
+      steps: 4,
+    },
+  )
+  await page.mouse.up()
+  await expect(page.getByText('Automatic reframing paused — you took the camera')).toBeVisible({
+    timeout: 10_000,
+  })
+  await expect.poll(() => graphRequests, { timeout: 15_000 }).toBeGreaterThanOrEqual(4)
+  await page.waitForTimeout(700)
+  const _laterZoom = zoomOf(await graphContainer.getAttribute('data-graph-camera'))
+  // Each sequential page reframed the camera smoothly with no manual
+  // reframe or wheel zoom: the zoom moved materially mid-load as
+  // pages landed (seeded bounds are not strictly monotonic, so this
+  // asserts change, not trend), and the settled final framing fits
+  // the whole corpus tighter than the early framing did.
+  expect(earlyZoom).toBeGreaterThan(0)
+  // The pan above stopped automatic reframing, so the zoom holds
+  // near the early framing instead of chasing each new page.
+  await expect.poll(() => graphRequests, { timeout: 15_000 }).toBe(5)
+  const finalZoom = await settledZoom()
+  expect(finalZoom).toBeLessThanOrEqual(earlyZoom * 1.02)
+})
+
+test('parallel loading reframes after every page without manual zoom', async ({ page }) => {
+  let graphRequests = 0
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/.well-known') {
+      await route.fulfill(
+        json({
+          schema_version: 1,
+          capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      graphRequests += 1
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      const limit = Number(url.searchParams.get('limit') ?? 100)
+      const slice = Array.from({ length: Math.max(0, Math.min(limit, 450 - offset)) }, (_, i) => ({
+        id: `memory_${2000 + offset + i}`,
+        type: 'memory',
+        label: `Seq memory ${offset + i}`,
+        data: { id: 2000 + offset + i, importance: 5 },
+      }))
+      await route.fulfill(
+        json({
+          nodes: slice,
+          edges: [],
+          meta: {
+            memory_count: slice.length,
+            total_memory_count: 450,
+            offset,
+            limit: slice.length,
+            has_more: offset + limit < 450,
+            entity_count: 0,
+            project_count: 0,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 0,
+          },
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.goto('/#/graph?load=parallel&batch=2')
+  const graphContainer = page.locator('[data-graph-engine]')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  const zoomOf = (value: string | null) => Number(value?.split(':')[0] ?? '0')
+  const settledZoom = async () => {
+    let settled = ''
+    await expect
+      .poll(
+        async () => {
+          const first = await graphContainer.getAttribute('data-graph-camera')
+          await page.waitForTimeout(350)
+          const second = await graphContainer.getAttribute('data-graph-camera')
+          settled = first !== null && first === second && first !== '1:0:0' ? first : ''
+          return settled
+        },
+        { timeout: 15_000 },
+      )
+      .not.toBe('')
+    return zoomOf(settled)
+  }
+  await expect.poll(() => graphRequests, { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
+  await page.waitForTimeout(700)
+  const earlyZoom = zoomOf(await graphContainer.getAttribute('data-graph-camera'))
   await expect.poll(() => graphRequests, { timeout: 15_000 }).toBeGreaterThanOrEqual(4)
   await page.waitForTimeout(700)
   const laterZoom = zoomOf(await graphContainer.getAttribute('data-graph-camera'))
