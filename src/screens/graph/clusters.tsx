@@ -372,15 +372,14 @@ const BOARD_TEXT_BTN =
  * keeps its accessible name and stays keyboard reachable; the strip
  * itself ignores pointer events so the canvas underneath stays live.
  * Responsive rule, one at every width: the row never wraps and
- * nothing hides without a route to it. Actions and the node/edge
- * totals ride inline from a measured row width of 720px up; the
- * focussed depth links ride inline from 1150px (they are the wide
- * part) and otherwise live in the labelled More menu with the
- * counts section and, below 640px row width, the budget buttons.
- * The Cross-page label text drops below 640px row width while its
- * checkbox and help marker stay. The strip measures its own width
- * because the pushed canvas, not the viewport, is what the single
- * row must fit.
+ * nothing hides without a route to it. Below a measured row width
+ * of 900px the strip shows only the title and the labelled More
+ * menu; everything else lives in that menu in a fixed order:
+ * budget, depth, cross-page, readouts, return, then the actions.
+ * At or above 900px the same controls ride inline in that order.
+ * The threshold never moves with focus. The strip measures its own
+ * width because the pushed canvas, not the viewport, is what the
+ * single row must fit.
  */
 export function BoardTopControls({
   isFocused,
@@ -425,12 +424,23 @@ export function BoardTopControls({
     observer.observe(el)
     return () => observer.disconnect()
   }, [])
-  const compact = rowWidth > 0 && rowWidth < 720
-  const depthInline = !compact && (rowWidth === 0 || rowWidth >= 1150)
-  const showMenu = compact || (isFocused && !depthInline)
-  const budgetButtonsInline = rowWidth === 0 || rowWidth >= 640
-  const crossLabelVisible = rowWidth === 0 || rowWidth >= 640
+  // One rule at every width: below a 900px measured row the strip
+  // shows only the title and the labelled More menu (budget, depth,
+  // cross-page, readouts, then actions, in that order); at or above
+  // it everything rides inline. The threshold never moves with focus.
+  const compact = rowWidth > 0 && rowWidth < 900
+  const depthInline = !compact
+  const showMenu = compact
   const [menuOpen, setMenuOpen] = useState(false)
+  const [menuBudgetDraft, setMenuBudgetDraft] = useState('')
+  const [menuHelpOpen, setMenuHelpOpen] = useState(false)
+  useEffect(() => {
+    if (menuOpen) {
+      setMenuBudgetDraft(
+        route.budget === 'all' ? 'all' : route.budget !== null ? String(route.budget) : '',
+      )
+    }
+  }, [menuOpen, route.budget])
   const menuButtonRef = useRef<HTMLButtonElement | null>(null)
   const closeMenu = () => {
     setMenuOpen(false)
@@ -557,21 +567,20 @@ export function BoardTopControls({
             Graph overview
           </span>
         )}
-        <GraphControlCluster
-          mode={isFocused ? 'focused' : 'overview'}
-          budget={route.budget}
-          invalidBudgetParam={route.invalidBudgetParam}
-          crossPageEdges={route.crossPageEdges}
-          onBudgetChange={onBudgetChange}
-          onCrossPageEdgesChange={onCrossPageEdgesChange}
-          rootClassName="pointer-events-auto flex min-w-0 flex-nowrap items-center gap-x-3"
-          nodeTotal={nodeTotal}
-          edgeCount={edgeCount}
-          showBudgetButtons={budgetButtonsInline}
-          showCounts={!compact}
-          crossLabelVisible={crossLabelVisible}
-          afterBudget={depthInline ? depthNav : undefined}
-        />
+        {!compact && (
+          <GraphControlCluster
+            mode={isFocused ? 'focused' : 'overview'}
+            budget={route.budget}
+            invalidBudgetParam={route.invalidBudgetParam}
+            crossPageEdges={route.crossPageEdges}
+            onBudgetChange={onBudgetChange}
+            onCrossPageEdgesChange={onCrossPageEdgesChange}
+            rootClassName="pointer-events-auto flex min-w-0 flex-nowrap items-center gap-x-3"
+            nodeTotal={nodeTotal}
+            edgeCount={edgeCount}
+            afterBudget={depthInline ? depthNav : undefined}
+          />
+        )}
       </div>
       <div className="pointer-events-auto relative ml-auto flex h-8 flex-none items-center gap-0.5">
         {!showMenu ? (
@@ -602,15 +611,54 @@ export function BoardTopControls({
                   if (event.key === 'Escape') closeMenu()
                 }}
               >
-                {compact && isFocused && (
-                  <a
-                    href={overviewHref}
-                    className={menuItemClass}
-                    onClick={() => setMenuOpen(false)}
-                  >
-                    <ArrowLeftIcon className="h-3.5 w-3.5" /> Return to graph
-                  </a>
-                )}
+                <form
+                  className="border-b border-line-dark px-2 py-1.5"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    const raw = menuBudgetDraft.trim()
+                    onBudgetChange(raw === '' ? null : raw)
+                    setMenuOpen(false)
+                  }}
+                >
+                  <label className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-ink-soft">
+                    Budget
+                    <input
+                      className="h-7 w-14 rounded border border-line-dark bg-transparent px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+                      value={menuBudgetDraft}
+                      onChange={(event) => setMenuBudgetDraft(event.target.value)}
+                      placeholder={isFocused ? '100' : 'All'}
+                      aria-label="Node budget"
+                    />
+                  </label>
+                  <div className="mt-1 flex items-center gap-1">
+                    <button type="submit" className={BOARD_TEXT_BTN}>
+                      Apply
+                    </button>
+                    <button
+                      type="button"
+                      className={BOARD_TEXT_BTN}
+                      aria-pressed={route.budget === 'all'}
+                      onClick={() => {
+                        onBudgetChange(route.budget === 'all' ? null : 'all')
+                        setMenuOpen(false)
+                      }}
+                    >
+                      Unlimited
+                    </button>
+                    {route.budget !== null && (
+                      <button
+                        type="button"
+                        className={BOARD_TEXT_BTN}
+                        onClick={() => {
+                          onBudgetChange(null)
+                          setMenuOpen(false)
+                        }}
+                      >
+                        Restore default
+                      </button>
+                    )}
+                  </div>
+                </form>
                 {isFocused && focus !== null && (
                   <div className="flex items-center gap-1 px-2 py-1.5">
                     <span className="text-[10px] font-medium uppercase tracking-[0.1em] text-ink-soft">
@@ -637,6 +685,34 @@ export function BoardTopControls({
                     })}
                   </div>
                 )}
+                <div className="border-b border-line-dark px-2 py-1.5">
+                  <label className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
+                    <input
+                      type="checkbox"
+                      className="accent-teal"
+                      checked={route.crossPageEdges}
+                      onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
+                      aria-label="Cross-page links"
+                    />
+                    Cross-page
+                  </label>
+                  <button
+                    type="button"
+                    className="ml-2 text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
+                    aria-expanded={menuHelpOpen}
+                    aria-label="Budget help"
+                    onClick={() => setMenuHelpOpen((value) => !value)}
+                  >
+                    ?
+                  </button>
+                  {menuHelpOpen && (
+                    <p className="mt-1 text-[11px] leading-relaxed text-ink-soft">
+                      Cross-page links include memory links whose endpoints are on different
+                      overview pages. The budget bounds how many records the graph loads; empty or
+                      Unlimited loads everything the server allows.
+                    </p>
+                  )}
+                </div>
                 {compact && (nodeTotal !== undefined || edgeCount !== undefined) && (
                   <div className="border-t border-line-dark px-2 py-1.5 text-[10px] whitespace-nowrap text-muted-dark">
                     {nodeTotal !== undefined && <span>{formatGraphCount(nodeTotal)} nodes</span>}
@@ -644,17 +720,14 @@ export function BoardTopControls({
                     {edgeCount !== undefined && <span>{formatGraphCount(edgeCount)} edges</span>}
                   </div>
                 )}
-                {!budgetButtonsInline && (
-                  <button
-                    type="button"
+                {compact && isFocused && (
+                  <a
+                    href={overviewHref}
                     className={menuItemClass}
-                    onClick={() => {
-                      onBudgetChange(route.budget === 'all' ? null : 'all')
-                      setMenuOpen(false)
-                    }}
+                    onClick={() => setMenuOpen(false)}
                   >
-                    Unlimited budget (Enter applies a typed budget)
-                  </button>
+                    <ArrowLeftIcon className="h-3.5 w-3.5" /> Return to graph
+                  </a>
                 )}
                 <button
                   type="button"
