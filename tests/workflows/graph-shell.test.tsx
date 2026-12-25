@@ -621,6 +621,90 @@ describe('timeline overlay', () => {
     expect(screen.getByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
   }, 15000)
 
+  it('shows created, updated and deleted live writes in the graph without a reload', async () => {
+    const eventSource = installEventSourceMock()
+    window.history.replaceState(null, '', '/#/graph')
+    const stub = installFetchStub([
+      {
+        match: '/api/v1/graph/subgraph',
+        handler: (request) => {
+          if (request.url.searchParams.get('node_id') === 'memory_902') {
+            return jsonResponse({
+              nodes: [
+                { id: 'memory_902', type: 'memory', label: 'Live created memory', depth: 0, data: { importance: 5 } },
+                { id: 'memory_1', type: 'memory', label: 'Memory 1', depth: 1, data: { importance: 5 } },
+              ],
+              edges: [
+                { id: 'e902', source: 'memory_902', target: 'memory_1', type: 'memory_link', data: null },
+              ],
+              meta: { truncated: false },
+            })
+          }
+          return jsonResponse({ error: 'unexpected subgraph' }, 404)
+        },
+      },
+      {
+        match: '/api/v1/memories/902',
+        handler: () =>
+          jsonResponse({
+            id: 902,
+            title: 'Live renamed memory',
+            content: 'live',
+            context: 'live',
+            importance: 6,
+            keywords: [],
+            tags: [],
+          }),
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    await waitFor(() => expect(eventSource.instances).toHaveLength(1))
+    const source = eventSource.last()
+    let opened = false
+    const dispatch = async (frame: Record<string, unknown>) => {
+      await act(async () => {
+        if (!opened) {
+          opened = true
+          source?.dispatch('open')
+        }
+        source?.dispatch('activity', JSON.stringify(frame))
+      })
+    }
+    await dispatch({
+      seq: 1,
+      entity_type: 'memory',
+      entity_id: 902,
+      action: 'created',
+      snapshot: { id: 902, title: 'Live created memory', importance: 5 },
+      created_at: '2026-01-03T00:00:00Z',
+    })
+    expect(await screen.findByRole('button', { name: /Live created memory/ }, { timeout: 6000 })).toBeInTheDocument()
+    await dispatch({
+      seq: 2,
+      entity_type: 'memory',
+      entity_id: 902,
+      action: 'updated',
+      snapshot: { id: 902, title: 'Live renamed memory', importance: 6 },
+      created_at: '2026-01-03T00:00:00Z',
+    })
+    expect(await screen.findByRole('button', { name: /Live renamed memory/ }, { timeout: 6000 })).toBeInTheDocument()
+    await dispatch({
+      seq: 3,
+      entity_type: 'memory',
+      entity_id: 902,
+      action: 'deleted',
+      snapshot: { id: 902, title: 'Live renamed memory' },
+      created_at: '2026-01-03T00:00:00Z',
+    })
+    await waitFor(
+      () =>
+        expect(screen.queryByRole('button', { name: /Live renamed memory/ })).not.toBeInTheDocument(),
+      { timeout: 6000 },
+    )
+  }, 15000)
+
   it('ignores reads and absent-entity updates instead of looping on its own loads', async () => {
     const eventSource = installEventSourceMock()
     window.history.replaceState(null, '', '/#/graph')
