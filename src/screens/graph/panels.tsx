@@ -457,6 +457,7 @@ export function BrowserPanel({
         return (
           <SearchPanel
             route={route}
+            capabilities={capabilities}
             forgetfulVersion={forgetfulVersion}
             onSelectResult={onSelectNodeRequest}
           />

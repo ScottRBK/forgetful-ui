@@ -1,19 +1,54 @@
 import { useEffect, useRef, useState } from 'react'
-import { listEntities, listMemories } from '../../api/client'
-import type { EntityRecord, GraphNodeType, MemoryRecord } from '../../api/types'
+import {
+  listCodeArtifacts,
+  listDocuments,
+  listEntities,
+  listFiles,
+  listMemories,
+  listPlans,
+  listProjects,
+  listSkills,
+  listTasks,
+} from '../../api/client'
+import type { GraphNodeType } from '../../api/types'
 import { ErrorPanel } from '../../components/Feedback'
 import { useApiData } from '../../hooks/useApiData'
+import type { CapabilityState } from '../../hooks/useCapabilities'
 import { entityListFilterSupported } from '../../lib/forgetfulVersion'
+import { GRAPH_NODE_TYPES, nodeTypeLabel } from '../../lib/graphStyle'
+import { collectResourcePages } from '../../lib/resourcePages'
 import {
+  codeHref,
+  documentsHref,
   entitiesHref,
+  filesHref,
   type GraphRoute,
   graphHref,
   graphRouteHref,
   memoriesHref,
   navigate,
+  projectsHref,
+  skillsHref,
 } from '../../router'
+import { typeDisabledByCapability } from './clusters'
 
 const RESULT_LIMIT = 10
+
+interface SearchHit {
+  id: number
+  title: string
+  meta: string
+}
+
+interface SearchSection {
+  items: SearchHit[]
+  total: number
+}
+
+interface SearchResults {
+  sections: Partial<Record<GraphNodeType, SearchSection>>
+  errors: Partial<Record<GraphNodeType, string>>
+}
 
 function ResultButton({
   title,
@@ -40,18 +75,58 @@ function ResultButton({
   )
 }
 
+const SECTION_LABELS: Record<GraphNodeType, string> = {
+  memory: 'Memories',
+  project: 'Projects',
+  entity: 'Entities',
+  document: 'Documents',
+  code_artifact: 'Code artifacts',
+  file: 'Files',
+  skill: 'Skills',
+  plan: 'Plans',
+  task: 'Tasks',
+}
+
+function seeAllHref(type: GraphNodeType, q: string, route: GraphRoute): string | null {
+  switch (type) {
+    case 'memory':
+      return memoriesHref({ q })
+    case 'entity':
+      return entitiesHref({ q })
+    case 'project':
+      return projectsHref({ q })
+    case 'document':
+      return documentsHref({ q })
+    case 'code_artifact':
+      return codeHref({ q })
+    case 'file':
+      return filesHref({ q })
+    case 'skill':
+      return skillsHref({ q })
+    case 'plan':
+      return graphRouteHref(route, { browser: 'plans', q })
+    case 'task':
+      return null
+  }
+}
+
 /**
- * Cross-type search in the left column (restored PR #9 behaviour as
- * graph state): parallel memory/entity queries grouped by type with
- * totals. Selecting a result pans the graph to that node and opens
- * its detail; See all opens the corresponding panel filtered by q.
+ * Cross-type search in the left column: one parallel query per
+ * node type selected in the graph's Node types control (capability
+ * permitting), grouped by type with totals. Selecting a result
+ * pans the graph to that node and opens its detail; See all opens
+ * the corresponding browser filtered by q. Browser list state is
+ * untouched: search reads the route q but never writes browser
+ * filters beyond the search panel's own.
  */
 export function SearchPanel({
   route,
+  capabilities,
   forgetfulVersion,
   onSelectResult,
 }: {
   route: GraphRoute
+  capabilities: CapabilityState
   forgetfulVersion: string | null
   onSelectResult?: (type: GraphNodeType, id: number, label?: string) => void
 }) {
@@ -63,45 +138,282 @@ export function SearchPanel({
   }, [])
 
   const q = route.q
-  const memories = useApiData(
-    `search-memories-${q ?? ''}`,
-    (signal) =>
-      listMemories(
-        {
-          limit: RESULT_LIMIT,
-          offset: 0,
-          projectId: null,
-          sortBy: 'updated_at',
-          sortOrder: 'desc',
-          importanceMin: null,
-          importanceMax: null,
-          q,
-          updatedFrom: null,
-          updatedTo: null,
-        },
-        signal,
-      ),
-    q !== null,
+  const selectedTypes = GRAPH_NODE_TYPES.filter(
+    (type) => route.nodeTypes.includes(type) && !typeDisabledByCapability(type, capabilities),
   )
-  const entities = useApiData(
-    `search-entities-${q ?? ''}`,
-    (signal) => listEntities({ q, entityType: null, limit: RESULT_LIMIT, offset: 0 }, signal),
-    q !== null,
+  const selectedKey = selectedTypes.join(',')
+  const results = useApiData<SearchResults>(
+    `search-${q ?? ''}-${selectedKey}`,
+    async (signal) => {
+      const needle = (q ?? '').toLowerCase()
+      const sections: SearchResults['sections'] = {}
+      const errors: SearchResults['errors'] = {}
+      const run = async (
+        type: GraphNodeType,
+        load: () => Promise<SearchSection>,
+      ): Promise<void> => {
+        try {
+          sections[type] = await load()
+        } catch (error) {
+          errors[type] = error instanceof Error ? error.message : 'Search failed.'
+        }
+      }
+      const jobs: Promise<void>[] = []
+      for (const type of selectedTypes) {
+        if (type === 'memory') {
+          jobs.push(
+            run(type, async () => {
+              const data = await listMemories(
+                {
+                  limit: RESULT_LIMIT,
+                  offset: 0,
+                  projectId: null,
+                  sortBy: 'updated_at',
+                  sortOrder: 'desc',
+                  importanceMin: null,
+                  importanceMax: null,
+                  q,
+                  updatedFrom: null,
+                  updatedTo: null,
+                },
+                signal,
+              )
+              return {
+                items: data.memories.map((m) => ({
+                  id: m.id,
+                  title: m.title,
+                  meta: `${m.importance} importance`,
+                })),
+                total: data.total,
+              }
+            }),
+          )
+        } else if (type === 'entity') {
+          jobs.push(
+            run(type, async () => {
+              const data = await listEntities(
+                { q, entityType: null, limit: RESULT_LIMIT, offset: 0 },
+                signal,
+              )
+              return {
+                items: data.entities.map((e) => ({
+                  id: e.id,
+                  title: e.name,
+                  meta: e.entity_type,
+                })),
+                total: data.total,
+              }
+            }),
+          )
+        } else if (type === 'project') {
+          jobs.push(
+            run(type, async () => {
+              const all = await collectResourcePages(async (limit, offset, pageSignal) => {
+                const page = await listProjects(
+                  { status: null, repoName: null, limit, offset },
+                  pageSignal,
+                )
+                return {
+                  items: page.projects,
+                  total: page.total,
+                  limit: page.limit,
+                  offset: page.offset,
+                }
+              }, signal)
+              const filtered = all.items.filter((pr) => pr.name.toLowerCase().includes(needle))
+              return {
+                items: filtered.slice(0, RESULT_LIMIT).map((pr) => ({
+                  id: pr.id,
+                  title: pr.name,
+                  meta: pr.status ?? '',
+                })),
+                total: filtered.length,
+              }
+            }),
+          )
+        } else if (type === 'document') {
+          jobs.push(
+            run(type, async () => {
+              const all = await collectResourcePages(async (limit, offset, pageSignal) => {
+                const page = await listDocuments(
+                  { projectId: null, documentType: null, limit, offset },
+                  pageSignal,
+                )
+                return {
+                  items: page.documents,
+                  total: page.total,
+                  limit: page.limit,
+                  offset: page.offset,
+                }
+              }, signal)
+              const filtered = all.items.filter((d) => d.title.toLowerCase().includes(needle))
+              return {
+                items: filtered.slice(0, RESULT_LIMIT).map((d) => ({
+                  id: d.id,
+                  title: d.title,
+                  meta: d.document_type ?? '',
+                })),
+                total: filtered.length,
+              }
+            }),
+          )
+        } else if (type === 'code_artifact') {
+          jobs.push(
+            run(type, async () => {
+              const all = await collectResourcePages(async (limit, offset, pageSignal) => {
+                const page = await listCodeArtifacts(
+                  { projectId: null, language: null, limit, offset },
+                  pageSignal,
+                )
+                return {
+                  items: page.code_artifacts,
+                  total: page.total,
+                  limit: page.limit,
+                  offset: page.offset,
+                }
+              }, signal)
+              const filtered = all.items.filter((c) => c.title.toLowerCase().includes(needle))
+              return {
+                items: filtered.slice(0, RESULT_LIMIT).map((c) => ({
+                  id: c.id,
+                  title: c.title,
+                  meta: c.language ?? '',
+                })),
+                total: filtered.length,
+              }
+            }),
+          )
+        } else if (type === 'file') {
+          jobs.push(
+            run(type, async () => {
+              const all = await collectResourcePages(async (limit, offset, pageSignal) => {
+                const page = await listFiles(
+                  { projectId: null, mimeType: null, limit, offset },
+                  pageSignal,
+                )
+                return {
+                  items: page.files,
+                  total: page.total,
+                  limit: page.limit,
+                  offset: page.offset,
+                }
+              }, signal)
+              const filtered = all.items.filter((f) => f.filename.toLowerCase().includes(needle))
+              return {
+                items: filtered.slice(0, RESULT_LIMIT).map((f) => ({
+                  id: f.id,
+                  title: f.filename,
+                  meta: f.mime_type ?? '',
+                })),
+                total: filtered.length,
+              }
+            }),
+          )
+        } else if (type === 'skill') {
+          jobs.push(
+            run(type, async () => {
+              const all = await collectResourcePages(async (limit, offset, pageSignal) => {
+                const page = await listSkills(
+                  { projectId: null, importanceThreshold: null, limit, offset },
+                  pageSignal,
+                )
+                return {
+                  items: page.skills,
+                  total: page.total,
+                  limit: page.limit,
+                  offset: page.offset,
+                }
+              }, signal)
+              const filtered = all.items.filter((s) => s.name.toLowerCase().includes(needle))
+              return {
+                items: filtered.slice(0, RESULT_LIMIT).map((s) => ({
+                  id: s.id,
+                  title: s.name,
+                  meta: `${s.importance} importance`,
+                })),
+                total: filtered.length,
+              }
+            }),
+          )
+        } else if (type === 'plan') {
+          jobs.push(
+            run(type, async () => {
+              const all = await collectResourcePages(async (limit, offset, pageSignal) => {
+                const page = await listPlans(
+                  { projectId: null, status: null, limit, offset },
+                  pageSignal,
+                )
+                return {
+                  items: page.plans,
+                  total: page.total,
+                  limit: page.limit,
+                  offset: page.offset,
+                }
+              }, signal)
+              const filtered = all.items.filter((p) => p.title.toLowerCase().includes(needle))
+              return {
+                items: filtered.slice(0, RESULT_LIMIT).map((p) => ({
+                  id: p.id,
+                  title: p.title,
+                  meta: p.status ?? '',
+                })),
+                total: filtered.length,
+              }
+            }),
+          )
+        } else if (type === 'task') {
+          jobs.push(
+            run(type, async () => {
+              const plans = await collectResourcePages(async (limit, offset, pageSignal) => {
+                const page = await listPlans(
+                  { projectId: null, status: null, limit, offset },
+                  pageSignal,
+                )
+                return {
+                  items: page.plans,
+                  total: page.total,
+                  limit: page.limit,
+                  offset: page.offset,
+                }
+              }, signal)
+              const perPlan = await Promise.all(
+                plans.items.map(async (plan) => {
+                  const tasks = await collectResourcePages(async (limit, offset, pageSignal) => {
+                    const page = await listTasks({ planId: plan.id, limit, offset }, pageSignal)
+                    return {
+                      items: page.tasks,
+                      total: page.total,
+                      limit: page.limit,
+                      offset: page.offset,
+                    }
+                  }, signal)
+                  return tasks.items
+                }),
+              )
+              const filtered = perPlan
+                .flat()
+                .filter((task) => task.title.toLowerCase().includes(needle))
+              return {
+                items: filtered.slice(0, RESULT_LIMIT).map((task) => ({
+                  id: task.id,
+                  title: task.title,
+                  meta: task.state ?? '',
+                })),
+                total: filtered.length,
+              }
+            }),
+          )
+        }
+      }
+      await Promise.all(jobs)
+      return { sections, errors }
+    },
+    q !== null && selectedTypes.length > 0,
   )
 
-  const memoryItems: MemoryRecord[] =
-    memories.state.status === 'ready' ? memories.state.data.memories : []
-  const memoryTotal =
-    memories.state.status === 'ready' && typeof memories.state.data.total === 'number'
-      ? memories.state.data.total
-      : null
-  const entityItems: EntityRecord[] =
-    entities.state.status === 'ready' ? entities.state.data.entities : []
-  const entityTotal =
-    entities.state.status === 'ready' && typeof entities.state.data.total === 'number'
-      ? entities.state.data.total
-      : null
-  const showEntityFilterNotice = q !== null && !entityListFilterSupported(forgetfulVersion)
+  const ready = results.state.status === 'ready' ? results.state.data : null
+  const showEntityFilterNotice =
+    q !== null && selectedTypes.includes('entity') && !entityListFilterSupported(forgetfulVersion)
 
   return (
     <div className="space-y-5 p-3">
@@ -113,15 +425,15 @@ export function SearchPanel({
         }}
       >
         <label htmlFor="global-search-input" className="sr-only">
-          Search memories and entities
+          Search selected node types
         </label>
         <input
           id="global-search-input"
           ref={inputRef}
-          aria-label="Search memories and entities"
+          aria-label="Search selected node types"
           value={searchInput}
           onChange={(event) => setSearchInput(event.target.value)}
-          placeholder="Search across memories and entities"
+          placeholder="Search selected node types"
           className="field min-w-0 flex-1"
         />
         <button type="submit" aria-label="Apply search" className="btn-compact">
@@ -130,7 +442,9 @@ export function SearchPanel({
       </form>
 
       {q === null ? (
-        <p className="text-[12px] text-muted">Type to search memories and entities</p>
+        <p className="text-[12px] text-muted">
+          Type to search {selectedTypes.map((t) => nodeTypeLabel(t).toLowerCase()).join(', ')}
+        </p>
       ) : null}
 
       {showEntityFilterNotice ? (
@@ -140,103 +454,71 @@ export function SearchPanel({
         </p>
       ) : null}
 
-      {q !== null ? (
-        <>
-          <section aria-labelledby="search-memories-heading">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 id="search-memories-heading" className="text-[13px] font-semibold text-ink">
-                Memories{memoryTotal === null ? '' : ` (${memoryTotal.toLocaleString()})`}
-              </h3>
-              {memoryTotal !== null && memoryTotal > RESULT_LIMIT && (
-                <a
-                  href={memoriesHref({ q })}
-                  className="text-[11px] font-medium text-teal hover:underline"
-                >
-                  See all {memoryTotal.toLocaleString()}
-                </a>
-              )}
-            </div>
-            {memories.state.status === 'loading' && (
-              <p className="mt-3 text-[12px] text-muted">Loading memories…</p>
-            )}
-            {memories.state.status === 'error' && (
-              <div className="mt-3">
-                <ErrorPanel
-                  title="Could not load memories"
-                  message={memories.state.message}
-                  onRetry={memories.retry}
-                />
-              </div>
-            )}
-            {memories.state.status === 'ready' && memoryItems.length === 0 && (
-              <p className="mt-3 text-[12px] text-muted">No memories match</p>
-            )}
-            {memories.state.status === 'ready' && memoryItems.length > 0 && (
-              <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
-                {memoryItems.map((memory) => (
-                  <ResultButton
-                    key={memory.id}
-                    title={memory.title}
-                    meta={`${memory.importance} importance`}
-                    onSelect={() =>
-                      onSelectResult
-                        ? onSelectResult('memory', memory.id, memory.title)
-                        : navigate(graphHref({ focus: { type: 'memory', id: memory.id } }))
-                    }
-                  />
-                ))}
-              </ul>
-            )}
-          </section>
+      {q !== null && results.state.status === 'loading' && (
+        <p className="text-[12px] text-muted">Searching…</p>
+      )}
+      {q !== null && results.state.status === 'error' && (
+        <ErrorPanel
+          title="Could not search"
+          message={results.state.message}
+          onRetry={results.retry}
+        />
+      )}
 
-          <section aria-labelledby="search-entities-heading">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 id="search-entities-heading" className="text-[13px] font-semibold text-ink">
-                Entities{entityTotal === null ? '' : ` (${entityTotal.toLocaleString()})`}
-              </h3>
-              {entityTotal !== null && entityTotal > RESULT_LIMIT && (
-                <a
-                  href={entitiesHref({ q })}
-                  className="text-[11px] font-medium text-teal hover:underline"
-                >
-                  See all {entityTotal.toLocaleString()}
-                </a>
-              )}
-            </div>
-            {entities.state.status === 'loading' && (
-              <p className="mt-3 text-[12px] text-muted">Loading entities…</p>
-            )}
-            {entities.state.status === 'error' && (
-              <div className="mt-3">
-                <ErrorPanel
-                  title="Could not load entities"
-                  message={entities.state.message}
-                  onRetry={entities.retry}
-                />
+      {q !== null &&
+        ready !== null &&
+        selectedTypes.map((type) => {
+          const section = ready.sections[type]
+          const error = ready.errors[type]
+          const label = SECTION_LABELS[type]
+          const seeAll =
+            section && section.total > RESULT_LIMIT && q !== null
+              ? seeAllHref(type, q, route)
+              : null
+          return (
+            <section key={type} aria-labelledby={`search-${type}-heading`}>
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <h3 id={`search-${type}-heading`} className="text-[13px] font-semibold text-ink">
+                  {label}
+                  {section ? ` (${section.total.toLocaleString()})` : ''}
+                </h3>
+                {seeAll && (
+                  <a href={seeAll} className="text-[11px] font-medium text-teal hover:underline">
+                    See all {section?.total.toLocaleString()}
+                  </a>
+                )}
               </div>
-            )}
-            {entities.state.status === 'ready' && entityItems.length === 0 && (
-              <p className="mt-3 text-[12px] text-muted">No entities match</p>
-            )}
-            {entities.state.status === 'ready' && entityItems.length > 0 && (
-              <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
-                {entityItems.map((entity) => (
-                  <ResultButton
-                    key={entity.id}
-                    title={entity.name}
-                    meta={entity.entity_type}
-                    onSelect={() =>
-                      onSelectResult
-                        ? onSelectResult('entity', entity.id, entity.name)
-                        : navigate(graphHref({ focus: { type: 'entity', id: entity.id } }))
-                    }
+              {error !== undefined && (
+                <div className="mt-3">
+                  <ErrorPanel
+                    title={`Could not load ${label}`}
+                    message={error}
+                    onRetry={results.retry}
                   />
-                ))}
-              </ul>
-            )}
-          </section>
-        </>
-      ) : null}
+                </div>
+              )}
+              {error === undefined && section && section.items.length === 0 && (
+                <p className="mt-3 text-[12px] text-muted">No {label.toLowerCase()} match</p>
+              )}
+              {error === undefined && section && section.items.length > 0 && (
+                <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
+                  {section.items.map((hit) => (
+                    <ResultButton
+                      key={hit.id}
+                      title={hit.title}
+                      meta={hit.meta}
+                      onSelect={() =>
+                        onSelectResult
+                          ? onSelectResult(type, hit.id, hit.title)
+                          : navigate(graphHref({ focus: { type, id: hit.id } }))
+                      }
+                    />
+                  ))}
+                </ul>
+              )}
+            </section>
+          )
+        })}
     </div>
   )
 }

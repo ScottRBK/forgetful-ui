@@ -43,8 +43,120 @@ describe('legacy search address', () => {
     expect(route.focus).toBeNull()
   })
 
+  it('searches only the selected node types', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=search&q=acme&types=memory')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: (request) =>
+          echoPageResponse([memory(101, { title: 'Acme hit memory' })], request, 'memories', 1),
+      },
+      {
+        match: '/api/v1/entities',
+        handler: (request) => echoPageResponse([], request, 'entities', 0),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Acme hit memory/ })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Entities' })).not.toBeInTheDocument()
+    expect(fetcher.requests.some((request) => request.url.pathname === '/api/v1/entities')).toBe(
+      false,
+    )
+  })
+
+  it('searches every selected type, grouped with totals', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?browser=search&q=acme&types=memory,project,entity,document,code_artifact,file,skill,plan,task',
+    )
+    installFetchStub([
+      {
+        match: '/api/v1/projects',
+        handler: (request) =>
+          echoPageResponse([project(7, 'Acme project')], request, 'projects', 1),
+      },
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: (request) =>
+          echoPageResponse([memory(101, { title: 'Acme hit memory' })], request, 'memories', 1),
+      },
+      {
+        match: '/api/v1/entities',
+        handler: (request) => echoPageResponse([], request, 'entities', 0),
+      },
+      {
+        match: '/api/v1/documents',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 201, title: 'Acme document', document_type: 'note' }],
+            request,
+            'documents',
+            1,
+          ),
+      },
+      {
+        match: '/api/v1/code-artifacts',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 301, title: 'Acme code', language: 'TypeScript' }],
+            request,
+            'code_artifacts',
+            1,
+          ),
+      },
+      {
+        match: '/api/v1/files',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 401, filename: 'acme.txt', mime_type: 'text/plain' }],
+            request,
+            'files',
+            1,
+          ),
+      },
+      {
+        match: '/api/v1/skills',
+        handler: (request) =>
+          echoPageResponse([{ id: 501, name: 'Acme skill', importance: 5 }], request, 'skills', 1),
+      },
+      {
+        match: '/api/v1/plans',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 55, title: 'Acme plan', status: 'active', project_id: 7 }],
+            request,
+            'plans',
+            1,
+          ),
+      },
+      {
+        match: '/api/v1/tasks',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 66, title: 'Acme task', state: 'todo', plan_id: 55 }],
+            request,
+            'tasks',
+            1,
+          ),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Acme hit memory/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme project/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme document/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme code/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /acme\.txt/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme skill/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme plan/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme task/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Entities \(0\)/ })).toBeInTheDocument()
+  })
+
   it('opens the search panel filtered by the search query', async () => {
-    window.history.replaceState(null, '', '/#/search?q=acme')
+    window.history.replaceState(null, '', '/#/search?q=acme&types=memory,entity')
     const fetcher = installFetchStub([
       ...connectionRoutes,
       {
