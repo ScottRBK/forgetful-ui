@@ -747,7 +747,7 @@ export function RightColumn({
             onSelect={selectNode}
             hiddenEdgeCount={hiddenEdgeCount}
           />
-          <div className="shrink-0 border-t border-line-dark px-1 pt-1">
+          <div className="min-h-0 shrink overflow-y-auto border-t border-line-dark px-1 pt-1">
             <EdgeGroupFilter
               hidden={route.hiddenEdgeGroups}
               onToggle={isFocused ? focusedToggleEdgeGroup : ov.toggleEdgeGroup}

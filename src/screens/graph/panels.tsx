@@ -175,7 +175,7 @@ export function NodesInViewPanel({
   hiddenEdgeCount?: number
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-24 flex-1 flex-col">
       <ul className="min-h-0 flex-1 overflow-y-auto p-1.5" aria-label="Nodes in this graph">
         {nodes.map((node) => {
           const selected = node.id === selectedId
