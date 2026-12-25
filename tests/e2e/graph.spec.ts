@@ -1354,6 +1354,99 @@ test('graph overview reports a later-page failure and retries from the start', a
   expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(5) // compact probe + 4 paginated
 })
 
+test('sequential loading reframes after every page without manual zoom', async ({ page }) => {
+  let graphRequests = 0
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/.well-known') {
+      await route.fulfill(
+        json({
+          schema_version: 1,
+          capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      graphRequests += 1
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      const limit = Number(url.searchParams.get('limit') ?? 100)
+      const slice = Array.from({ length: Math.max(0, Math.min(limit, 450 - offset)) }, (_, i) => ({
+        id: `memory_${2000 + offset + i}`,
+        type: 'memory',
+        label: `Seq memory ${offset + i}`,
+        data: { id: 2000 + offset + i, importance: 5 },
+      }))
+      await route.fulfill(
+        json({
+          nodes: slice,
+          edges: [],
+          meta: {
+            memory_count: slice.length,
+            total_memory_count: 450,
+            offset,
+            limit: slice.length,
+            has_more: offset + limit < 450,
+            entity_count: 0,
+            project_count: 0,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 0,
+          },
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.goto('/#/graph?load=sequential')
+  const graphContainer = page.locator('[data-graph-engine]')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  const zoomOf = (value: string | null) => Number(value?.split(':')[0] ?? '0')
+  const settledZoom = async () => {
+    let settled = ''
+    await expect
+      .poll(
+        async () => {
+          const first = await graphContainer.getAttribute('data-graph-camera')
+          await page.waitForTimeout(350)
+          const second = await graphContainer.getAttribute('data-graph-camera')
+          settled = first !== null && first === second && first !== '1:0:0' ? first : ''
+          return settled
+        },
+        { timeout: 15_000 },
+      )
+      .not.toBe('')
+    return zoomOf(settled)
+  }
+  await expect.poll(() => graphRequests, { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
+  await page.waitForTimeout(700)
+  const earlyZoom = zoomOf(await graphContainer.getAttribute('data-graph-camera'))
+  await expect.poll(() => graphRequests, { timeout: 15_000 }).toBeGreaterThanOrEqual(4)
+  await page.waitForTimeout(700)
+  const laterZoom = zoomOf(await graphContainer.getAttribute('data-graph-camera'))
+  // Each sequential page reframed the camera smoothly (zoom shrank as
+  // the bounds grew) with no manual reframe or wheel zoom.
+  expect(earlyZoom).toBeGreaterThan(0)
+  expect(laterZoom).toBeLessThan(earlyZoom * 0.92)
+  await expect.poll(() => graphRequests, { timeout: 15_000 }).toBe(5)
+  const finalZoom = await settledZoom()
+  expect(finalZoom).toBeLessThanOrEqual(laterZoom)
+})
+
 test('graph overview appends beyond one thousand without moving the camera', async ({ page }) => {
   test.setTimeout(120_000)
   const total = 1001
