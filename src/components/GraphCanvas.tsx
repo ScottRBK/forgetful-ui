@@ -455,7 +455,12 @@ export default function GraphCanvas({
       return
     }
     loadingFitDoneRef.current = false
-    if (autoFitPending.current && autoFitImmediate.current && !centerId && storeRef.current.nodes.length > 0) {
+    if (
+      autoFitPending.current &&
+      autoFitImmediate.current &&
+      !centerId &&
+      storeRef.current.nodes.length > 0
+    ) {
       // Fit before the settled jump: glide from the library
       // auto-zoom to the fitted framing in the same commit the
       // data lands, so first paint is already travelling to the
