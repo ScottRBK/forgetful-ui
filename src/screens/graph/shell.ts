@@ -25,7 +25,12 @@ export function useBrowserSelect({
   selectedRef?: React.RefObject<GraphNodeRecord | null>
 }): {
   onDockClickCapture: (event: React.MouseEvent) => void
-  selectRecord: (type: GraphNodeType, id: number, label?: string, planAnchorId?: number | null) => void
+  selectRecord: (
+    type: GraphNodeType,
+    id: number,
+    label?: string,
+    planAnchorId?: number | null,
+  ) => void
   handleRecordCreated: (type: GraphNodeType, id: number, label?: string) => Promise<void>
 } {
   const handleBrowserSelect = useCallback(
@@ -51,8 +56,9 @@ export function useBrowserSelect({
                 ? {
                     planAnchorId:
                       taskPlanId ??
-                      (merge.mergedNodes.find((node) => node.id === nodeId)?.data
-                        .plan_id as number | undefined) ??
+                      (merge.mergedNodes.find((node) => node.id === nodeId)?.data.plan_id as
+                        | number
+                        | undefined) ??
                       route.planAnchorId ??
                       null,
                   }

@@ -300,7 +300,10 @@ function GraphShellOverview({
     effectiveNode?.type ??
     (urlDetail.nodeId !== null ? parseGraphNodeId(urlDetail.nodeId)?.type : null)
   const leftSurfaceVisible =
-    (boardPlanId === null || gateNodeType === 'task' || gateNodeType === 'plan' || leftView === 'browser') &&
+    (boardPlanId === null ||
+      gateNodeType === 'task' ||
+      gateNodeType === 'plan' ||
+      leftView === 'browser') &&
     layout.leftOpen &&
     mobileLeftAllowed &&
     ((leftView === 'browser' && browseCollection !== '') ||
@@ -504,8 +507,7 @@ function GraphShellOverview({
           (rawDetailNode?.type === 'plan'
             ? (parseGraphNodeId(rawDetailNode.id)?.id ?? null)
             : null) ??
-          (selectedNodeId !== null &&
-          parseGraphNodeId(selectedNodeId)?.type === 'plan'
+          (selectedNodeId !== null && parseGraphNodeId(selectedNodeId)?.type === 'plan'
             ? (parseGraphNodeId(selectedNodeId)?.id ?? null)
             : null) ??
           (route.focus?.type === 'plan' ? route.focus.id : null) ??
@@ -514,7 +516,15 @@ function GraphShellOverview({
       if (type === 'task' && ctx !== null) setPlanContextTask({ planId: ctx, taskId: id })
       selectRecord(type, id, label, type === 'task' ? ctx : undefined)
     },
-    [selectRecord, planContextTask, effectiveNode, rawDetailNode, selectedNodeId, route.focus, route.planAnchorId],
+    [
+      selectRecord,
+      planContextTask,
+      effectiveNode,
+      rawDetailNode,
+      selectedNodeId,
+      route.focus,
+      route.planAnchorId,
+    ],
   )
   const handleNodeSelect = useCallback(
     (id: string) => {
@@ -547,7 +557,7 @@ function GraphShellOverview({
         )
       }
     },
-    [route, selectNode, selectedNodeId],
+    [route, selectNode, selectedNodeId, merge.mergedNodes, planContextTask],
   )
   const scopedProjectId = route.projectId ?? (focus?.type === 'project' ? focus.id : null)
   const selectedPlanTask = selectedPlanTaskFor(route, effectiveNode)
