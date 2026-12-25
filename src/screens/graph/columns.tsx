@@ -709,20 +709,23 @@ export function RightColumn({
       )}
       {bothPanelsOpen && (
         <div
-          role="separator"
-          aria-orientation="horizontal"
-          aria-label="Resize activity and in-view panels"
-          aria-valuemin={STREAM_PCT_MIN}
-          aria-valuemax={STREAM_PCT_MAX}
-          aria-valuenow={Math.round(streamPct)}
-          aria-valuetext={`${Math.round(streamPct)}% activity`}
-          tabIndex={0}
+          {...{
+            role: 'separator' as const,
+            'aria-orientation': 'horizontal' as const,
+            'aria-label': 'Resize activity and in-view panels',
+            'aria-valuemin': STREAM_PCT_MIN,
+            'aria-valuemax': STREAM_PCT_MAX,
+            'aria-valuenow': Math.round(streamPct),
+            'aria-valuetext': `${Math.round(streamPct)}% activity`,
+            'aria-controls': 'status-column',
+            tabIndex: 0,
+            onPointerDown: onSplitterPointerDown,
+            onPointerMove: onSplitterPointerMove,
+            onPointerUp: onSplitterPointerEnd,
+            onPointerCancel: onSplitterPointerEnd,
+            onKeyDown: onSplitterKeyDown,
+          }}
           className="group flex h-3 shrink-0 cursor-row-resize touch-none items-center justify-center focus-visible:outline-2 focus-visible:outline-teal-300"
-          onPointerDown={onSplitterPointerDown}
-          onPointerMove={onSplitterPointerMove}
-          onPointerUp={onSplitterPointerEnd}
-          onPointerCancel={onSplitterPointerEnd}
-          onKeyDown={onSplitterKeyDown}
         >
           <span className="h-1 w-10 rounded-full bg-line group-hover:bg-teal-300" />
         </div>
