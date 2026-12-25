@@ -314,9 +314,7 @@ test('shows an error, retries, handles empty results and a missing record', asyn
   })
   await page.goto('/#/memories')
   await page.getByRole('link', { name: 'Synthetic deleted record' }).click()
-  await expect(page.getByText('Node not found')).toBeVisible()
-  await expect(page.getByText(/selected record is unavailable/)).toBeVisible()
-  await expect(page.getByText(/may have been deleted/)).toBeVisible()
+  await expect(page.getByText(/No memory with id \d+ exists/)).toBeVisible()
 })
 
 test('supports browser back and forward through list, detail and graph', async ({ page }) => {
@@ -451,8 +449,7 @@ test('focuses a successful detail after a previous missing record', async ({ pag
 
   await page.goto('/#/memories')
   await page.getByRole('link', { name: missing.title, exact: true }).click()
-  await expect(page.getByText('Node not found')).toBeVisible()
-  await expect(page.getByText(/selected record is unavailable/)).toBeVisible()
+  await expect(page.getByText(/No memory with id \d+ exists/)).toBeVisible()
 
   await page.getByRole('button', { name: /^(Back to|Close detail)/ }).click()
   // Closing the detail restores the browser; select the good record.
@@ -741,6 +738,11 @@ test('preserves sort and filter context through Graph and back', async ({ page }
   expect(hashQuery().has('memory')).toBe(false)
   await expectFilterContext()
   // The overview must render from a real fixture, not an error state.
+  const moreMenuButton = page.getByRole('button', { name: 'More actions' })
+  if (await moreMenuButton.isVisible().catch(() => false)) {
+    const stripMenu = page.getByRole('menu')
+    if (!(await stripMenu.isVisible().catch(() => false))) await moreMenuButton.click()
+  }
   await expect(page.getByText(/^[\d,]+ nodes$/)).toBeVisible()
 
   const listsBeforeSecondReturn = listRequestCount()

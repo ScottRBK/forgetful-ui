@@ -13,6 +13,31 @@ type CopperCentroid = {
   y: number
 }
 
+async function clickStrip(page: Page, name: string) {
+  const button = page.getByRole('button', { name })
+  if (await button.isVisible().catch(() => false)) {
+    await button.click()
+    return
+  }
+  const more = page.getByRole('button', { name: 'More actions' })
+  if (await more.isVisible().catch(() => false)) {
+    const menu = page.getByRole('menu')
+    if (!(await menu.isVisible().catch(() => false))) await more.click()
+  }
+  await page.getByRole('button', { name }).click()
+}
+
+async function expectStripReadout(page: Page, pattern: RegExp, options?: { timeout?: number }) {
+  const more = page.getByRole('button', { name: 'More actions' })
+  if (await more.isVisible().catch(() => false)) {
+    const menu = page.getByRole('menu')
+    if (!(await menu.isVisible().catch(() => false))) {
+      await more.click()
+    }
+  }
+  await expect(page.getByText(pattern)).toBeVisible(options)
+}
+
 async function findCopperCentroid(page: Page): Promise<CopperCentroid | null> {
   return page.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
     const context = canvas.getContext('2d')
@@ -594,8 +619,8 @@ test('bare graph loads a paginated memory and project overview', async ({ page }
   await expect(page.getByLabel('Include File')).not.toBeChecked()
   await expect(page.getByLabel('Memory', { exact: true }).locator('..')).toContainText('· 3')
   await expect(page.getByLabel('Project', { exact: true }).locator('..')).toContainText('· 1')
-  await expect(page.getByText(/3 edges/)).toBeVisible()
-  await expect(page.getByText(/4 nodes/)).toBeVisible()
+  await expectStripReadout(page, /3 edges/)
+  await expectStripReadout(page, /4 nodes/)
 
   const overviewRequests = requests.filter((url) => url.pathname === '/api/v1/graph')
   // Compact probe first (offset 0), then the paginated walk on this stub.
@@ -1189,7 +1214,7 @@ test('project overview filters memories at the API and scopes optional records',
   ]) {
     await expect(page.getByRole('button', { name: new RegExp(label) })).toHaveCount(0)
   }
-  await expect(page.getByText(/9 nodes/)).toBeVisible()
+  await expectStripReadout(page, /9 nodes/)
   const graphRequest = requests.find((url) => url.pathname === '/api/v1/graph')
   expect(graphRequest?.searchParams.get('project_id')).toBe('2')
   expect(requests.some((url) => url.pathname === '/api/v1/projects')).toBe(false)
@@ -1242,8 +1267,8 @@ test('project overview keeps the requested project when it has no memories', asy
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
   await expect(page.getByRole('button', { name: /Empty project/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Project with memory/ })).toHaveCount(0)
-  await expect(page.getByText(/1 nodes/)).toBeVisible()
-  await expect(page.getByText(/0 edges?/)).toBeVisible()
+  await expectStripReadout(page, /1 nodes/)
+  await expectStripReadout(page, /0 edges?/)
 })
 
 test('graph overview reports a later-page failure and retries from the start', async ({ page }) => {
@@ -1325,7 +1350,7 @@ test('graph overview reports a later-page failure and retries from the start', a
   await alert.getByRole('button', { name: 'Retry' }).click()
   await retryRequest
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
-  await expect(page.getByText(/4 nodes/)).toBeVisible()
+  await expectStripReadout(page, /4 nodes/)
   expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(5) // compact probe + 4 paginated
 })
 
@@ -1408,7 +1433,7 @@ test('graph overview appends beyond one thousand without moving the camera', asy
   const cameraBefore = await graphContainer.getAttribute('data-graph-camera')
   if (!cameraBefore) throw new Error('Canvas camera was not reported')
   releaseRest?.()
-  await expect(page.getByText(/1,002 nodes/)).toBeVisible({ timeout: 60_000 })
+  await expectStripReadout(page, /1,002 nodes/, { timeout: 60_000 })
   // During load the camera frames the growing set (zoom shrinks as
   // pages land); after completion it is frozen.
   await page.waitForFunction(
@@ -2142,7 +2167,7 @@ test('overview fits 1,500 memories loaded through concurrent paging', async ({ p
   // Concurrent paging appends the remaining 100-node pages; the
   // camera authority keeps the first sample's fit throughout.
   // Arrival order races under concurrency, so offsets compare sorted.
-  await expect(page.getByText(/1,500 nodes/)).toBeVisible()
+  await expectStripReadout(page, /1,500 nodes/)
   expect([...offsets].sort((a, b) => a - b)).toEqual([
     0,
     ...Array.from({ length: 15 }, (_, index) => index * 100),
@@ -2584,7 +2609,7 @@ test('graph overview refreshes on demand without polling', async ({ page }) => {
     const url = new URL(request.url())
     return url.pathname === '/api/v1/graph' && url.searchParams.get('offset') === '0'
   })
-  await page.getByRole('button', { name: 'Refresh overview' }).click()
+  await clickStrip(page, 'Refresh overview')
   await refreshRequest
   await expect(page.getByText('Refreshed overview memory')).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText('Initial overview memory')).toHaveCount(0)
@@ -2690,16 +2715,16 @@ test('overview core visibility hides nodes and incident edges without refetching
   await expect(page).toHaveURL(/#\/graph\?hide=memory$/)
   await expect(page.getByRole('button', { name: /Visible memory/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Visible project/ })).toBeVisible()
-  await expect(page.getByText(/1 nodes/)).toBeVisible()
-  await expect(page.getByText(/0 edges?/)).toBeVisible()
+  await expectStripReadout(page, /1 nodes/)
+  await expectStripReadout(page, /0 edges?/)
   expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
 
   await projectToggle.uncheck()
   await expect(page).toHaveURL(/#\/graph\?hide=memory%2Cproject$/)
   await expect(page.getByText('No visible nodes', { exact: true })).toBeVisible()
   await expect(page.getByText('No graph records', { exact: true })).toHaveCount(0)
-  await expect(page.getByText(/0 nodes/)).toBeVisible()
-  await expect(page.getByText(/0 edges?/)).toBeVisible()
+  await expectStripReadout(page, /0 nodes/)
+  await expectStripReadout(page, /0 edges?/)
   expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
 
   await memoryToggle.check()
@@ -2707,7 +2732,7 @@ test('overview core visibility hides nodes and incident edges without refetching
   await expect(page).toHaveURL(/#\/graph$/)
   await expect(page.getByRole('button', { name: /Visible memory/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Visible project/ })).toBeVisible()
-  await expect(page.getByText(/2 nodes/)).toBeVisible()
+  await expectStripReadout(page, /2 nodes/)
   await expect(page.getByText(/1 edge/)).toBeVisible()
   expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
 })
@@ -2870,13 +2895,13 @@ test('hiding projects keeps project-scoped documents and code from typed edges',
   await expect(page.getByRole('button', { name: /Foreign document/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Foreign code/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Scoped project/ })).toHaveCount(0)
-  await expect(page.getByText(/3 nodes/)).toBeVisible()
-  await expect(page.getByText(/0 edges?/)).toBeVisible()
+  await expectStripReadout(page, /3 nodes/)
+  await expectStripReadout(page, /0 edges?/)
 
   await page.getByRole('checkbox', { name: 'Project', exact: true }).check()
   await expect(page.getByRole('button', { name: /Scoped project/ })).toBeVisible()
-  await expect(page.getByText(/4 nodes/)).toBeVisible()
-  await expect(page.getByText(/3 edges?/)).toBeVisible()
+  await expectStripReadout(page, /4 nodes/)
+  await expectStripReadout(page, /3 edges?/)
   await expect(page.getByRole('button', { name: /Foreign document/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Foreign code/ })).toHaveCount(0)
   expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
@@ -2958,8 +2983,8 @@ test('both core types can be hidden while optional records remain visible', asyn
   await expect(page.getByRole('button', { name: /Visible code/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Hidden memory/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Hidden project/ })).toHaveCount(0)
-  await expect(page.getByText(/2 nodes/)).toBeVisible()
-  await expect(page.getByText(/0 edges?/)).toBeVisible()
+  await expectStripReadout(page, /2 nodes/)
+  await expectStripReadout(page, /0 edges?/)
   await expect(page.getByText('No visible nodes', { exact: true })).toHaveCount(0)
 })
 
@@ -3029,7 +3054,7 @@ test('hiding memories keeps independently linked non-memory records', async ({ p
   await expect(page.getByRole('button', { name: /Kept document/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Kept project/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Hidden memory/ })).toHaveCount(0)
-  await expect(page.getByText(/2 nodes/)).toBeVisible()
+  await expectStripReadout(page, /2 nodes/)
   await expect(page.getByText(/1 edge/)).toBeVisible()
 })
 
@@ -3148,7 +3173,7 @@ test('visibility persists through reload, focus, depth, overview, refresh and hi
     const url = new URL(request.url())
     return url.pathname === '/api/v1/graph' && url.searchParams.get('offset') === '0'
   })
-  await page.getByRole('button', { name: 'Refresh overview' }).click()
+  await clickStrip(page, 'Refresh overview')
   await refreshRequest
   await expect(page.getByRole('button', { name: /Persistent project/ })).toHaveCount(0)
   expect(overviewRequests.every((url) => !url.searchParams.has('hide'))).toBe(true)
@@ -3270,11 +3295,11 @@ test('canvas controls are stable and refresh issues exactly one request', async 
       timeout: 15_000,
     },
   )
-  await sampleStable('Refresh overview')
+  await sampleStable('More actions')
   const loadWave = graphRequests.length
   await page.waitForTimeout(3000)
   expect(graphRequests).toHaveLength(loadWave)
-  await page.getByRole('button', { name: 'Refresh overview' }).click()
+  await clickStrip(page, 'Refresh overview')
   await page.waitForTimeout(1200)
   expect(graphRequests).toHaveLength(loadWave + 1) // refresh is one walk; the probe is amortised
 
@@ -3364,8 +3389,8 @@ test('visibility toggles do not restart a gated later page', async ({ page }) =>
   expect(offsets.filter((offset) => offset === 0)).toHaveLength(2)
 
   releaseSecond?.()
-  await expect(page.getByText(/1 nodes/)).toBeVisible({ timeout: 15_000 })
-  await expect(page.getByText(/0 edges?/)).toBeVisible()
+  await expectStripReadout(page, /1 nodes/, { timeout: 15_000 })
+  await expectStripReadout(page, /0 edges?/)
   await expect(page.getByRole('button', { name: /Gated project/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Gated memory/ })).toHaveCount(0)
   expect(offsets).toEqual([0, 0, 1])
@@ -4399,7 +4424,7 @@ test('paints despite cross-page edges to later pages with zero page errors', asy
   })
 
   await page.goto('/#/graph')
-  await expect(page.getByText(/251 nodes/)).toBeVisible({ timeout: 30_000 })
+  await expectStripReadout(page, /251 nodes/, { timeout: 30_000 })
   await page.waitForTimeout(1500)
   expect(pageErrors).toEqual([])
   const ink = await measureInkBox(page)

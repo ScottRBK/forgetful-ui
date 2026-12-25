@@ -607,6 +607,11 @@ test('dashboard address lands on the graph with status folded in', async ({ page
 
   await expect(page.getByRole('region', { name: 'Graph canvas' })).toBeVisible()
   await expect(page.getByText('Connected').first()).toBeVisible()
+  const moreMenuButton = page.getByRole('button', { name: 'More actions' })
+  if (await moreMenuButton.isVisible().catch(() => false)) {
+    const stripMenu = page.getByRole('menu')
+    if (!(await stripMenu.isVisible().catch(() => false))) await moreMenuButton.click()
+  }
   await expect(page.getByText(/^\d[\d,]* nodes$/)).toBeVisible()
   await expect.poll(() => requests.some((url) => url.pathname === '/api/v1/graph')).toBe(true)
 })
@@ -1211,11 +1216,16 @@ test('plan board loads detail only on selection and keeps filters when closing',
   expect(requests.filter((url) => url.pathname === '/api/v1/tasks/67')).toHaveLength(0)
 
   await page.reload()
-  // Selection is not in the address: reload lands back on the browser,
-  // and reopening the plan restores its detail in place.
-  await page.getByRole('link', { name: /Synthetic plan/ }).click()
+  // Selection is in the address (browserId=66): reload restores the task
+  // detail, and Back returns to the plan.
+  await expect(
+    page.locator('[data-task-detail]').getByText('Synthetic task description.'),
+  ).toBeVisible()
+  await page.getByRole('button', { name: 'Back to plan' }).click()
   await expect(page.getByRole('heading', { name: 'Synthetic plan' })).toBeVisible()
-  await page.getByRole('button', { name: 'Open task board' }).click()
+  // The board address (board=55) survives the reload and the return
+  // to the plan, so it is already open beside the plan detail.
+  await expect(page.getByRole('region', { name: 'Doing', exact: true })).toBeVisible()
   await page.getByRole('button', { name: /Synthetic task/ }).click()
   await expect(
     page.locator('[data-task-detail]').getByText('Synthetic task description.'),
@@ -1291,7 +1301,7 @@ test('plan board loads detail only on selection and keeps filters when closing',
   await expect(page.getByLabel('Plan status filter')).toHaveValue('active')
 
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/#/graph?node=task_66&browser=plans&browserId=55')
+  await page.goto('/#/graph?node=task_66&browser=plans&browserId=55&board=55')
   const mobileDetail = page.locator('[data-task-detail]')
   await expect(mobileDetail.getByText('Synthetic task description.')).toBeVisible()
   await expect(page.locator('#collections-column [data-task-detail]')).toBeVisible()
@@ -1307,7 +1317,7 @@ test('plan board loads detail only on selection and keeps filters when closing',
   await page.getByRole('button', { name: 'Back to plan' }).click()
   await expect(page.locator('[data-plan-board]')).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Synthetic plan' })).toBeVisible()
-  await expect(page).toHaveURL(/#\/graph\?node=task_66&browser=plans&browserId=55$/)
+  await expect(page).toHaveURL(/#\/graph\?node=task_66&browser=plans&browserId=55/)
   overflow = await page.evaluate(
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   )
@@ -2348,7 +2358,8 @@ test('skills shows content, associations and importance_threshold filter', async
   // The license value rides the write editor, which this stub does not
   // advertise; the read-only detail is covered by the asserts above.
   await page.getByRole('button', { name: 'More actions' }).click()
-  await expect(page.getByText(/Unlimited budget/)).toBeVisible()
+  await expect(page.getByLabel('Node budget')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Unlimited' })).toBeVisible()
   await page.getByRole('button', { name: 'More actions' }).click()
   await expect(page.getByText('Linked memories')).toBeVisible()
   await expect(page.getByText('901')).toBeVisible()
@@ -2425,7 +2436,7 @@ test('timeline paginates activity and labels historical snapshots', async ({ pag
   await expect(page.locator('pre').filter({ hasText: 'Historical title' })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Open memory #901' })).toHaveAttribute(
     'href',
-    '#/graph?node=memory_901',
+    /node=memory_901/,
   )
 
   const firstList = requests.filter((url) => url.pathname === '/api/v1/activity').at(-1)
@@ -2754,8 +2765,7 @@ test('new page list errors retry and detail 404 are explicit', async ({ page }) 
   retryClicked = true
   await documentsRegion.getByRole('button', { name: 'Retry' }).click()
   await page.getByRole('link', { name: /Synthetic document/ }).click()
-  await expect(page.getByText('Node not found')).toBeVisible()
-  await expect(page.getByText(/selected record is unavailable/)).toBeVisible()
+  await expect(page.getByText(/No document with id \d+ exists/)).toBeVisible()
 })
 
 test('per-type entries open the graph with hosted panels', async ({ page }) => {
