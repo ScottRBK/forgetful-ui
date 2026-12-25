@@ -21,7 +21,7 @@ import {
   edgeGroupsInUse,
   entityRelationshipSubtypes,
 } from '../../lib/graphEdges'
-import { CORE_GRAPH_NODE_TYPES, nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
+import { CORE_GRAPH_NODE_TYPES, GRAPH_NODE_TYPES, nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
 import type { GraphFocus, GraphLoadMode, GraphNodeBudget, GraphRoute } from '../../router'
 import { GRAPH_BUDGET_MAX, GRAPH_BUDGET_MIN, navigate, pushNavigate } from '../../router'
 import type { useFocusedGraph } from './data'
@@ -40,11 +40,8 @@ export function GraphControlCluster({
   onLoadModeChange,
   onBatchSizeChange,
   rootClassName = 'flex flex-wrap items-center gap-x-3 gap-y-2',
-  nodeTotal,
-  edgeCount,
   afterBudget,
   showBudgetButtons = true,
-  showCounts = true,
   crossLabelVisible = true,
 }: {
   mode: 'overview' | 'focused'
@@ -58,11 +55,8 @@ export function GraphControlCluster({
   onLoadModeChange?: (mode: GraphLoadMode) => void
   onBatchSizeChange?: (batchSize: number) => void
   rootClassName?: string
-  nodeTotal?: number
-  edgeCount?: number
   afterBudget?: React.ReactNode
   showBudgetButtons?: boolean
-  showCounts?: boolean
   crossLabelVisible?: boolean
 }) {
   const helpId = useId()
@@ -142,14 +136,12 @@ export function GraphControlCluster({
             Restore default
           </button>
         )}
-        {showCounts && nodeTotal !== undefined && (
-          <span className="flex-none text-[10px] whitespace-nowrap text-muted-dark">
-            {formatGraphCount(nodeTotal)} nodes
-          </span>
-        )}
       </form>
       {afterBudget}
-      <label className="inline-flex flex-none items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
+      <label
+        className="inline-flex flex-none items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft"
+        title="Cross-page links include memory links whose endpoints are on different overview pages; the compact projection always includes them."
+      >
         <input
           type="checkbox"
           className="accent-teal"
@@ -160,7 +152,9 @@ export function GraphControlCluster({
           aria-describedby={!crossPageEdges && !compactTransport ? crossOffId : undefined}
         />
         {crossLabelVisible && (
-          <span>Cross-page{compactTransport && ' (included in compact projection)'}</span>
+          <span className="rounded-full border border-line-dark bg-surface-raised px-2 py-0.5">
+            Cross-page{compactTransport && ' (included)'}
+          </span>
         )}
       </label>
       {mode === 'overview' && onLoadModeChange && (
@@ -203,11 +197,6 @@ export function GraphControlCluster({
               />
             </label>
           )}
-        </span>
-      )}
-      {showCounts && edgeCount !== undefined && (
-        <span className="flex-none text-[10px] whitespace-nowrap text-muted-dark">
-          · {formatGraphCount(edgeCount)} edges
         </span>
       )}
       <button
@@ -357,6 +346,7 @@ export function GraphNodeTypeFilter({
   effectiveTypes,
   onCoreVisible,
   onToggleType,
+  onSetAllTypes,
   counts,
 }: {
   route: GraphRoute
@@ -364,13 +354,54 @@ export function GraphNodeTypeFilter({
   effectiveTypes: GraphNodeType[]
   onCoreVisible: (type: GraphNodeType, visible: boolean) => void
   onToggleType: (type: GraphNodeType, checked: boolean) => void
+  onSetAllTypes?: (checked: boolean) => void
   counts?: Partial<Record<GraphNodeType, number>>
 }) {
+  const typeVisible = (type: GraphNodeType) =>
+    CORE_GRAPH_NODE_TYPES.includes(type)
+      ? !route.hiddenNodeTypes.includes(type)
+      : effectiveTypes.includes(type)
+  const applicable = GRAPH_NODE_TYPES.filter(
+    (type) => !typeDisabledByCapability(type, capabilities),
+  )
+  const allOn = applicable.every(typeVisible)
+  const allOff = applicable.every((type) => !typeVisible(type))
+  const totalNodes = counts ? Object.values(counts).reduce((sum, n) => sum + (n ?? 0), 0) : null
   return (
     <fieldset className="mt-2 min-w-0">
       <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
         Node types
+        {totalNodes !== null && (
+          <span className="normal-case text-muted-dark"> ({formatGraphCount(totalNodes)} nodes)</span>
+        )}
       </legend>
+      {onSetAllTypes && (
+        <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-soft">
+          <label className="inline-flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              className="accent-teal"
+              checked={allOn}
+              ref={(el) => {
+                if (el) el.indeterminate = !allOn && !allOff
+              }}
+              onChange={() => onSetAllTypes(true)}
+              aria-label="Enable all node types"
+            />
+            All
+          </label>
+          <label className="inline-flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              className="accent-teal"
+              checked={allOff}
+              onChange={() => onSetAllTypes(false)}
+              aria-label="Disable all node types"
+            />
+            None
+          </label>
+        </div>
+      )}
       <div className="mt-1 grid gap-y-1.5">
         {CORE_GRAPH_NODE_TYPES.map((type) => (
           <FilterCheckbox
@@ -451,8 +482,6 @@ export function BoardTopControls({
   refreshGraphData,
   theme = 'light',
   onToggleTheme,
-  nodeTotal,
-  edgeCount,
   focusDetailLabel,
   onShowFocusDetail,
 }: {
@@ -470,8 +499,6 @@ export function BoardTopControls({
   refreshGraphData: () => void
   theme?: 'light' | 'dark'
   onToggleTheme?: () => void
-  nodeTotal?: number
-  edgeCount?: number
   // Label for the focussed node's detail while that detail is
   // closed ('Show detail'); null when the detail already shows.
   focusDetailLabel?: string | null
@@ -704,8 +731,6 @@ export function BoardTopControls({
             onLoadModeChange={onLoadModeChange}
             onBatchSizeChange={onBatchSizeChange}
             rootClassName="pointer-events-auto flex min-w-0 flex-nowrap items-center gap-x-3"
-            nodeTotal={nodeTotal}
-            edgeCount={edgeCount}
             afterBudget={depthInline ? depthNav : undefined}
           />
         )}
@@ -814,7 +839,10 @@ export function BoardTopControls({
                   </div>
                 )}
                 <div className="border-b border-line-dark px-2 py-1.5">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
+                  <label
+                    className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft"
+                    title="Cross-page links include memory links whose endpoints are on different overview pages; the compact projection always includes them."
+                  >
                     <input
                       type="checkbox"
                       className="accent-teal"
@@ -823,8 +851,9 @@ export function BoardTopControls({
                       onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
                       aria-label="Cross-page links"
                     />
-                    Cross-page
-                    {route.loadMode === 'compact' && ' (included in compact projection)'}
+                    <span className="rounded-full border border-line-dark bg-surface-raised px-2 py-0.5">
+                      Cross-page{route.loadMode === 'compact' && ' (included)'}
+                    </span>
                   </label>
                   {!isFocused && onLoadModeChange && (
                     <div className="mt-1.5 flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
@@ -885,13 +914,6 @@ export function BoardTopControls({
                     </p>
                   )}
                 </div>
-                {compact && (nodeTotal !== undefined || edgeCount !== undefined) && (
-                  <div className="border-t border-line-dark px-2 py-1.5 text-[10px] whitespace-nowrap text-muted-dark">
-                    {nodeTotal !== undefined && <span>{formatGraphCount(nodeTotal)} nodes</span>}
-                    {nodeTotal !== undefined && edgeCount !== undefined && <span> · </span>}
-                    {edgeCount !== undefined && <span>{formatGraphCount(edgeCount)} edges</span>}
-                  </div>
-                )}
                 {compact && isFocused && (
                   <a
                     href={overviewHref}

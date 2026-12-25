@@ -1843,3 +1843,130 @@ describe('live updates switch, focus detail affordance and panel chrome', () => 
     expect(await screen.findByRole('heading', { name: 'Synthetic memory 101' })).toBeInTheDocument()
   })
 })
+
+describe('slash search and bulk type toggles', () => {
+  it('slash opens graph search and focuses its input', async () => {
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    await user.keyboard('/')
+    await waitFor(() => expect(window.location.hash).toContain('browser=search'))
+    const input = await screen.findByLabelText('Search selected node types')
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('disable-all node types empties the graph honestly, enable-all restores', async () => {
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
+    expect(screen.getByText(/\(2 nodes\)/)).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Disable all node types' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Memory 1/ })).not.toBeInTheDocument(),
+    )
+    expect(await screen.findByText('No visible nodes')).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Enable all node types' }))
+    expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
+  })
+
+  it('disable-all connection groups writes every group to the address', async () => {
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Disable all connection groups' }))
+    await waitFor(() => expect(window.location.hash).toContain('hideEdges='))
+    const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+    expect(params.get('hideEdges')?.split(',')).toHaveLength(6)
+    await user.click(screen.getByRole('checkbox', { name: 'Enable all connection groups' }))
+    await waitFor(() => expect(window.location.hash).not.toContain('hideEdges='))
+  })
+})
+
+describe('graph obsolete filter', () => {
+  const obsoleteOverviewRoutes = () => [
+    {
+      match: '/api/v1/graph',
+      handler: () =>
+        jsonResponse({
+          nodes: [
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Current graph memory',
+              data: { id: 101, importance: 5 },
+            },
+            {
+              id: 'memory_102',
+              type: 'memory',
+              label: 'Obsolete graph memory',
+              data: { id: 102, importance: 5, is_obsolete: true },
+            },
+            {
+              id: 'project_7',
+              type: 'project',
+              label: 'Synthetic project',
+              data: { id: 7 },
+            },
+          ],
+          edges: [],
+          meta: {
+            memory_count: 2,
+            total_memory_count: 2,
+            offset: 0,
+            limit: 100,
+            has_more: false,
+            entity_count: 0,
+            project_count: 1,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 0,
+          },
+        }),
+    },
+    ...shellRoutes(false, false, true),
+  ]
+
+  it('defaults to not obsolete on the graph', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Current graph memory/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Obsolete graph memory/ })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Graph obsolete filter')).toHaveValue('')
+  })
+
+  it('graphObsolete=all shows obsolete memories', async () => {
+    window.history.replaceState(null, '', '/#/graph?graphObsolete=all')
+    installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Obsolete graph memory/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Current graph memory/ })).toBeInTheDocument()
+  })
+
+  it('graphObsolete=only shows only obsolete memories', async () => {
+    window.history.replaceState(null, '', '/#/graph?graphObsolete=only')
+    installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Obsolete graph memory/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Current graph memory/ })).not.toBeInTheDocument()
+  })
+
+  it('the graph select writes graphObsolete and never the browser flag', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: /Current graph memory/ })).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Graph obsolete filter'), 'only')
+    await waitFor(() => expect(window.location.hash).toContain('graphObsolete=only'))
+    expect(window.location.hash).not.toContain('&obsolete=only')
+    expect(await screen.findByRole('button', { name: /Obsolete graph memory/ })).toBeInTheDocument()
+  })
+})

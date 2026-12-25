@@ -235,20 +235,55 @@ export function EdgeGroupSwatch({ group }: { group: EdgeGroupStyle }) {
 export function EdgeGroupFilter({
   hidden,
   onToggle,
+  onSetAllGroups,
   counts,
 }: {
   hidden: readonly EdgeGroupId[]
   onToggle: (group: EdgeGroupId, visible: boolean) => void
+  onSetAllGroups?: (checked: boolean) => void
   counts?: ReadonlyMap<EdgeGroupId, number>
 }) {
+  const totalEdges = counts ? [...counts.values()].reduce((sum, n) => sum + n, 0) : null
+  const allOn = hidden.length === 0
+  const allOff = hidden.length === EDGE_GROUP_ORDER.length
   return (
-    <fieldset
-      className="mt-2 min-w-0"
-      title="Unchecked groups are hidden from this view and kept in the address bar."
-    >
+    <fieldset className="mt-2 min-w-0">
       <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
         Connection groups
+        {totalEdges !== null && (
+          <span className="normal-case text-muted-dark"> ({totalEdges} edges)</span>
+        )}
       </legend>
+      <p className="mt-1 text-[10px] leading-relaxed text-muted-dark">
+        Unchecked groups are hidden from this view and kept in the address bar.
+      </p>
+      {onSetAllGroups && (
+        <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-soft">
+          <label className="inline-flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              className="accent-teal"
+              checked={allOn}
+              ref={(el) => {
+                if (el) el.indeterminate = !allOn && !allOff
+              }}
+              onChange={() => onSetAllGroups(true)}
+              aria-label="Enable all connection groups"
+            />
+            All
+          </label>
+          <label className="inline-flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              className="accent-teal"
+              checked={allOff}
+              onChange={() => onSetAllGroups(false)}
+              aria-label="Disable all connection groups"
+            />
+            None
+          </label>
+        </div>
+      )}
       <div className="mt-1 grid gap-y-1.5">
         {EDGE_GROUP_ORDER.map((id) => {
           const group = EDGE_GROUP_STYLES[id]

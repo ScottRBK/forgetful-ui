@@ -727,11 +727,11 @@ function GraphShellOverview({
   useEffect(() => {
     const onFocusSearch = () => {
       clearSelection()
-      setBrowseCollection('memories')
+      setBrowseCollection('search')
       setLeftView('browser')
       setLayout((current) => ({ ...current, leftOpen: true }))
       pushNavigate(
-        graphRouteHref(route, { browser: 'memories', browserId: null, browserIdRaw: null }),
+        graphRouteHref(route, { browser: 'search', browserId: null, browserIdRaw: null }),
       )
     }
     window.addEventListener('forgetful-ui:focus-search', onFocusSearch)

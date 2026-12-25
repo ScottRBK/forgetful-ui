@@ -7,8 +7,14 @@ import type {
   SubgraphResponse,
 } from '../../api/types'
 import type { CapabilityState } from '../../hooks/useCapabilities'
-import { type EdgeGroupId, edgeGroupFor, normalizeHiddenEdgeGroups } from '../../lib/graphEdges'
 import {
+  EDGE_GROUP_ORDER,
+  type EdgeGroupId,
+  edgeGroupFor,
+  normalizeHiddenEdgeGroups,
+} from '../../lib/graphEdges'
+import {
+  CORE_GRAPH_NODE_TYPES,
   GRAPH_NODE_TYPES,
   nodeFocusLabel,
   normalizeGraphNodeTypes,
@@ -48,6 +54,27 @@ const overviewCache = new Map<string, OverviewData>()
 const focusedCache = new Map<string, SubgraphResponse>()
 
 /** Test hygiene: module caches intentionally persist for the app session. */
+/**
+ * Graph-side obsolete predicate (`graphObsolete` in the address,
+ * separate from the memory browser's list-local `obsolete` flag).
+ * Obsolete is a memory-local lifecycle state, so other types
+ * always pass. Records whose node data carries no `is_obsolete`
+ * (overview and compact projections today) read as not obsolete:
+ * the server already excludes obsolete memories from graph
+ * responses by default, and until it sends the field (and an
+ * include parameter) `all`/`only` are complete only where the
+ * data carries the flag, such as focussed subgraphs.
+ */
+export function passesGraphObsolete(
+  route: GraphRoute,
+  node: { type: GraphNodeType; data: Record<string, unknown> },
+): boolean {
+  if (node.type !== 'memory' || route.graphObsolete === 'all') return true
+  return route.graphObsolete === 'only'
+    ? node.data.is_obsolete === true
+    : node.data.is_obsolete !== true
+}
+
 export function clearGraphDataCaches(): void {
   overviewCache.clear()
   focusedCache.clear()
@@ -195,7 +222,10 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
     const visibleTypes = new Set(effectiveTypes)
     const hiddenGroups = new Set(route.hiddenEdgeGroups)
     const nodes = scoped.nodes.filter(
-      (node) => visibleTypes.has(node.type) && !hiddenTypes.has(node.type),
+      (node) =>
+        visibleTypes.has(node.type) &&
+        !hiddenTypes.has(node.type) &&
+        passesGraphObsolete(route, node),
     )
     const ids = new Set(nodes.map((node) => node.id))
     return {
@@ -327,6 +357,18 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
       .finally(() => setLoadMorePending(false))
   }, [rawData, loadMorePending, fetchTypes, route.projectId])
 
+  function setAllTypes(checked: boolean): void {
+    if (checked) {
+      updateRoute({ nodeTypes: [...GRAPH_NODE_TYPES], hiddenNodeTypes: [] })
+    } else {
+      updateRoute({ nodeTypes: [], hiddenNodeTypes: [...CORE_GRAPH_NODE_TYPES] })
+    }
+  }
+
+  function setAllEdgeGroups(checked: boolean): void {
+    updateRoute({ hiddenEdgeGroups: checked ? [] : [...EDGE_GROUP_ORDER] })
+  }
+
   function toggleType(type: GraphNodeType, checked: boolean): void {
     let next = checked
       ? normalizeGraphNodeTypes([...effectiveTypes, type])
@@ -363,6 +405,8 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
     toggleEdgeGroup,
     setCoreVisible,
     toggleType,
+    setAllTypes,
+    setAllEdgeGroups,
   }
 }
 
@@ -439,7 +483,9 @@ export function useFocusedGraph(route: GraphRoute, focus: GraphFocus, enabled = 
       : retainedRef.current?.centerId === centerId
         ? retainedRef.current.data
         : null
-  const nodes = effectiveData?.nodes ?? []
+  const nodes = (effectiveData?.nodes ?? []).filter(
+    (node) => node.id === centerId || passesGraphObsolete(route, node),
+  )
   const refreshGraphData = useCallback(() => {
     clearIdTitleCache()
     focusedCache.clear()

@@ -131,6 +131,8 @@ export interface GraphRoute extends MemoryQuery {
    */
   loadMode: GraphLoadMode
   batchSize: number
+  /** Graph-side obsolete filter (separate from the memory browser's list-local `obsolete` flag); null is the default not-obsolete view. */
+  graphObsolete: GraphObsoleteFilter | null
   /** Hosted-panel filter state for the non-memory collections. */
   projectStatus: string | null
   projectRepo: string | null
@@ -430,6 +432,12 @@ function graphRouteFromParams(params: URLSearchParams, query: string): GraphRout
         : params.get('load') === 'parallel'
           ? 'parallel'
           : 'compact',
+    graphObsolete:
+      params.get('graphObsolete') === 'all'
+        ? 'all'
+        : params.get('graphObsolete') === 'only'
+          ? 'only'
+          : null,
     batchSize: graphBatchSizeFromParam(params.get('batch')),
     streamEntity: textParam(params, 'streamEntity'),
     streamAction: textParam(params, 'streamAction'),
@@ -648,6 +656,7 @@ export function graphHref(params: {
   liveParam?: boolean | null
   loadMode?: GraphLoadMode
   batchSize?: number
+  graphObsolete?: GraphObsoleteFilter | null
   streamEntity?: string | null
   streamAction?: string | null
   streamPage?: number
@@ -709,6 +718,7 @@ export function graphHref(params: {
       params.loadMode === 'parallel' && params.batchSize !== undefined && params.batchSize !== 6
         ? String(params.batchSize)
         : null,
+    graphObsolete: params.graphObsolete ?? null,
     streamEntity: params.streamEntity ?? null,
     streamAction: params.streamAction ?? null,
     streamPage: params.streamPage !== undefined && params.streamPage > 1 ? params.streamPage : null,
@@ -739,6 +749,7 @@ export function graphHref(params: {
         ['live', params.liveParam !== undefined],
         ['load', params.loadMode !== undefined],
         ['batch', params.batchSize !== undefined],
+        ['graphObsolete', params.graphObsolete !== undefined],
         ['planAnchor', params.planAnchorId !== undefined],
       ]
       let changed = false
@@ -791,6 +802,7 @@ export function graphRouteHref(
     liveParam?: boolean | null
     loadMode?: GraphLoadMode
     batchSize?: number
+    graphObsolete?: GraphObsoleteFilter | null
     streamEntity?: string | null
     streamAction?: string | null
     streamPage?: number
@@ -840,6 +852,8 @@ export function graphRouteHref(
     liveParam: overrides.liveParam === undefined ? route.liveParam : overrides.liveParam,
     loadMode: overrides.loadMode === undefined ? route.loadMode : overrides.loadMode,
     batchSize: overrides.batchSize === undefined ? route.batchSize : overrides.batchSize,
+    graphObsolete:
+      overrides.graphObsolete === undefined ? route.graphObsolete : overrides.graphObsolete,
     streamEntity:
       overrides.streamEntity === undefined ? route.streamEntity : overrides.streamEntity,
     streamAction:
