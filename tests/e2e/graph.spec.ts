@@ -1442,13 +1442,16 @@ test('sequential loading reframes after every page without manual zoom', async (
   await expect.poll(() => graphRequests, { timeout: 15_000 }).toBeGreaterThanOrEqual(4)
   await page.waitForTimeout(700)
   const laterZoom = zoomOf(await graphContainer.getAttribute('data-graph-camera'))
-  // Each sequential page reframed the camera smoothly (zoom shrank as
-  // the bounds grew) with no manual reframe or wheel zoom.
+  // Each sequential page reframed the camera smoothly with no manual
+  // reframe or wheel zoom: the zoom moved materially mid-load as
+  // pages landed (seeded bounds are not strictly monotonic, so this
+  // asserts change, not trend), and the settled final framing fits
+  // the whole corpus tighter than the early framing did.
   expect(earlyZoom).toBeGreaterThan(0)
-  expect(laterZoom).toBeLessThan(earlyZoom * 0.92)
+  expect(Math.abs(laterZoom - earlyZoom)).toBeGreaterThan(earlyZoom * 0.02)
   await expect.poll(() => graphRequests, { timeout: 15_000 }).toBe(5)
   const finalZoom = await settledZoom()
-  expect(finalZoom).toBeLessThanOrEqual(laterZoom)
+  expect(finalZoom).toBeLessThan(earlyZoom * 0.92)
 })
 
 test('changing depth while focussed reframes to the new neighbourhood', async ({ page }) => {

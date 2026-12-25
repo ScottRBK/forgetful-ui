@@ -427,6 +427,21 @@ export default function GraphCanvas({
       }
       projectOfRef.current = projectOf
       if (arrivedIds.length > 0) scheduleRefine(arrivedIds)
+      // Sequential pages land one at a time: reframe smoothly after
+      // every page (the settled refit at load completion frames the
+      // final bounds again) instead of only widening once the
+      // bounds spill past the view. Driven from this sync effect,
+      // which runs per batch, rather than the restore effect whose
+      // glide-bump guard can consume the batch.
+      if (
+        loadMode === 'sequential' &&
+        loadingRef.current &&
+        !userInteractedRef.current &&
+        graphRef.current &&
+        store.nodes.length > 0
+      ) {
+        glideToFitBounds(graphRef.current)
+      }
       onSkippedEdges?.(skippedEdges)
       setHoveredId(null)
       if (containerRef.current) containerRef.current.dataset.graphEngine = 'running'
@@ -469,14 +484,8 @@ export default function GraphCanvas({
           // keeps it pending so the settled neighbourhood gets its fit.
           if (!centerId) autoFitPending.current = false
           graph.zoomToFit(250, 72)
-        } else if (!userInteractedRef.current) {
-          // Sequential pages land one at a time: reframe smoothly
-          // after every page (and again at load completion via the
-          // settled refit) instead of only widening once the
-          // bounds spill past the view. Compact and parallel loads
-          // keep the widen-only behaviour.
-          if (loadMode === 'sequential') glideToFitBounds(graph)
-          else widenIfBoundsExceedView(graph)
+        } else if (!userInteractedRef.current && loadMode !== 'sequential') {
+          widenIfBoundsExceedView(graph)
         }
       }
       return
