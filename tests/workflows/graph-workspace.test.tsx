@@ -496,7 +496,7 @@ describe('graph completeness line', () => {
   })
 
   it('notes that cross-page links are off in the completeness line', async () => {
-    window.history.replaceState(null, '', '/#/graph?types=memory&cross=0')
+    window.history.replaceState(null, '', '/#/graph?load=sequential&cross=0')
     installFetchStub([
       ...commonRoutes(),
       {

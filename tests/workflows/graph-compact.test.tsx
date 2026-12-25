@@ -2,6 +2,7 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import App from '../../src/App'
+import { graphHref } from '../../src/router'
 import { installFetchStub, jsonResponse, type RouteStub } from '../helpers/fetchStub'
 import { memory, project } from '../helpers/synthetic'
 
@@ -420,5 +421,81 @@ describe('overview load modes', () => {
     expect(
       await screen.findByText(/compact projection unavailable from this server/),
     ).toBeInTheDocument()
+  })
+})
+
+describe('canonical compact addresses', () => {
+  it('omits load and cross entirely for the compact default', () => {
+    expect(graphHref({ loadMode: 'compact', crossPageEdges: false })).toBe('#/graph')
+    expect(graphHref({ loadMode: 'sequential', crossPageEdges: false })).toBe(
+      '#/graph?cross=0&load=sequential',
+    )
+    expect(graphHref({ loadMode: 'parallel', batchSize: 6 })).toBe('#/graph?load=parallel')
+    expect(graphHref({ loadMode: 'parallel', batchSize: 3 })).toBe('#/graph?load=parallel&batch=3')
+  })
+
+  const mixedHandler = (request: { url: URL }) => {
+    if (request.url.searchParams.get('projection') === 'compact') {
+      return jsonResponse({
+        nodes: [
+          {
+            id: 'memory_101',
+            type: 'memory',
+            label: 'Compact canonical memory',
+            data: { id: 101, importance: 5 },
+          },
+        ],
+        edges: [],
+        meta: compactMeta({ sampled: false, truncated: false, has_more: false }),
+      })
+    }
+    const offset = Number(request.url.searchParams.get('offset') ?? 0)
+    return jsonResponse({
+      nodes: [
+        {
+          id: 'memory_101',
+          type: 'memory',
+          label: 'Compact canonical memory',
+          data: { id: 101, importance: 5 },
+        },
+      ],
+      edges: [],
+      meta: {
+        memory_count: 1,
+        total_memory_count: 1,
+        offset,
+        limit: Number(request.url.searchParams.get('limit') ?? 100),
+        has_more: false,
+        entity_count: 0,
+        project_count: 0,
+        document_count: 0,
+        code_artifact_count: 0,
+        file_count: 0,
+        skill_count: 0,
+        plan_count: 0,
+        task_count: 0,
+        edge_count: 0,
+      },
+    })
+  }
+
+  it('switching from sequential with cross=0 to compact clears both parameters', async () => {
+    window.history.replaceState(null, '', '/#/graph?load=sequential&cross=0')
+    installFetchStub(baseRoutes([{ match: '/api/v1/graph', handler: mixedHandler }]))
+    render(<App />)
+    expect(await screen.findByText(/Compact canonical memory/)).toBeInTheDocument()
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Load mode'), 'compact')
+    await waitFor(() => expect(window.location.hash).not.toContain('load='))
+    expect(window.location.hash).not.toContain('cross=')
+  })
+
+  it('canonicalizes an explicit load=compact&cross=0 address on load', async () => {
+    window.history.replaceState(null, '', '/#/graph?load=compact&cross=0')
+    installFetchStub(baseRoutes([{ match: '/api/v1/graph', handler: mixedHandler }]))
+    render(<App />)
+    expect(await screen.findByText(/Compact canonical memory/)).toBeInTheDocument()
+    await waitFor(() => expect(window.location.hash).not.toContain('load='))
+    expect(window.location.hash).not.toContain('cross=')
   })
 })

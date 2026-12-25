@@ -295,6 +295,20 @@ function GraphShellOverview({
       data: {},
     }
   }, [effectiveNode, route.focus])
+  // Canonicalise an explicitly compact address on load: load=compact
+  // is the default and spells no cross state, so both leave the
+  // address (replace, no extra history entry).
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const query = window.location.hash.split('?', 2)[1] ?? ''
+    const params = new URLSearchParams(query)
+    if (
+      params.get('load') === 'compact' ||
+      (route.loadMode === 'compact' && !route.crossPageEdges)
+    ) {
+      replaceNavigate(graphRouteHref(route, { crossPageEdges: true }))
+    }
+  }, [route])
   // The staged board belongs to its plan: selecting another record
   // (or a different plan) closes it; selecting its tasks keeps it.
   useEffect(() => {
@@ -759,7 +773,15 @@ function GraphShellOverview({
     : (next: GraphNodeBudget | string | null) => ov.updateRoute({ budget: next })
   const onLoadModeChange = useCallback(
     (mode: GraphLoadMode) =>
-      navigate(graphRouteHref(route, { loadMode: mode, batchSize: route.batchSize })),
+      navigate(
+        graphRouteHref(route, {
+          loadMode: mode,
+          batchSize: route.batchSize,
+          // Compact implies cross-page edges: choosing it clears
+          // any cross=0 from the address.
+          ...(mode === 'compact' ? { crossPageEdges: true } : {}),
+        }),
+      ),
     [route],
   )
   const onBatchSizeChange = useCallback(

@@ -681,7 +681,9 @@ export function graphHref(params: {
           : typeof params.budget === 'string' && params.budget !== ''
             ? params.budget
             : null,
-    cross: params.crossPageEdges === false ? '0' : null,
+    // Compact carries no cross parameter: cross-page edges are
+    // implied on, so selecting compact drops an existing cross=0.
+    cross: params.loadMode === 'compact' || params.crossPageEdges !== false ? null : '0',
     browser: params.browser ?? null,
     browserId: params.browserIdRaw ?? (params.browserId != null ? String(params.browserId) : null),
     planAnchor: params.planAnchorId ?? null,
