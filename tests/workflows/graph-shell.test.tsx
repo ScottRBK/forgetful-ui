@@ -2002,3 +2002,41 @@ describe('right column split', () => {
     expect(screen.getByText('+8 more')).toBeInTheDocument()
   })
 })
+
+describe('browser pagination preserves filters', () => {
+  it('documents page links keep the search query', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=documents&q=acme')
+    installFetchStub([
+      {
+        match: '/api/v1/documents',
+        handler: (request) => {
+          const offset = Number(request.url.searchParams.get('offset') ?? 0)
+          const limit = Number(request.url.searchParams.get('limit') ?? 20)
+          const all = Array.from({ length: 45 }, (_, i) => ({
+            id: 200 + i,
+            title: `Acme document ${i}`,
+            document_type: 'note',
+            description: '',
+            tags: [],
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          }))
+          return jsonResponse({
+            documents: all.slice(offset, offset + limit),
+            total: 45,
+            limit,
+            offset,
+          })
+        },
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('link', { name: /Acme document 0/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Page 2' }))
+    await waitFor(() => expect(window.location.hash).toContain('page=2'))
+    expect(window.location.hash).toContain('q=acme')
+    expect(await screen.findByRole('link', { name: /Acme document 20/ })).toBeInTheDocument()
+  })
+})
