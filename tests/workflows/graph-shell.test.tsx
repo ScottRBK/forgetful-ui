@@ -1862,7 +1862,7 @@ describe('slash search and bulk type toggles', () => {
     const user = userEvent.setup()
     expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
     expect(screen.getByText(/2 nodes/)).toBeInTheDocument()
-    await user.click(screen.getByRole('checkbox', { name: 'Disable all node types' }))
+    await user.click(screen.getByRole('button', { name: 'Disable all node types' }))
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /Memory 1/ })).not.toBeInTheDocument(),
     )
@@ -1876,7 +1876,7 @@ describe('slash search and bulk type toggles', () => {
     render(<App />)
     const user = userEvent.setup()
     expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
-    await user.click(screen.getByRole('checkbox', { name: 'Disable all connection groups' }))
+    await user.click(screen.getByRole('button', { name: 'Disable all connection groups' }))
     await waitFor(() => expect(window.location.hash).toContain('hideEdges='))
     const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
     expect(params.get('hideEdges')?.split(',')).toHaveLength(6)
@@ -1990,6 +1990,8 @@ describe('right column split', () => {
     expect(saved.streamPct).toBe(44)
     await user.keyboard('{End}')
     expect(separator).toHaveAttribute('aria-valuenow', '85')
+    await user.click(screen.getByRole('button', { name: 'Reset panel split' }))
+    expect(separator).toHaveAttribute('aria-valuenow', '50')
   })
 
   it('caps relationship type chips with a more chip', async () => {

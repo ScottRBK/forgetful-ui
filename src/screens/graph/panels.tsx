@@ -250,9 +250,20 @@ export function EdgeGroupFilter({
   const allOff = hidden.length === EDGE_GROUP_ORDER.length
   return (
     <fieldset className="mt-2 min-w-0">
-      <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
-        Connection groups
-      </legend>
+      <legend className="sr-only">Connection groups</legend>
+      <div className="flex items-center justify-between gap-2">
+        <span
+          aria-hidden="true"
+          className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark"
+        >
+          Connection groups
+        </span>
+        {totalEdges !== null && (
+          <span className="text-[10px] text-muted-dark">
+            {totalEdges} {totalEdges === 1 ? 'edge' : 'edges'}
+          </span>
+        )}
+      </div>
       <p className="mt-1 text-[10px] leading-relaxed text-muted-dark">
         Unchecked groups are hidden from this view and kept in the address bar.
       </p>
@@ -271,19 +282,15 @@ export function EdgeGroupFilter({
             />
             All
           </label>
-          <label className="inline-flex items-center gap-1.5">
-            <input
-              type="checkbox"
-              className="accent-teal"
-              checked={allOff}
-              onChange={() => onSetAllGroups(false)}
-              aria-label="Disable all connection groups"
-            />
-            None
-          </label>
-          {totalEdges !== null && (
-            <span className="ml-auto text-[10px] text-muted-dark">{totalEdges} edges</span>
-          )}
+          <button
+            type="button"
+            className="text-[11px] font-medium text-teal hover:underline"
+            onClick={() => onSetAllGroups(false)}
+            aria-label="Disable all connection groups"
+            disabled={allOff}
+          >
+            Disable all
+          </button>
         </div>
       )}
       <div className="mt-1 grid gap-y-1.5">

@@ -376,9 +376,18 @@ export function GraphNodeTypeFilter({
   const totalNodes = displayTotal ?? null
   return (
     <fieldset className="mt-2 min-w-0">
-      <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
-        Node types
-      </legend>
+      <legend className="sr-only">Node types</legend>
+      <div className="flex items-center justify-between gap-2">
+        <span
+          aria-hidden="true"
+          className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark"
+        >
+          Node types
+        </span>
+        {totalNodes !== null && (
+          <span className="text-[10px] text-muted-dark">{formatGraphCount(totalNodes)} nodes</span>
+        )}
+      </div>
       {onSetAllTypes && (
         <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-soft">
           <label className="inline-flex items-center gap-1.5">
@@ -394,21 +403,15 @@ export function GraphNodeTypeFilter({
             />
             All
           </label>
-          <label className="inline-flex items-center gap-1.5">
-            <input
-              type="checkbox"
-              className="accent-teal"
-              checked={allOff}
-              onChange={() => onSetAllTypes(false)}
-              aria-label="Disable all node types"
-            />
-            None
-          </label>
-          {totalNodes !== null && (
-            <span className="ml-auto text-[10px] text-muted-dark">
-              {formatGraphCount(totalNodes)} nodes
-            </span>
-          )}
+          <button
+            type="button"
+            className="text-[11px] font-medium text-teal hover:underline"
+            onClick={() => onSetAllTypes(false)}
+            aria-label="Disable all node types"
+            disabled={allOff}
+          >
+            Disable all
+          </button>
         </div>
       )}
       <div className="mt-1 grid gap-y-1.5">
