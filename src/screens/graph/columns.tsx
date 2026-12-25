@@ -753,6 +753,15 @@ export function RightColumn({
               onToggle={isFocused ? focusedToggleEdgeGroup : ov.toggleEdgeGroup}
               onSetAllGroups={ov.setAllEdgeGroups}
               counts={edgeSummary.counts}
+              displayTotal={
+                isFocused
+                  ? fg.graphState.status === 'ready'
+                    ? fg.visibleEdges.length
+                    : null
+                  : ov.overviewState.status === 'ready'
+                    ? merge.mergedEdges.length
+                    : null
+              }
             />
             <p className="mt-2 text-[10px] leading-relaxed text-muted-dark">
               Memory and Project are shown by default. The project filter applies to memories in the
@@ -791,6 +800,15 @@ export function RightColumn({
               onCoreVisible={isFocused ? focusedHandlers.onCoreVisible : ov.setCoreVisible}
               onToggleType={isFocused ? focusedHandlers.onToggleType : ov.toggleType}
               onSetAllTypes={ov.setAllTypes}
+              displayTotal={
+                isFocused
+                  ? fg.graphState.status === 'ready'
+                    ? fg.nodes.length
+                    : null
+                  : ov.overviewState.status === 'ready'
+                    ? merge.mergedNodes.length
+                    : null
+              }
               counts={
                 isFocused
                   ? Object.fromEntries(

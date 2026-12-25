@@ -353,6 +353,7 @@ export function GraphNodeTypeFilter({
   onToggleType,
   onSetAllTypes,
   counts,
+  displayTotal,
 }: {
   route: GraphRoute
   capabilities: CapabilityState
@@ -361,6 +362,7 @@ export function GraphNodeTypeFilter({
   onToggleType: (type: GraphNodeType, checked: boolean) => void
   onSetAllTypes?: (checked: boolean) => void
   counts?: Partial<Record<GraphNodeType, number>>
+  displayTotal?: number | null
 }) {
   const typeVisible = (type: GraphNodeType) =>
     CORE_GRAPH_NODE_TYPES.includes(type)
@@ -371,10 +373,7 @@ export function GraphNodeTypeFilter({
   )
   const allOn = applicable.every(typeVisible)
   const allOff = applicable.every((type) => !typeVisible(type))
-  const totalNodes =
-    counts && Object.keys(counts).length > 0
-      ? Object.values(counts).reduce((sum, n) => sum + (n ?? 0), 0)
-      : null
+  const totalNodes = displayTotal ?? null
   return (
     <fieldset className="mt-2 min-w-0">
       <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">

@@ -237,14 +237,15 @@ export function EdgeGroupFilter({
   onToggle,
   onSetAllGroups,
   counts,
+  displayTotal,
 }: {
   hidden: readonly EdgeGroupId[]
   onToggle: (group: EdgeGroupId, visible: boolean) => void
   onSetAllGroups?: (checked: boolean) => void
   counts?: ReadonlyMap<EdgeGroupId, number>
+  displayTotal?: number | null
 }) {
-  const totalEdges =
-    counts && counts.size > 0 ? [...counts.values()].reduce((sum, n) => sum + n, 0) : null
+  const totalEdges = displayTotal ?? null
   const allOn = hidden.length === 0
   const allOff = hidden.length === EDGE_GROUP_ORDER.length
   return (
