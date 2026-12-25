@@ -650,27 +650,15 @@ export function graphHref(params: {
     entityType: params.entityType ?? null,
     planStatus: params.planStatus ?? null,
     planView: params.planView === 'deps' ? 'deps' : null,
+    // The stream defaults closed: only the open state is written.
     stream:
-      params.streamParam !== undefined && params.streamParam !== null
-        ? params.streamParam
-          ? '1'
-          : '0'
-        : params.streamOpen
-          ? '1'
-          : null,
+      params.streamParam === true || (params.streamParam == null && params.streamOpen) ? '1' : null,
     board: params.boardPlanId ?? null,
-    inview:
-      params.inViewParam === undefined || params.inViewParam === null
-        ? null
-        : params.inViewParam
-          ? '1'
-          : '0',
-    live:
-      params.liveParam === undefined || params.liveParam === null
-        ? null
-        : params.liveParam
-          ? '1'
-          : '0',
+    // Defaults are omitted: in-view defaults open, so only the
+    // closed state is written.
+    inview: params.inViewParam === false ? '0' : null,
+    // Live updates default on: only the off state is written.
+    live: params.liveParam === false ? '0' : null,
     streamEntity: params.streamEntity ?? null,
     streamAction: params.streamAction ?? null,
     streamPage: params.streamPage !== undefined && params.streamPage > 1 ? params.streamPage : null,

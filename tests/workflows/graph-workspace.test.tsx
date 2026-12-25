@@ -141,6 +141,13 @@ describe('graph budget and cross-page URL state', () => {
 
   it('omits default budget and cross-page state from generated links', () => {
     expect(graphHref({})).toBe('#/graph')
+    // Defaults are omitted: live on, in-view open, stream closed.
+    expect(graphHref({ liveParam: true })).toBe('#/graph')
+    expect(graphHref({ liveParam: false })).toBe('#/graph?live=0')
+    expect(graphHref({ inViewParam: true })).toBe('#/graph')
+    expect(graphHref({ inViewParam: false })).toBe('#/graph?inview=0')
+    expect(graphHref({ streamParam: false })).toBe('#/graph')
+    expect(graphHref({ streamParam: true })).toBe('#/graph?stream=1')
     expect(graphHref({ budget: 'all', crossPageEdges: false })).toBe('#/graph?budget=all&cross=0')
     expect(graphHref({ budget: 500, crossPageEdges: true })).toBe('#/graph?budget=500')
     // A typed out-of-range value is carried as entered, never rewritten.

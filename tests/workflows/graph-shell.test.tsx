@@ -1520,7 +1520,8 @@ describe('live updates switch, focus detail affordance and panel chrome', () => 
       'false',
     )
     await user.click(screen.getByRole('button', { name: 'Turn on live updates' }))
-    expect(window.location.hash).toContain('live=1')
+    // On is the default: the parameter leaves the address.
+    expect(window.location.hash).not.toContain('live=')
   })
 
   it('shows the stream as paused while live updates are off', async () => {
@@ -1530,14 +1531,18 @@ describe('live updates switch, focus detail affordance and panel chrome', () => 
     expect(await screen.findByRole('button', { name: /Stream state: Paused/ })).toBeInTheDocument()
   })
 
-  it('closes the in-view panel with the icon chrome and removes inview from the url', async () => {
-    window.history.replaceState(null, '', '/#/graph?inview=1')
+  it('closes the in-view panel with the icon chrome and writes only the non-default inview state', async () => {
+    window.history.replaceState(null, '', '/#/graph')
     installFetchStub(shellRoutes(false, false, true))
     render(<App />)
     const user = userEvent.setup()
     const close = await screen.findByRole('button', { name: 'Close In this view panel' })
     expect(close.querySelector('svg')).not.toBeNull()
     await user.click(close)
+    // Closed is non-default (in-view defaults open), so it is written.
+    expect(window.location.hash).toContain('inview=0')
+    await user.click(screen.getByRole('button', { name: 'Toggle in this view panel' }))
+    // Open is the default: the parameter leaves the address.
     expect(window.location.hash).not.toContain('inview=')
   })
 

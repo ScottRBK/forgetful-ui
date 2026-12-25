@@ -215,9 +215,9 @@ export default function App() {
       onToggleLiveUpdates={() => {
         const next = !(graphRoute?.liveParam ?? true)
         if (graphRoute !== null) {
-          pushNavigate(graphRouteHref(graphRoute, { liveParam: next }))
+          pushNavigate(graphRouteHref(graphRoute, { liveParam: next ? null : false }))
         } else {
-          pushNavigate(`#/graph?live=${next ? '1' : '0'}`)
+          pushNavigate(next ? '#/graph' : '#/graph?live=0')
         }
       }}
       onRetryCapabilities={capabilities.retry}

@@ -667,7 +667,7 @@ function GraphShellOverview({
   )
   const toggleInViewPanel = useCallback(() => {
     const opening = !showInView
-    pushNavigate(graphRouteHref(route, { inViewParam: opening ? true : null }))
+    pushNavigate(graphRouteHref(route, { inViewParam: opening ? null : false }))
     if (opening) setMobileOpened((current) => ({ ...current, inView: true }))
     setLayout((current) => ({
       ...current,
