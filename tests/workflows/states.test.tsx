@@ -152,9 +152,8 @@ describe('Loading and failure states', () => {
       .setup()
       .click(await screen.findByRole('link', { name: 'Synthetic deleted memory' }))
 
-    expect(await screen.findByText('Node not found')).toBeInTheDocument()
-    expect(screen.getByText(/selected record is unavailable/)).toBeInTheDocument()
-    expect(screen.getByText(/may have been deleted/)).toBeInTheDocument()
+    expect(await screen.findByText(/No memory with id \d+ exists/)).toBeInTheDocument()
+    expect(screen.queryByText(/select a record to see its detail/i)).not.toBeInTheDocument()
   })
 
   it('keeps the list usable when the project filter fails', async () => {

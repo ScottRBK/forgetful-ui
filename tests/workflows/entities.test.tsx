@@ -413,7 +413,7 @@ describe('Entities workflow', () => {
     render(<App />)
 
     expect(await screen.findByText('Entity not found')).toBeInTheDocument()
-    expect(screen.getByText('This entity is unavailable.')).toBeInTheDocument()
+    expect(screen.getByText(/No entity with id \d+ exists/)).toBeInTheDocument()
   })
 
   it('retries linked memories and relationships after section failures', async () => {
