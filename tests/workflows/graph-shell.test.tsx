@@ -1970,3 +1970,35 @@ describe('graph obsolete filter', () => {
     expect(await screen.findByRole('button', { name: /Obsolete graph memory/ })).toBeInTheDocument()
   })
 })
+
+describe('right column split', () => {
+  it('resizes activity and in-view with the keyboard separator and persists it', async () => {
+    window.history.replaceState(null, '', '/#/graph?stream=1')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    const separator = await screen.findByRole('separator', {
+      name: 'Resize activity and in-view panels',
+    })
+    expect(separator).toHaveAttribute('aria-valuenow', '50')
+    separator.focus()
+    await user.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}')
+    expect(separator).toHaveAttribute('aria-valuenow', '44')
+    const saved = JSON.parse(window.localStorage.getItem('forgetful-ui.graph-layout') ?? '{}') as {
+      streamPct?: number
+    }
+    expect(saved.streamPct).toBe(44)
+    await user.keyboard('{End}')
+    expect(separator).toHaveAttribute('aria-valuenow', '85')
+  })
+
+  it('caps relationship type chips with a more chip', async () => {
+    const { RelationshipTypes } = await import('../../src/screens/graph/panels')
+    const subtypes = Array.from({ length: 20 }, (_, i) => `rel-${i}`)
+    render(<RelationshipTypes subtypes={subtypes} />)
+    expect(screen.getByText('rel-0')).toBeInTheDocument()
+    expect(screen.getByText('rel-11')).toBeInTheDocument()
+    expect(screen.queryByText('rel-12')).not.toBeInTheDocument()
+    expect(screen.getByText('+8 more')).toBeInTheDocument()
+  })
+})

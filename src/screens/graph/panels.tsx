@@ -308,19 +308,33 @@ export function EdgeGroupFilter({
   )
 }
 
+const RELATIONSHIP_CHIP_LIMIT = 12
+
 export function RelationshipTypes({ subtypes }: { subtypes: readonly string[] }) {
   if (subtypes.length === 0) return null
+  // Cap the chip wall so a long tail of relationship types cannot
+  // squeeze the node list out of the shared right column.
+  const visible = subtypes.slice(0, RELATIONSHIP_CHIP_LIMIT)
+  const hiddenCount = subtypes.length - visible.length
   return (
     <div className="mt-2">
       <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
         Entity relationship types
       </p>
       <ul className="mt-1 flex flex-wrap gap-1" aria-label="Entity relationship types">
-        {subtypes.map((subtype) => (
+        {visible.map((subtype) => (
           <li key={subtype} className="chip bg-teal-soft text-teal-ink">
             {subtype}
           </li>
         ))}
+        {hiddenCount > 0 && (
+          <li
+            className="chip bg-teal-soft text-teal-ink"
+            title={subtypes.slice(RELATIONSHIP_CHIP_LIMIT).join(', ')}
+          >
+            +{hiddenCount} more
+          </li>
+        )}
       </ul>
     </div>
   )
