@@ -6,6 +6,7 @@ import type { ConnectionState } from '../../hooks/useConnection'
 import { asNumber, nodeNumber } from '../../lib/format'
 import { EDGE_GROUP_ORDER, type EdgeGroupId } from '../../lib/graphEdges'
 import { graphNodeHref } from '../../lib/graphNodeLinks'
+import { parseGraphNodeId } from '../../lib/graphStyle'
 import type { GraphNodeBudget, GraphRoute, PlansRoute } from '../../router'
 import { navigate } from '../../router'
 import { EntityDetail } from '../EntitiesScreen'
@@ -132,6 +133,7 @@ export function LeftColumn({
   entitySummaries,
   sessionDetailActive,
   urlMismatch,
+  urlDetailNodeId,
   route,
   capabilities,
   retryCapabilities,
@@ -164,6 +166,7 @@ export function LeftColumn({
   entitySummaries: Map<number, import('../../api/types').EntitySummary>
   sessionDetailActive: boolean
   urlMismatch?: string | null
+  urlDetailNodeId?: string | null
   route: GraphRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
@@ -184,18 +187,23 @@ export function LeftColumn({
   selectedPlanTask?: { planId: number | null; taskId: number | null }
 }) {
   const isMobile = useMobileLayout()
+  const urlParsed = urlDetailNodeId ? parseGraphNodeId(urlDetailNodeId) : null
   const richTaskId =
     effectiveNode?.type === 'task'
       ? nodeNumber(effectiveNode.id)
       : effectiveNode === null && route.focus?.type === 'task'
         ? route.focus.id
-        : null
+        : urlParsed?.type === 'task'
+          ? urlParsed.id
+          : null
   const richPlanId =
     effectiveNode?.type === 'plan'
       ? nodeNumber(effectiveNode.id)
       : effectiveNode === null && route.focus?.type === 'plan'
         ? route.focus.id
-        : null
+        : urlParsed?.type === 'plan'
+          ? urlParsed.id
+          : null
   // The task's plan comes from the task record / in-session plan
   // context, never from browserId (which now names the selected
   // record itself under the url surface model).
@@ -211,7 +219,9 @@ export function LeftColumn({
       ? nodeNumber(effectiveNode.id)
       : effectiveNode === null && route.focus?.type === 'entity'
         ? route.focus.id
-        : null
+        : urlParsed?.type === 'entity'
+          ? urlParsed.id
+          : null
 
   return (
     <aside

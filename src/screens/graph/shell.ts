@@ -191,7 +191,7 @@ export function selectedPlanTaskFor(
   }
 }
 
-const COLLECTION_NODE_TYPES: Record<string, GraphNodeType | 'session' | null> = {
+export const COLLECTION_NODE_TYPES: Record<string, GraphNodeType | 'session' | null> = {
   memories: 'memory',
   projects: 'project',
   documents: 'document',
@@ -312,7 +312,12 @@ export function resolveUrlDetail(
   }
   return {
     nodeId: null,
-    mismatch: `A bare record id (${numeric}) was addressed with no browser type; no record with that id is in the current view.`,
+    mismatch: `A bare record id (${numeric}) was addressed with no browser type; no record with that id is in the current view. It could belong to any collection (${Object.values(
+      COLLECTION_NODE_TYPES,
+    )
+      .filter((type) => type !== null && type !== 'session')
+      .map((type) => nodeTypeLabel(type as GraphNodeType).toLowerCase())
+      .join(', ')}); name the collection with the browser parameter.`,
   }
 }
 
@@ -504,10 +509,12 @@ export function useLeftSurface(
   const [leftView, setLeftView] = useState<'browser' | 'detail'>(() =>
     route.focus !== null ? 'detail' : 'browser',
   )
+  // Sessions resolve only when addressed as sessions: a bare
+  // browserId with no browser is never inferred to be a session.
   const sessionInspectorActive =
     route.browserId !== null &&
     route.focus === null &&
-    (route.browser === 'sessions' || route.browser === null) &&
+    route.browser === 'sessions' &&
     featureState(capabilities, 'sessions') === 'enabled'
   const prevBrowserRef = useRef(route.browser)
   useEffect(() => {

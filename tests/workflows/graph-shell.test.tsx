@@ -986,6 +986,38 @@ describe('url surface model', () => {
   })
 })
 
+describe('bare browserId resolution', () => {
+  it('never resolves a bare id to a session; it says so and names the collections', async () => {
+    window.history.replaceState(null, '', '/#/graph?browserId=133')
+    installFetchStub(shellRoutes(false, true))
+    render(<App />)
+    expect(await screen.findByText(/could belong to/)).toBeInTheDocument()
+    expect(screen.queryByText(/Session not found/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/SESSION DETAIL/i)).not.toBeInTheDocument()
+  })
+
+  it('resolves a bare id only when exactly one record in the view carries it', async () => {
+    window.history.replaceState(null, '', '/#/graph?browserId=1')
+    installFetchStub(shellRoutes(false, true))
+    render(<App />)
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 1' })).toBeInTheDocument()
+    expect(screen.queryByText(/Session not found/)).not.toBeInTheDocument()
+  })
+
+  it('names a missing plan addressed by browser=plans&browserId instead of opening the browser silently', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=plans&browserId=1335')
+    installFetchStub([
+      ...shellRoutes(false, false, true),
+      {
+        match: '/api/v1/plans/1335',
+        handler: () => jsonResponse({ error: 'Plan not found' }, 404),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByText(/No plan with id 1335/)).toBeInTheDocument()
+  })
+})
+
 describe('panel architecture', () => {
   it('persists panel state across reloads', async () => {
     const user = userEvent.setup()

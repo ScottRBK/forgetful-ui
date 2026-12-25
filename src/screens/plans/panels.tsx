@@ -88,7 +88,7 @@ export function PlanDetailPanel({
           {plan.state.status === 'error' ? (
             plan.state.httpStatus === 404 ? (
               <EmptyPanel title="Plan not found">
-                <p>This plan is unavailable.</p>
+                <p>No plan with id {planId} exists. It was requested in the plans browser.</p>
               </EmptyPanel>
             ) : (
               <ErrorPanel

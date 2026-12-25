@@ -4,7 +4,7 @@ import { type CapabilityState, featureState } from '../hooks/useCapabilities'
 import type { ConnectionState } from '../hooks/useConnection'
 import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
 import type { EdgeGroupId } from '../lib/graphEdges'
-import { nodeFocusLabel, parseGraphNodeId } from '../lib/graphStyle'
+import { nodeFocusLabel, nodeTypeLabel, parseGraphNodeId } from '../lib/graphStyle'
 import type { GraphNodeBudget, GraphRoute } from '../router'
 import { navigate, pushNavigate } from '../router'
 import { GraphBoardSection } from './graph/canvas'
@@ -280,7 +280,14 @@ function GraphShellOverview({
     if (sel.type === 'plan' && parseGraphNodeId(sel.id)?.id === boardPlanId) return
     setBoardPlanId(null)
   }, [boardPlanId, effectiveNode, focusFallbackNode])
-  const inspectorVisible = effectiveNode !== null || focusFallbackNode !== null
+  const urlFallbackNode = useMemo(() => {
+    if (effectiveNode !== null || focusFallbackNode !== null || urlDetail.nodeId === null)
+      return null
+    const parsed = parseGraphNodeId(urlDetail.nodeId)
+    return parsed !== null ? { id: urlDetail.nodeId, type: parsed.type, label: '', data: {} } : null
+  }, [effectiveNode, focusFallbackNode, urlDetail.nodeId])
+  const inspectorVisible =
+    effectiveNode !== null || focusFallbackNode !== null || urlFallbackNode !== null
   const detailVisible = sessionInspectorActive || inspectorVisible || urlDetail.mismatch !== null
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
@@ -338,7 +345,7 @@ function GraphShellOverview({
   captureRef.current = captureInspectorTrigger
   // Plan/task records render their rich panels in the detail
   // surface instead of the generic node detail fetch.
-  const rawDetailNode = effectiveNode ?? focusFallbackNode
+  const rawDetailNode = effectiveNode ?? focusFallbackNode ?? urlFallbackNode
   const detailNode =
     rawDetailNode !== null &&
     rawDetailNode.type !== 'plan' &&
@@ -347,6 +354,14 @@ function GraphShellOverview({
       ? rawDetailNode
       : null
   const detail = useNodeDetail(detailNode, refreshToken)
+  const effectiveMismatch =
+    urlDetail.mismatch ??
+    (route.browserIdRaw !== null &&
+    detailNode !== null &&
+    detail.state.status === 'error' &&
+    /not found|404/i.test(detail.state.message)
+      ? `No ${nodeTypeLabel(detailNode.type).toLowerCase()} with id ${route.browserId} exists. It was requested in the ${route.browser ?? detailNode.type} browser.`
+      : null)
   useEffect(() => {
     // A context task is only consulted while a plan is focused
     // (columns falls back to it then); drop it when focus moves to
@@ -649,7 +664,8 @@ function GraphShellOverview({
             entitySummaries={entitySummaries}
             onEntitySummaries={onListSummaries}
             sessionDetailActive={sessionInspectorActive}
-            urlMismatch={urlDetail.mismatch}
+            urlMismatch={effectiveMismatch}
+            urlDetailNodeId={urlDetail.nodeId}
             route={route}
             capabilities={capabilities}
             retryCapabilities={retryCapabilities}
