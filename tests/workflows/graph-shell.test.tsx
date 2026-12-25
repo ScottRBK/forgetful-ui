@@ -1861,7 +1861,7 @@ describe('slash search and bulk type toggles', () => {
     render(<App />)
     const user = userEvent.setup()
     expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
-    expect(screen.getByText(/\(2 nodes\)/)).toBeInTheDocument()
+    expect(screen.getByText(/2 nodes/)).toBeInTheDocument()
     await user.click(screen.getByRole('checkbox', { name: 'Disable all node types' }))
     await waitFor(() =>
       expect(screen.queryByRole('button', { name: /Memory 1/ })).not.toBeInTheDocument(),

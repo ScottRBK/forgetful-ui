@@ -220,11 +220,7 @@ describe('graph control cluster in the overview', () => {
       },
     ])
     render(<App />)
-    await waitFor(() =>
-      expect(screen.getByLabelText('Node budget').closest('form')?.textContent).toContain(
-        '100 nodes',
-      ),
-    )
+    await waitFor(() => expect(screen.getByText(/100 nodes/)).toBeInTheDocument())
     expect(screen.getByLabelText('Node budget')).toHaveValue('100')
     // The second page exists on the stub but the budget stopped the loader.
     expect(graphRequests(stub, '/api/v1/graph')).toHaveLength(2) // compact probe + first page, then the budget stops paging
@@ -485,11 +481,7 @@ describe('graph completeness line', () => {
       },
     ])
     render(<App />)
-    await waitFor(() =>
-      expect(screen.getByLabelText('Node budget').closest('form')?.textContent).toContain(
-        '100 nodes',
-      ),
-    )
+    await waitFor(() => expect(screen.getByText(/100 nodes/)).toBeInTheDocument())
     expect(screen.getByText(/paging stopped at the 100 node budget/)).toBeInTheDocument()
     const raise = screen.getByRole('link', { name: 'Raise node budget to 250' })
     expect(raise.getAttribute('href')).toContain('budget=250')

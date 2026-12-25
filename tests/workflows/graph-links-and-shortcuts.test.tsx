@@ -275,7 +275,7 @@ describe('graph node cross-links and Escape', () => {
 })
 
 describe('Search keyboard shortcut', () => {
-  it('focuses the memories search input when / is pressed outside editable fields', async () => {
+  it('focuses the graph search input when / is pressed outside editable fields', async () => {
     window.history.replaceState(null, '', '/#/memories')
     installFetchStub([
       { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
@@ -307,11 +307,12 @@ describe('Search keyboard shortcut', () => {
     await user.keyboard('/')
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Search memories')).toHaveFocus()
+      expect(screen.getByLabelText('Search selected node types')).toHaveFocus()
     })
+    expect(window.location.hash).toContain('browser=search')
   })
 
-  it('keeps memory list filters when / is pressed on a memory detail', async () => {
+  it('keeps memory list filters in the address when / opens graph search on a memory detail', async () => {
     window.history.replaceState(
       null,
       '',
@@ -355,7 +356,7 @@ describe('Search keyboard shortcut', () => {
     expect(listQuery.get('q')).toBe('alpha')
     expect(listQuery.get('project')).toBe('7')
     await waitFor(() => {
-      expect(screen.getByLabelText('Search memories')).toHaveFocus()
+      expect(screen.getByLabelText('Search selected node types')).toHaveFocus()
     })
   })
 
