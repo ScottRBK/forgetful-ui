@@ -1033,7 +1033,7 @@ describe('ambiguous and missing addressed records', () => {
   const ambiguousRoutes = () => [
     {
       match: '/api/v1/graph',
-      handler: (_request) => {
+      handler: () => {
         return jsonResponse({
           nodes: [
             {
