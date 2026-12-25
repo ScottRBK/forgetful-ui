@@ -433,3 +433,56 @@ describe('Graph filter context', () => {
     expect(request?.url.searchParams.get('updated_to')).toBe(filters.to)
   }, 10_000)
 })
+
+describe('obsolete memory filter (list-local)', () => {
+  const mixed = () => [
+    memory(101, { title: 'Current memory' }),
+    memory(102, { title: 'Retired memory', is_obsolete: true }),
+  ]
+
+  it('defaults to not obsolete without sending include_obsolete', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=memories')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: (request) => echoPageResponse(mixed(), request, 'memories', 2),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('link', { name: 'Current memory' })).toBeInTheDocument()
+    expect(memoryRequest(fetcher)?.url.searchParams.get('include_obsolete')).toBeNull()
+    expect(screen.getByLabelText('Obsolete filter')).toHaveValue('')
+  })
+
+  it('include obsolete asks the server for obsolete memories too', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=memories&obsolete=all')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: (request) => echoPageResponse(mixed(), request, 'memories', 2),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('link', { name: 'Retired memory' })).toBeInTheDocument()
+    expect(memoryRequest(fetcher)?.url.searchParams.get('include_obsolete')).toBe('true')
+    expect(screen.getByLabelText('Obsolete filter')).toHaveValue('all')
+  })
+
+  it('obsolete only collects and filters client-side with honest totals', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=memories&obsolete=only')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: (request) => echoPageResponse(mixed(), request, 'memories', 2),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('link', { name: 'Retired memory' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Current memory' })).not.toBeInTheDocument()
+    expect(memoryRequest(fetcher)?.url.searchParams.get('include_obsolete')).toBe('true')
+    expect(screen.getByLabelText('Obsolete filter')).toHaveValue('only')
+  })
+})

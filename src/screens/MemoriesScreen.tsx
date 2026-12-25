@@ -13,6 +13,7 @@ import { useResizablePane } from '../hooks/useResizablePane'
 import { useWriteMode } from '../hooks/useWriteMode'
 import { clearIdTitleCache } from '../lib/idTitles'
 import { datetimeLocalValueToIso, isoToDatetimeLocalValue } from '../lib/memoryFilters'
+import { collectResourcePages } from '../lib/resourcePages'
 import { orderMemoriesBySemanticScores, semanticScoreById } from '../lib/semanticSearch'
 import type { MemoryRoute, MemorySearchMode, MemorySortBy } from '../router'
 import { memoriesHref, navigate, replaceNavigate } from '../router'
@@ -174,6 +175,55 @@ export function MemoriesScreen({
           }
           setListState({ status: 'error', message: errorMessage(error) })
         })
+    } else if (route.obsolete === 'only') {
+      // Obsolete-only has no server predicate: collect with obsolete
+      // included and filter client-side, with honest filtered totals.
+      collectResourcePages(async (limit, pageOffset, pageSignal) => {
+        const page = await listMemories(
+          {
+            limit,
+            offset: pageOffset,
+            projectId: route.projectId,
+            sortBy: route.sortBy,
+            sortOrder: route.sortOrder,
+            importanceMin: route.importanceMin,
+            importanceMax: route.importanceMax,
+            q: route.q,
+            updatedFrom: route.updatedFrom,
+            updatedTo: route.updatedTo,
+            includeObsolete: true,
+          },
+          pageSignal,
+        )
+        return {
+          items: page.memories,
+          total: page.total,
+          limit: page.limit,
+          offset: page.offset,
+        }
+      }, controller.signal)
+        .then((all) => {
+          if (!active || controller.signal.aborted) return
+          const pendingNotice = fallbackNoticeRef.current
+          fallbackNoticeRef.current = null
+          const filtered = all.items.filter((memory) => memory.is_obsolete === true)
+          setListState({
+            status: 'ready',
+            memories: filtered.slice(offset, offset + PAGE_SIZE),
+            linkedMemories: [],
+            scores: [],
+            truncated: false,
+            notice:
+              pendingNotice !== null && pendingNotice.q === route.q ? pendingNotice.notice : null,
+            mode: 'substring',
+            total: filtered.length,
+            offset,
+          })
+        })
+        .catch((error: unknown) => {
+          if (!active || controller.signal.aborted || isAbortError(error)) return
+          setListState({ status: 'error', message: errorMessage(error) })
+        })
     } else {
       listMemories(
         {
@@ -187,6 +237,7 @@ export function MemoriesScreen({
           q: route.q,
           updatedFrom: route.updatedFrom,
           updatedTo: route.updatedTo,
+          includeObsolete: route.obsolete === 'all',
         },
         controller.signal,
       )
@@ -228,6 +279,7 @@ export function MemoriesScreen({
     route.q,
     route.updatedFrom,
     route.updatedTo,
+    route.obsolete,
     refreshToken,
   ])
 
@@ -378,6 +430,13 @@ export function MemoriesScreen({
     }
   }
 
+  function handleObsoleteChange(value: string): void {
+    const obsolete = value === 'all' || value === 'only' ? value : null
+    // Like the other list filters, obsolete filtering applies to the
+    // substring list only.
+    navigate(memoriesHref({ page: 1, ...queryContext(), obsolete, mode: 'substring' }))
+  }
+
   function handleProjectChange(value: string): void {
     const projectId = value === '' ? null : Number(value)
     // Project, importance, and date filters only apply to the substring list;
@@ -511,6 +570,7 @@ export function MemoriesScreen({
         writeNotice={writeNotice}
         retry={retry}
         listRef={listRef}
+        handleObsoleteChange={handleObsoleteChange}
         handleProjectChange={handleProjectChange}
         handleImportanceMinChange={handleImportanceMinChange}
         handleImportanceMaxChange={handleImportanceMaxChange}

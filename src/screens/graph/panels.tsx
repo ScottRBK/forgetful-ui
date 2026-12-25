@@ -375,6 +375,7 @@ export function BrowserPanel({
           mode: route.mode,
           updatedFrom: route.updatedFrom,
           updatedTo: route.updatedTo,
+          obsolete: route.obsolete,
         } satisfies MemoryRoute
       case 'projects':
         return {

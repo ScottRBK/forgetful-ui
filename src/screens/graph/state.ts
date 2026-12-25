@@ -30,6 +30,7 @@ export function memoryQueryContext(route: MemoryQuery): MemoryQuery {
     mode: route.mode,
     updatedFrom: route.updatedFrom,
     updatedTo: route.updatedTo,
+    obsolete: route.obsolete,
   }
 }
 

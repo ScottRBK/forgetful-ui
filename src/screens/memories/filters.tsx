@@ -77,6 +77,7 @@ export function MemoriesFilters({
   createWriteMode,
   total,
   retry,
+  handleObsoleteChange,
   handleProjectChange,
   handleImportanceMinChange,
   handleImportanceMaxChange,
@@ -108,6 +109,7 @@ export function MemoriesFilters({
   createWriteMode: boolean
   total: number
   retry: () => void
+  handleObsoleteChange: (value: string) => void
   handleProjectChange: (value: string) => void
   handleImportanceMinChange: (value: string) => void
   handleImportanceMaxChange: (value: string) => void
@@ -181,6 +183,21 @@ export function MemoriesFilters({
               Up to {value}
             </option>
           ))}
+        </select>
+
+        <label htmlFor="obsolete-filter" className="sr-only">
+          Obsolete
+        </label>
+        <select
+          id="obsolete-filter"
+          aria-label="Obsolete filter"
+          value={route.obsolete ?? ''}
+          onChange={(event) => handleObsoleteChange(event.target.value)}
+          className="field max-w-[170px]"
+        >
+          <option value="">Not obsolete</option>
+          <option value="all">Include obsolete</option>
+          <option value="only">Obsolete only</option>
         </select>
 
         {hasActiveMemoryFilters(route) && (

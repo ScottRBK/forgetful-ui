@@ -263,6 +263,7 @@ export function listMemories(
     q: string | null
     updatedFrom: string | null
     updatedTo: string | null
+    includeObsolete?: boolean
   },
   signal?: AbortSignal,
 ): Promise<MemoryListResponse> {
@@ -278,6 +279,7 @@ export function listMemories(
   if (params.q !== null && params.q !== '') query.set('q', params.q)
   if (params.updatedFrom !== null) query.set('updated_from', params.updatedFrom)
   if (params.updatedTo !== null) query.set('updated_to', params.updatedTo)
+  if (params.includeObsolete) query.set('include_obsolete', 'true')
   return getResourcePage<MemoryListResponse>(
     `${apiRoot()}/memories?${query.toString()}`,
     params.limit,

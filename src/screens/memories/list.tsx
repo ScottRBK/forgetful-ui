@@ -43,6 +43,7 @@ export function MemoriesListPanel({
   writeNotice,
   retry,
   listRef,
+  handleObsoleteChange,
   handleProjectChange,
   handleImportanceMinChange,
   handleImportanceMaxChange,
@@ -88,6 +89,7 @@ export function MemoriesListPanel({
   writeNotice: string | null
   retry: () => void
   listRef: React.RefObject<HTMLElement | null>
+  handleObsoleteChange: (value: string) => void
   handleProjectChange: (value: string) => void
   handleImportanceMinChange: (value: string) => void
   handleImportanceMaxChange: (value: string) => void
@@ -144,6 +146,7 @@ export function MemoriesListPanel({
         createWriteMode={createWriteMode}
         total={total}
         retry={retry}
+        handleObsoleteChange={handleObsoleteChange}
         handleProjectChange={handleProjectChange}
         handleImportanceMinChange={handleImportanceMinChange}
         handleImportanceMaxChange={handleImportanceMaxChange}
