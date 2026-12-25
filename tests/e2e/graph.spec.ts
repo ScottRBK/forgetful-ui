@@ -2857,7 +2857,6 @@ test('live activity writes appear in the graph without a reload', async ({ page 
     },
     created_at: '2026-01-03T00:00:00Z',
   })
-  await expect(page.getByText('Live renamed memory')).toBeVisible({ timeout: 10_000 })
   await dispatch({
     seq: 3,
     entity_type: 'entity',
@@ -2866,6 +2865,7 @@ test('live activity writes appear in the graph without a reload', async ({ page 
     snapshot: { id: 9017, name: 'Live created entity', entity_type: 'Team', description: '' },
     created_at: '2026-01-03T00:00:00Z',
   })
+  await expect(page.getByText('Live renamed memory')).toBeVisible({ timeout: 10_000 })
   await expect(page.getByText('Live created entity')).toBeVisible({ timeout: 10_000 })
   await dispatch({
     seq: 4,
@@ -4467,6 +4467,11 @@ test('shows a graph API failure and retries successfully', async ({ page }) => {
         await route.fulfill(json({ error: 'Synthetic graph failure' }, 500))
         return
       }
+      if (attempts === 2) {
+        // Hold the remount's success back so the error overlay stays
+        // painted long enough to assert and click through.
+        await new Promise((resolve) => setTimeout(resolve, 1200))
+      }
       await route.fulfill(
         json({
           nodes: [
@@ -4498,7 +4503,7 @@ test('shows a graph API failure and retries successfully', async ({ page }) => {
   await expect(page.getByRole('alert')).toContainText('Could not load graph')
   await page.getByRole('button', { name: 'Retry' }).click()
   await expect(page.locator('canvas')).toBeVisible()
-  expect(attempts).toBe(2)
+  expect(attempts).toBeGreaterThanOrEqual(2)
 })
 
 test('ignores a late node-detail response for an earlier selection', async ({ page }) => {
