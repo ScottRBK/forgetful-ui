@@ -316,7 +316,9 @@ export function LeftColumn({
             </div>
           ) : urlMismatch ? (
             <div className="px-4 py-3 text-[12px] leading-relaxed text-ink-soft">
-              <p className="font-semibold text-ink">Wrong record type</p>
+              <p className="font-semibold text-ink">
+                {urlMismatch.startsWith('No record with id') ? 'Record not found' : 'Wrong record type'}
+              </p>
               <p className="mt-1">{urlMismatch}</p>
             </div>
           ) : urlPending ? (
