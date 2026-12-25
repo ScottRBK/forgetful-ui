@@ -42,6 +42,18 @@ export const PANEL_ROW_CLASS =
   'flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-[11px]'
 
 /**
+ * Shared row anatomy for the two panel lists (nodes in this view,
+ * activity stream): same dot, same truncating primary, same meta
+ * size/colour. Containers keep their own rhythm (the activity log
+ * separates rows with rules, the node list is a padded scroll list);
+ * the rows themselves are identical in anatomy and density.
+ */
+export const PANEL_DOT_CLASS = 'h-2 w-2 shrink-0 rounded-full'
+export const PANEL_PRIMARY_CLASS = 'min-w-0 flex-1 truncate font-medium'
+export const PANEL_META_CLASS = 'shrink-0 text-[10px] whitespace-nowrap text-muted-dark'
+export const PANEL_ROW_HOVER_CLASS = 'hover:bg-surface-raised/60'
+
+/**
  * The one header for every column surface (In this view, Activity
  * History, hosted type panels, the detail surface): same title
  * treatment, same close affordance, same spacing, same divider.
@@ -155,16 +167,16 @@ export function NodesInViewPanel({
                 onClick={() => onSelect(node.id)}
                 aria-pressed={selected}
                 className={`${PANEL_ROW_CLASS} ${
-                  selected ? 'bg-teal/25 text-teal-50' : 'text-ink-soft hover:bg-surface-raised'
+                  selected ? 'bg-teal/25 text-teal-50' : `text-ink-soft ${PANEL_ROW_HOVER_CLASS}`
                 }`}
               >
                 <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  className={PANEL_DOT_CLASS}
                   style={{ backgroundColor: `var(--node-${node.type})` }}
                   aria-hidden="true"
                 />
-                <span className="min-w-0 flex-1 truncate">{node.label}</span>
-                <span className="shrink-0 text-[9px] uppercase tracking-[0.08em] text-ink-soft">
+                <span className={PANEL_PRIMARY_CLASS}>{node.label}</span>
+                <span className={`${PANEL_META_CLASS} uppercase tracking-[0.08em]`}>
                   {nodeTypeLabel(node.type)}
                   {depth}
                 </span>

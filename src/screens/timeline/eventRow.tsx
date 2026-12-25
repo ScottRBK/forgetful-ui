@@ -6,7 +6,13 @@ import type {
 import type { ActivityStreamStatus } from '../../hooks/useActivityStream'
 import { asNumber, asString, formatDate } from '../../lib/format'
 import { graphHref } from '../../router'
-import { PANEL_ROW_CLASS } from '../graph/panels'
+import {
+  PANEL_DOT_CLASS,
+  PANEL_META_CLASS,
+  PANEL_PRIMARY_CLASS,
+  PANEL_ROW_CLASS,
+  PANEL_ROW_HOVER_CLASS,
+} from '../graph/panels'
 
 export const ACTIONS = ['created', 'updated', 'deleted', 'read', 'queried']
 
@@ -172,25 +178,23 @@ export function EventRow({ event }: { event: TimelineDisplayEvent }) {
     <li className="border-b border-line last:border-0">
       <details className="group">
         <summary
-          className={`${PANEL_ROW_CLASS} cursor-pointer list-none flex-nowrap hover:bg-canvas/70`}
+          className={`${PANEL_ROW_CLASS} cursor-pointer list-none flex-nowrap ${PANEL_ROW_HOVER_CLASS}`}
         >
           <span
-            className="h-2 w-2 shrink-0 rounded-full"
+            className={PANEL_DOT_CLASS}
             style={{ backgroundColor: EVENT_TYPE_COLORS[event.entity_type] ?? 'var(--muted)' }}
             aria-hidden="true"
           />
-          <span className="shrink-0 text-[11px] font-medium whitespace-nowrap text-ink">
+          <span className={`${PANEL_PRIMARY_CLASS} text-ink`}>
             {collectionSummary ?? `${event.action} ${event.entity_type} #${event.entity_id}`}
           </span>
           {title && <span className="min-w-0 flex-1 truncate text-[11px] text-muted">{title}</span>}
-          <span className="hidden shrink-0 text-[10px] whitespace-nowrap text-muted sm:inline">
+          <span className={`${PANEL_META_CLASS} hidden sm:inline`}>
             {event.actor ?? 'unknown actor'}
           </span>
-          <span className="shrink-0 text-[10px] whitespace-nowrap text-muted">
-            {formatDate(event.created_at)}
-          </span>
-          <span className="shrink-0 text-[10px] text-muted group-open:hidden">Details</span>
-          <span className="hidden text-[10px] text-muted group-open:inline">Close</span>
+          <span className={PANEL_META_CLASS}>{formatDate(event.created_at)}</span>
+          <span className={`${PANEL_META_CLASS} group-open:hidden`}>Details</span>
+          <span className={`${PANEL_META_CLASS} hidden group-open:inline`}>Close</span>
         </summary>
         <div className="border-t border-line bg-canvas/40 px-4 py-3">
           <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-copper">
