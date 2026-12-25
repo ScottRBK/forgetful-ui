@@ -17,7 +17,7 @@ import {
   GRAPH_NODE_TYPES,
   normalizeHiddenGraphNodeTypes,
 } from '../../lib/graphStyle'
-import type { GraphNodeBudget, MemoryQuery } from '../../router'
+import type { GraphNodeBudget, GraphRoute, MemoryQuery } from '../../router'
 import { GRAPH_BUDGET_MAX } from '../../router'
 
 export function memoryQueryContext(route: MemoryQuery): MemoryQuery {
@@ -207,6 +207,8 @@ export interface OverviewData {
   hasMore: boolean
   /** Loaded fewer memories than the server total (bounded first load). */
   sampled: boolean
+  /** Compact was requested but the server answered paginated; the walk loaded instead. */
+  compactFallback?: boolean
   /** Page size used for the bounded first load and each load-more step. */
   pageLimit: number
   /** Transport that produced this data: 'compact' when the server

@@ -88,7 +88,7 @@ describe('compact graph projection', () => {
               memory(102, { title: 'Compact memory two' }),
               memory(103, { title: 'Compact memory three' }),
             ]
-            const kept = all.slice(0, Math.min(maxNodes, 2))
+            const _kept = all.slice(0, Math.min(maxNodes, 2))
             if (maxNodes <= 2) {
               return jsonResponse({
                 nodes: [
@@ -241,5 +241,184 @@ describe('compact graph projection', () => {
     render(<App />)
     expect(await screen.findByText(/Fallback memory/)).toBeInTheDocument()
     expect(fetcher.requests.filter((r) => r.url.pathname === '/api/v1/graph')).toHaveLength(2)
+  })
+})
+
+describe('overview load modes', () => {
+  const pagedCorpus = (total: number) =>
+    Array.from({ length: total }, (_, i) => ({
+      id: `memory_${1000 + i}`,
+      type: 'memory',
+      label: `Paged memory ${i}`,
+      data: { id: 1000 + i, importance: 5 },
+    }))
+
+  function pagedHandler(total: number, tracker: { inFlight: number; max: number }) {
+    const corpus = pagedCorpus(total)
+    return async (request: { url: URL }) => {
+      tracker.inFlight += 1
+      tracker.max = Math.max(tracker.max, tracker.inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 25))
+      tracker.inFlight -= 1
+      const offset = Number(request.url.searchParams.get('offset') ?? 0)
+      const limit = Number(request.url.searchParams.get('limit') ?? 100)
+      const slice = corpus.slice(offset, offset + limit)
+      return jsonResponse({
+        nodes: slice,
+        edges: [],
+        meta: {
+          memory_count: slice.length,
+          total_memory_count: total,
+          offset,
+          limit: slice.length,
+          has_more: offset + limit < total,
+          entity_count: 0,
+          project_count: 0,
+          document_count: 0,
+          code_artifact_count: 0,
+          file_count: 0,
+          skill_count: 0,
+          plan_count: 0,
+          task_count: 0,
+          edge_count: 0,
+        },
+      })
+    }
+  }
+
+  const graphOffsets = (fetcher: ReturnType<typeof installFetchStub>) =>
+    fetcher.requests
+      .filter(
+        (r) => r.url.pathname === '/api/v1/graph' && r.url.searchParams.get('projection') === null,
+      )
+      .map((r) => Number(r.url.searchParams.get('offset') ?? 0))
+
+  it('sequential mode pages one at a time in offset order', async () => {
+    window.history.replaceState(null, '', '/#/graph?load=sequential')
+    const tracker = { inFlight: 0, max: 0 }
+    const fetcher = installFetchStub(
+      baseRoutes([{ match: '/api/v1/graph', handler: pagedHandler(450, tracker) }]),
+    )
+    render(<App />)
+    expect(await screen.findByText(/Paged memory 449/)).toBeInTheDocument()
+    expect(graphOffsets(fetcher)).toEqual([0, 100, 200, 300, 400])
+    expect(tracker.max).toBe(1)
+  })
+
+  it('parallel mode honours the batch size as the in-flight cap', async () => {
+    window.history.replaceState(null, '', '/#/graph?load=parallel&batch=2')
+    const tracker = { inFlight: 0, max: 0 }
+    const fetcher = installFetchStub(
+      baseRoutes([{ match: '/api/v1/graph', handler: pagedHandler(450, tracker) }]),
+    )
+    render(<App />)
+    expect(await screen.findByText(/Paged memory 449/)).toBeInTheDocument()
+    expect(graphOffsets(fetcher).sort((a, b) => a - b)).toEqual([0, 100, 200, 300, 400])
+    expect(tracker.max).toBe(2)
+  })
+
+  it('parallel batch of four keeps four pages in flight', async () => {
+    window.history.replaceState(null, '', '/#/graph?load=parallel&batch=4')
+    const tracker = { inFlight: 0, max: 0 }
+    installFetchStub(baseRoutes([{ match: '/api/v1/graph', handler: pagedHandler(450, tracker) }]))
+    render(<App />)
+    expect(await screen.findByText(/Paged memory 449/)).toBeInTheDocument()
+    expect(tracker.max).toBe(4)
+  })
+
+  it('toggling cross-page in a paged mode does not change the request pattern', async () => {
+    const run = async (hash: string) => {
+      window.history.replaceState(null, '', hash)
+      const tracker = { inFlight: 0, max: 0 }
+      const fetcher = installFetchStub(
+        baseRoutes([{ match: '/api/v1/graph', handler: pagedHandler(250, tracker) }]),
+      )
+      const { unmount } = render(<App />)
+      expect(await screen.findByText(/Paged memory 249/)).toBeInTheDocument()
+      const offsets = graphOffsets(fetcher)
+      const count = fetcher.requests.filter((r) => r.url.pathname === '/api/v1/graph').length
+      unmount()
+      return { offsets, count, max: tracker.max }
+    }
+    const on = await run('/#/graph?load=sequential')
+    const off = await run('/#/graph?load=sequential&cross=0')
+    expect(off).toEqual(on)
+  })
+
+  it('forces cross-page on and disabled under the compact projection', async () => {
+    window.history.replaceState(null, '', '/#/graph?cross=0')
+    installFetchStub(
+      baseRoutes([
+        {
+          match: '/api/v1/graph',
+          handler: () =>
+            jsonResponse({
+              nodes: [
+                {
+                  id: 'memory_101',
+                  type: 'memory',
+                  label: 'Compact forced memory',
+                  data: { id: 101, importance: 5 },
+                },
+              ],
+              edges: [],
+              meta: compactMeta({ sampled: false, truncated: false, has_more: false }),
+            }),
+        },
+      ]),
+    )
+    render(<App />)
+    expect(await screen.findByText(/Compact forced memory/)).toBeInTheDocument()
+    const boxes = screen.getAllByLabelText('Cross-page links')
+    expect(boxes.length).toBeGreaterThan(0)
+    for (const box of boxes) {
+      expect(box).toBeDisabled()
+      expect(box).toBeChecked()
+    }
+  })
+
+  it('says so in the interface when compact falls back to the walk', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(
+      baseRoutes([
+        {
+          match: '/api/v1/graph',
+          handler: (request) => {
+            const offset = Number(request.url.searchParams.get('offset') ?? 0)
+            return jsonResponse({
+              nodes: [
+                {
+                  id: 'memory_101',
+                  type: 'memory',
+                  label: 'Walk fallback memory',
+                  data: { id: 101, importance: 5 },
+                },
+              ],
+              edges: [],
+              meta: {
+                memory_count: 1,
+                total_memory_count: 1,
+                offset,
+                limit: Number(request.url.searchParams.get('limit') ?? 100),
+                has_more: false,
+                entity_count: 0,
+                project_count: 0,
+                document_count: 0,
+                code_artifact_count: 0,
+                file_count: 0,
+                skill_count: 0,
+                plan_count: 0,
+                task_count: 0,
+                edge_count: 0,
+              },
+            })
+          },
+        },
+      ]),
+    )
+    render(<App />)
+    expect(
+      await screen.findByText(/compact projection unavailable from this server/),
+    ).toBeInTheDocument()
   })
 })

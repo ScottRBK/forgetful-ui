@@ -73,6 +73,8 @@ function invalidGraphBudgetParam(value: string | null): string | null {
   return graphNodeBudgetFromParam(value) === null ? value : null
 }
 
+export type GraphLoadMode = 'compact' | 'sequential' | 'parallel'
+
 export interface GraphRoute extends MemoryQuery {
   kind: 'graph'
   focus: GraphFocus | null
@@ -100,7 +102,7 @@ export interface GraphRoute extends MemoryQuery {
   browser: string | null
   browserId: number | null
   browserIdRaw: string | null
-  /** Legacy plan anchor for a task addressed inside another plan (internal, not serialized). */
+  /** Plan anchor for a task addressed inside its plan (`planAnchor` in the address). */
   planAnchorId: number | null
   /**
    * Surface grammar (the whole contract, also in
@@ -110,13 +112,25 @@ export interface GraphRoute extends MemoryQuery {
    * `inview` = in-view panel ('1' open, '0' closed, absent = the
    * persisted default, open); `stream` = activity stream panel
    * ('1' open, '0' closed, absent = the persisted default, closed);
-   * `node`+`depth` = focussed neighbourhood. Every surface change
+   * `node`+`depth` = focussed neighbourhood; `live` = live updates
+   * ('1' on, '0' off, absent = on); `load`+`batch` = overview
+   * transport. Every surface change
    * pushes a history entry, so Back/Forward restore surfaces too.
    */
   boardPlanId: number | null
   inViewParam: boolean | null
   streamParam: boolean | null
   liveParam: boolean | null
+  /**
+   * Overview transport: how the whole-corpus load is fetched.
+   * `compact` (default) is one bounded projection request;
+   * `sequential` pages one at a time; `parallel` pages with
+   * `batchSize` requests in flight. Cross-page edges keep their
+   * server meaning in the paged modes and are implied (always
+   * included) by the compact projection.
+   */
+  loadMode: GraphLoadMode
+  batchSize: number
   /** Hosted-panel filter state for the non-memory collections. */
   projectStatus: string | null
   projectRepo: string | null
@@ -238,6 +252,16 @@ function positiveInt(value: string | null, fallback: number): number {
   if (value === null) return fallback
   const parsed = Number(value)
   return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback
+}
+
+export const GRAPH_BATCH_SIZE_DEFAULT = 6
+export const GRAPH_BATCH_SIZE_MIN = 1
+export const GRAPH_BATCH_SIZE_MAX = 50
+
+function graphBatchSizeFromParam(value: string | null): number {
+  const parsed = value === null ? NaN : Number(value)
+  if (!Number.isInteger(parsed)) return GRAPH_BATCH_SIZE_DEFAULT
+  return Math.min(GRAPH_BATCH_SIZE_MAX, Math.max(GRAPH_BATCH_SIZE_MIN, parsed))
 }
 
 function optionalPositiveInt(value: string | null): number | null {
@@ -400,6 +424,13 @@ function graphRouteFromParams(params: URLSearchParams, query: string): GraphRout
     inViewParam: params.get('inview') === '1' ? true : params.get('inview') === '0' ? false : null,
     streamParam: params.get('stream') === '1' ? true : params.get('stream') === '0' ? false : null,
     liveParam: params.get('live') === '0' ? false : params.get('live') === '1' ? true : null,
+    loadMode:
+      params.get('load') === 'sequential'
+        ? 'sequential'
+        : params.get('load') === 'parallel'
+          ? 'parallel'
+          : 'compact',
+    batchSize: graphBatchSizeFromParam(params.get('batch')),
     streamEntity: textParam(params, 'streamEntity'),
     streamAction: textParam(params, 'streamAction'),
     streamPage: positiveInt(params.get('streamPage'), 1),
@@ -615,6 +646,8 @@ export function graphHref(params: {
   inViewParam?: boolean | null
   streamParam?: boolean | null
   liveParam?: boolean | null
+  loadMode?: GraphLoadMode
+  batchSize?: number
   streamEntity?: string | null
   streamAction?: string | null
   streamPage?: number
@@ -669,6 +702,11 @@ export function graphHref(params: {
     inview: params.inViewParam === false ? '0' : null,
     // Live updates default on: only the off state is written.
     live: params.liveParam === false ? '0' : null,
+    load: params.loadMode === undefined || params.loadMode === 'compact' ? null : params.loadMode,
+    batch:
+      params.loadMode === 'parallel' && params.batchSize !== undefined && params.batchSize !== 6
+        ? String(params.batchSize)
+        : null,
     streamEntity: params.streamEntity ?? null,
     streamAction: params.streamAction ?? null,
     streamPage: params.streamPage !== undefined && params.streamPage > 1 ? params.streamPage : null,
@@ -697,6 +735,8 @@ export function graphHref(params: {
         ['inview', params.inViewParam !== undefined],
         ['stream', params.streamParam !== undefined || params.streamOpen !== undefined],
         ['live', params.liveParam !== undefined],
+        ['load', params.loadMode !== undefined],
+        ['batch', params.batchSize !== undefined],
         ['planAnchor', params.planAnchorId !== undefined],
       ]
       let changed = false
@@ -747,6 +787,8 @@ export function graphRouteHref(
     inViewParam?: boolean | null
     streamParam?: boolean | null
     liveParam?: boolean | null
+    loadMode?: GraphLoadMode
+    batchSize?: number
     streamEntity?: string | null
     streamAction?: string | null
     streamPage?: number
@@ -794,6 +836,8 @@ export function graphRouteHref(
     inViewParam: overrides.inViewParam === undefined ? route.inViewParam : overrides.inViewParam,
     streamParam: overrides.streamParam === undefined ? route.streamParam : overrides.streamParam,
     liveParam: overrides.liveParam === undefined ? route.liveParam : overrides.liveParam,
+    loadMode: overrides.loadMode === undefined ? route.loadMode : overrides.loadMode,
+    batchSize: overrides.batchSize === undefined ? route.batchSize : overrides.batchSize,
     streamEntity:
       overrides.streamEntity === undefined ? route.streamEntity : overrides.streamEntity,
     streamAction:

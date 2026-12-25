@@ -5,7 +5,7 @@ import type { ConnectionState } from '../hooks/useConnection'
 import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
 import type { EdgeGroupId } from '../lib/graphEdges'
 import { nodeFocusLabel, nodeTypeLabel, parseGraphNodeId } from '../lib/graphStyle'
-import type { GraphNodeBudget, GraphRoute } from '../router'
+import type { GraphLoadMode, GraphNodeBudget, GraphRoute } from '../router'
 import { navigate, pushNavigate, replaceNavigate } from '../router'
 import { GraphBoardSection } from './graph/canvas'
 import { focusGate, summarizeGraphEdges } from './graph/clusters'
@@ -757,6 +757,15 @@ function GraphShellOverview({
   const onBudgetChange = isFocused
     ? (next: GraphNodeBudget | string | null) => navigate(graphRouteHref(route, { budget: next }))
     : (next: GraphNodeBudget | string | null) => ov.updateRoute({ budget: next })
+  const onLoadModeChange = useCallback(
+    (mode: GraphLoadMode) =>
+      navigate(graphRouteHref(route, { loadMode: mode, batchSize: route.batchSize })),
+    [route],
+  )
+  const onBatchSizeChange = useCallback(
+    (batchSize: number) => navigate(graphRouteHref(route, { loadMode: 'parallel', batchSize })),
+    [route],
+  )
   const onCrossPageEdgesChange = isFocused
     ? (enabled: boolean) => navigate(graphRouteHref(route, { crossPageEdges: enabled }))
     : (enabled: boolean) => ov.updateRoute({ crossPageEdges: enabled })
@@ -852,6 +861,8 @@ function GraphShellOverview({
             onToggleInView={toggleInViewPanel}
             boardPlanId={boardPlanId}
             boardLiveSeq={boardLiveSeq}
+            onLoadModeChange={onLoadModeChange}
+            onBatchSizeChange={onBatchSizeChange}
             focusDetailLabel={focusDetailLabel}
             onShowFocusDetail={handleShowFocusDetail}
             writesAdvertised={writesAdvertised}

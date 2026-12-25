@@ -1,4 +1,3 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ApiError, getGraphOverview, isAbortError } from '../../api/client'
 import type {
   GraphNodeRecord,
@@ -6,30 +5,13 @@ import type {
   GraphOverviewMeta,
   SubgraphEdge,
 } from '../../api/types'
-import type { CapabilityState } from '../../hooks/useCapabilities'
-import { type EdgeGroupId, edgeGroupFor, normalizeHiddenEdgeGroups } from '../../lib/graphEdges'
+import { isGraphNodeType } from '../../lib/graphStyle'
+import type { GraphLoadMode } from '../../router'
 import {
-  isGraphNodeType,
-  normalizeGraphNodeTypes,
-  normalizeHiddenGraphNodeTypes,
-} from '../../lib/graphStyle'
-import { clearIdTitleCache } from '../../lib/idTitles'
-import type { GraphNodeBudget, GraphRoute } from '../../router'
-import { navigate } from '../../router'
-import { typeDisabledByCapability } from './clusters'
-import {
-  COLLECTION_LABELS,
-  ENTITY_CAP,
-  errorMessage,
-  formatGraphCount,
   graphNumber,
-  graphRouteHref,
-  nextGraphBudget,
   OVERVIEW_PAGE_SIZE,
   type OverviewData,
   type OverviewProgress,
-  type OverviewState,
-  scopeOverviewData,
   truncatedCollectionsFromMeta,
 } from './state'
 
@@ -210,13 +192,15 @@ export function loadGraphOverview(
     memoryBudget: number | null
     crossPageEdges: boolean
     onPartial?: (data: OverviewData) => void
+    loadMode?: GraphLoadMode
+    batchSize?: number
   },
 ): Promise<OverviewData> {
   // Concurrent identical loads (StrictMode remounts) share one
   // in-flight whole-corpus walk on a detached signal, with
   // progress/partial callbacks fanned out to every caller;
   // entries evict on settle so a later reload walks afresh.
-  const key = `${nodeTypes.join(',')}|${projectId ?? ''}|${options.memoryBudget ?? ''}|${options.crossPageEdges}`
+  const key = `${nodeTypes.join(',')}|${projectId ?? ''}|${options.memoryBudget ?? ''}|${options.crossPageEdges}|${options.loadMode ?? 'compact'}|${options.batchSize ?? 6}`
   const existing = inFlightOverviewLoads.get(key)
   if (existing) {
     existing.progress.add(onProgress)
@@ -371,14 +355,20 @@ async function loadGraphOverviewOnce(
     memoryBudget: number | null
     crossPageEdges: boolean
     onPartial?: (data: OverviewData) => void
+    loadMode?: GraphLoadMode
+    batchSize?: number
   },
 ): Promise<OverviewData> {
-  // Compact first: one bounded whole-graph response when the
-  // server supports it (cross-page edges are always included by
-  // the projection, so an explicit cross-page opt-out stays on
-  // the paginated walk below). Unsupported servers fall back to
-  // the walk for the rest of the session.
-  if (options.crossPageEdges !== false) {
+  // Load mode is its own control, separate from the cross-page
+  // flag: compact (the default) is one bounded whole-graph
+  // response in which cross-page edges are always included; the
+  // paged modes walk the paginated API with the cross-page flag
+  // keeping its server meaning. A compact request the server
+  // answers paginated falls back to the walk and says so on the
+  // result (compactFallback) instead of switching silently.
+  const loadMode = options.loadMode ?? 'compact'
+  let compactFellBack = false
+  if (loadMode === 'compact') {
     const compact = await fetchCompactOverview(
       nodeTypes,
       projectId,
@@ -394,9 +384,11 @@ async function loadGraphOverviewOnce(
       options.onPartial?.(compact)
       return compact
     }
+    compactFellBack = true
   }
-  // Whole-corpus load by default: bounded concurrent paging (six
-  // pages in flight) over the existing paginated API, appending
+  // Whole-corpus load by default: bounded concurrent paging over
+  // the existing paginated API (one page at a time in sequential
+  // mode, batchSize pages in flight in parallel mode), appending
   // into the live graph as pages land. A finite budget stops at
   // the budget; an absurd corpus stops at the safety ceiling
   // (sampled, with Load more as the deliberate continuation).
@@ -455,6 +447,7 @@ async function loadGraphOverviewOnce(
       hasMore: loadedMemories < total,
       sampled: loadedMemories < total,
       pageLimit: OVERVIEW_SAMPLE_CAP,
+      compactFallback: compactFellBack || undefined,
       projection: null,
       nodesTotal: null,
       edgesTotal: null,
@@ -511,8 +504,9 @@ async function loadGraphOverviewOnce(
   }
   let data = publish()
   if (data.loadedMemories < target) {
-    // Bounded concurrent paging: a shared offset queue feeds six
-    // workers; assembled growth publishes as pages land. Servers
+    // Bounded paging: a shared offset queue feeds the mode's
+    // workers (one sequential, batchSize parallel); assembled
+    // growth publishes as pages land. Servers
     // may return short pages - the repair pass below then fetches
     // whatever contiguous range is still missing, so nothing is
     // skipped and a genuinely stuck page still errors.
@@ -521,7 +515,8 @@ async function loadGraphOverviewOnce(
       offsets.push(offset)
     }
     let cursor = 0
-    const workers = Array.from({ length: 6 }, async () => {
+    const lanes = loadMode === 'sequential' ? 1 : Math.max(1, options.batchSize ?? 6)
+    const workers = Array.from({ length: lanes }, async () => {
       for (;;) {
         const index = cursor
         cursor += 1

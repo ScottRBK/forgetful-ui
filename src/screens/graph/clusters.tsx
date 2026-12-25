@@ -22,7 +22,7 @@ import {
   entityRelationshipSubtypes,
 } from '../../lib/graphEdges'
 import { CORE_GRAPH_NODE_TYPES, nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
-import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
+import type { GraphFocus, GraphLoadMode, GraphNodeBudget, GraphRoute } from '../../router'
 import { GRAPH_BUDGET_MAX, GRAPH_BUDGET_MIN, navigate, pushNavigate } from '../../router'
 import type { useFocusedGraph } from './data'
 import type { GraphLayoutState } from './state'
@@ -35,6 +35,10 @@ export function GraphControlCluster({
   crossPageEdges,
   onBudgetChange,
   onCrossPageEdgesChange,
+  loadMode,
+  batchSize,
+  onLoadModeChange,
+  onBatchSizeChange,
   rootClassName = 'flex flex-wrap items-center gap-x-3 gap-y-2',
   nodeTotal,
   edgeCount,
@@ -49,6 +53,10 @@ export function GraphControlCluster({
   crossPageEdges: boolean
   onBudgetChange: (budget: GraphNodeBudget | string | null) => void
   onCrossPageEdgesChange: (enabled: boolean) => void
+  loadMode?: GraphLoadMode
+  batchSize?: number
+  onLoadModeChange?: (mode: GraphLoadMode) => void
+  onBatchSizeChange?: (batchSize: number) => void
   rootClassName?: string
   nodeTotal?: number
   edgeCount?: number
@@ -61,6 +69,8 @@ export function GraphControlCluster({
   const warningId = useId()
   const errorId = useId()
   const crossOffId = useId()
+  const loadModeId = useId()
+  const compactTransport = loadMode === 'compact'
   const inputId = useId()
   const routeKey =
     budget === 'all' ? 'all' : budget !== null ? String(budget) : (invalidBudgetParam ?? '')
@@ -143,13 +153,58 @@ export function GraphControlCluster({
         <input
           type="checkbox"
           className="accent-teal"
-          checked={crossPageEdges}
+          checked={compactTransport ? true : crossPageEdges}
+          disabled={compactTransport}
           onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
           aria-label="Cross-page links"
-          aria-describedby={!crossPageEdges ? crossOffId : undefined}
+          aria-describedby={!crossPageEdges && !compactTransport ? crossOffId : undefined}
         />
-        {crossLabelVisible && <span>Cross-page</span>}
+        {crossLabelVisible && (
+          <span>Cross-page{compactTransport && ' (included in compact projection)'}</span>
+        )}
       </label>
+      {mode === 'overview' && onLoadModeChange && (
+        <span className="inline-flex flex-none items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
+          <label htmlFor={loadModeId}>Load</label>
+          <select
+            id={loadModeId}
+            aria-label="Load mode"
+            className="h-8 rounded border border-line-dark bg-transparent px-1 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+            value={loadMode ?? 'compact'}
+            onChange={(event) => onLoadModeChange(event.target.value as GraphLoadMode)}
+          >
+            <option value="compact">Compact projection</option>
+            <option value="sequential">Sequential pages</option>
+            <option value="parallel">Parallel pages</option>
+          </select>
+          {loadMode === 'parallel' && onBatchSizeChange && (
+            <label className="inline-flex items-center gap-1">
+              Batch
+              <input
+                key={batchSize}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-8 w-12 rounded border border-line-dark bg-transparent px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+                defaultValue={batchSize ?? 6}
+                aria-label="Parallel batch size"
+                onBlur={(event) => {
+                  const parsed = Number(event.target.value)
+                  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 50) {
+                    onBatchSizeChange(parsed)
+                  } else {
+                    event.target.value = String(batchSize ?? 6)
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+                }}
+              />
+            </label>
+          )}
+        </span>
+      )}
       {showCounts && edgeCount !== undefined && (
         <span className="flex-none text-[10px] whitespace-nowrap text-muted-dark">
           · {formatGraphCount(edgeCount)} edges
@@ -197,7 +252,7 @@ export function GraphControlCluster({
           effect.
         </p>
       )}
-      {!crossPageEdges && (
+      {!crossPageEdges && !compactTransport && (
         <p id={crossOffId} className="basis-full text-[10px] leading-relaxed text-amber-200">
           Cross-page links off: connections between pages are not shown.
         </p>
@@ -390,6 +445,8 @@ export function BoardTopControls({
   overviewHref,
   onBudgetChange,
   onCrossPageEdgesChange,
+  onLoadModeChange,
+  onBatchSizeChange,
   resetLayout,
   refreshGraphData,
   theme = 'light',
@@ -407,6 +464,8 @@ export function BoardTopControls({
   overviewHref: string
   onBudgetChange: (next: GraphNodeBudget | string | null) => void
   onCrossPageEdgesChange: (enabled: boolean) => void
+  onLoadModeChange?: (mode: GraphLoadMode) => void
+  onBatchSizeChange?: (batchSize: number) => void
   resetLayout: () => void
   refreshGraphData: () => void
   theme?: 'light' | 'dark'
@@ -640,6 +699,10 @@ export function BoardTopControls({
             crossPageEdges={route.crossPageEdges}
             onBudgetChange={onBudgetChange}
             onCrossPageEdgesChange={onCrossPageEdgesChange}
+            loadMode={route.loadMode}
+            batchSize={route.batchSize}
+            onLoadModeChange={onLoadModeChange}
+            onBatchSizeChange={onBatchSizeChange}
             rootClassName="pointer-events-auto flex min-w-0 flex-nowrap items-center gap-x-3"
             nodeTotal={nodeTotal}
             edgeCount={edgeCount}
@@ -755,12 +818,56 @@ export function BoardTopControls({
                     <input
                       type="checkbox"
                       className="accent-teal"
-                      checked={route.crossPageEdges}
+                      checked={route.loadMode === 'compact' ? true : route.crossPageEdges}
+                      disabled={route.loadMode === 'compact'}
                       onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
                       aria-label="Cross-page links"
                     />
                     Cross-page
+                    {route.loadMode === 'compact' && ' (included in compact projection)'}
                   </label>
+                  {!isFocused && onLoadModeChange && (
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
+                      <label htmlFor="menu-load-mode">Load</label>
+                      <select
+                        id="menu-load-mode"
+                        aria-label="Load mode"
+                        className="h-8 rounded border border-line-dark bg-transparent px-1 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+                        value={route.loadMode}
+                        onChange={(event) => onLoadModeChange(event.target.value as GraphLoadMode)}
+                      >
+                        <option value="compact">Compact projection</option>
+                        <option value="sequential">Sequential pages</option>
+                        <option value="parallel">Parallel pages</option>
+                      </select>
+                      {route.loadMode === 'parallel' && onBatchSizeChange && (
+                        <label className="inline-flex items-center gap-1">
+                          Batch
+                          <input
+                            key={route.batchSize}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            spellCheck={false}
+                            className="h-8 w-12 rounded border border-line-dark bg-transparent px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+                            defaultValue={route.batchSize}
+                            aria-label="Parallel batch size"
+                            onBlur={(event) => {
+                              const parsed = Number(event.target.value)
+                              if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 50) {
+                                onBatchSizeChange(parsed)
+                              } else {
+                                event.target.value = String(route.batchSize)
+                              }
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="ml-2 text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"

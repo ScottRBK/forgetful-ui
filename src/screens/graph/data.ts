@@ -88,7 +88,7 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
     [capabilities],
   )
   const fetchTypeKey = fetchTypes.join(',')
-  const fetchKey = `${route.projectId ?? ''}|${route.budget ?? 'default'}|${route.crossPageEdges}|${fetchTypeKey}`
+  const fetchKey = `${route.projectId ?? ''}|${route.budget ?? 'default'}|${route.crossPageEdges}|${route.loadMode}|${route.batchSize}|${fetchTypeKey}`
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: route/capability/type changes reload
   useEffect(() => {
@@ -134,6 +134,8 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
       {
         memoryBudget: typeof route.budget === 'number' ? route.budget : null,
         crossPageEdges: route.crossPageEdges,
+        loadMode: route.loadMode,
+        batchSize: route.batchSize,
         onPartial: (data) => {
           if (!active || controller.signal.aborted) return
           cacheSet(overviewCache, fetchKey, data)

@@ -257,6 +257,10 @@ describe('graph control cluster in the overview', () => {
     await user.click(screen.getByRole('button', { name: 'Apply' }))
     await waitFor(() => expect(window.location.hash).toContain('budget=250'))
 
+    // Cross-page keeping its meaning needs a paged load mode; the
+    // compact projection always includes cross-page edges.
+    await user.selectOptions(screen.getByLabelText('Load mode'), 'sequential')
+    await waitFor(() => expect(window.location.hash).toContain('load=sequential'))
     await user.click(screen.getByRole('checkbox', { name: 'Cross-page links' }))
     await waitFor(() => expect(window.location.hash).toContain('cross=0'))
     await waitFor(() => {

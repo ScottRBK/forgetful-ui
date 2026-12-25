@@ -7,7 +7,7 @@ import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
 import { nodeNumber } from '../../lib/format'
 import { nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
-import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
+import type { GraphFocus, GraphLoadMode, GraphNodeBudget, GraphRoute } from '../../router'
 import { memoriesHref, plansHref } from '../../router'
 import { PlanBoardSection } from '../plans/board'
 import {
@@ -313,6 +313,12 @@ export function InViewStatus({
             })
           }
         } else if (ov.overviewState.status === 'ready') {
+          if (ov.rawData?.compactFallback) {
+            parts.push({
+              id: 'compact-fallback',
+              node: 'compact projection unavailable from this server; loaded with the paginated walk',
+            })
+          }
           if (ov.sampled) {
             parts.push({
               id: 'sampled',
@@ -593,6 +599,8 @@ export function GraphBoardSection({
   sheetCovering,
   boardPlanId,
   boardLiveSeq,
+  onLoadModeChange,
+  onBatchSizeChange,
   focusDetailLabel,
   onShowFocusDetail,
   onStageSelectTask,
@@ -641,6 +649,8 @@ export function GraphBoardSection({
   sheetCovering?: boolean
   boardPlanId?: number | null
   boardLiveSeq?: number
+  onLoadModeChange?: (mode: GraphLoadMode) => void
+  onBatchSizeChange?: (batchSize: number) => void
   focusDetailLabel?: string | null
   onShowFocusDetail?: () => void
   onStageSelectTask?: (taskId: number) => void
@@ -663,6 +673,8 @@ export function GraphBoardSection({
     <section aria-label="Graph canvas" className="relative min-h-0 flex-1">
       {!sheetCovering && (
         <BoardTopControls
+          onLoadModeChange={onLoadModeChange}
+          onBatchSizeChange={onBatchSizeChange}
           focusDetailLabel={focusDetailLabel}
           onShowFocusDetail={onShowFocusDetail}
           isFocused={isFocused}
