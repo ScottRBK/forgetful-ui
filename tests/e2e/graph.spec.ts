@@ -1443,6 +1443,19 @@ test('graph overview appends beyond one thousand without moving the camera', asy
     null,
     { timeout: 30_000 },
   )
+  // The settled refit glides the camera once the engine stops;
+  // freeze only after two samples agree.
+  await expect
+    .poll(
+      async () => {
+        const firstSample = await graphContainer.getAttribute('data-graph-camera')
+        await page.waitForTimeout(300)
+        const secondSample = await graphContainer.getAttribute('data-graph-camera')
+        return firstSample !== null && firstSample === secondSample ? firstSample : 'moving'
+      },
+      { timeout: 15_000 },
+    )
+    .not.toBe('moving')
   const cameraAfter = await graphContainer.getAttribute('data-graph-camera')
   const zoomOf = (value: string | null): number => Number(value?.split(':')[0] ?? '0')
   expect(zoomOf(cameraAfter)).toBeLessThan(zoomOf(cameraBefore))
