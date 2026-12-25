@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { GraphNodeType, SubgraphEdge } from '../../api/types'
 import { ConnectionBadge } from '../../components/ConnectionBadge'
 import {
@@ -414,6 +414,12 @@ export function BoardTopControls({
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [rowWidth, setRowWidth] = useState(0)
+  // Measure before first paint so narrow widths never flash the
+  // inline row before collapsing to the menu.
+  useLayoutEffect(() => {
+    const el = rootRef.current
+    if (el) setRowWidth(el.clientWidth)
+  }, [])
   useEffect(() => {
     const el = rootRef.current
     if (!el || typeof ResizeObserver !== 'function') return

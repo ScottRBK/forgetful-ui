@@ -457,6 +457,12 @@ export function LeftColumn({
 const ACTIVITY_CHROME_PX = 150
 const ACTIVITY_ROW_PX = 30
 
+/** Rows that fit a measured list height at the measured row height. */
+export function fitActivityPageSize(listHeight: number, rowHeight: number): number {
+  if (listHeight <= 0 || rowHeight <= 0) return 1
+  return Math.max(1, Math.floor(listHeight / rowHeight))
+}
+
 export function RightColumn({
   mirrored = false,
   layout,
@@ -531,7 +537,7 @@ export function RightColumn({
       const list = el.querySelector('ul[aria-label="Activity events"]')
       const rowHeight = list?.firstElementChild?.getBoundingClientRect().height ?? 0
       if (list !== null && list.clientHeight > 0 && rowHeight > 0) {
-        setActivityPageSize(Math.max(1, Math.floor(list.clientHeight / rowHeight)))
+        setActivityPageSize(fitActivityPageSize(list.clientHeight, rowHeight))
         return
       }
       const fit = Math.floor((el.clientHeight - ACTIVITY_CHROME_PX) / ACTIVITY_ROW_PX)

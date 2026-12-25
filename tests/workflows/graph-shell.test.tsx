@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
+import { fitActivityPageSize } from '../../src/screens/graph/columns'
 import { installEventSourceMock } from '../helpers/eventSourceMock'
 import {
   deferred,
@@ -983,6 +984,16 @@ describe('url surface model', () => {
     expect(await screen.findByRole('heading', { name: 'Synthetic project 3' })).toBeInTheDocument()
     expect(window.location.hash).toContain('browser=projects')
     expect(window.location.hash).toContain('browserId=3')
+  })
+})
+
+describe('activity fit', () => {
+  it('fits as many rows as the measured list holds, uncapped', () => {
+    expect(fitActivityPageSize(430, 30)).toBe(14)
+    expect(fitActivityPageSize(860, 30)).toBe(28)
+    expect(fitActivityPageSize(29, 30)).toBe(1)
+    expect(fitActivityPageSize(0, 30)).toBe(1)
+    expect(fitActivityPageSize(430, 0)).toBe(1)
   })
 })
 
