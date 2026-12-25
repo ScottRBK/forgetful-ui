@@ -350,7 +350,7 @@ describe('Plans dependency workflow', () => {
     const user = userEvent.setup()
     const leafLink = graph?.querySelector('[data-task-graph-id="67"]') as HTMLAnchorElement | null
     expect(leafLink?.getAttribute('href')).toBe(
-      '#/graph?node=task_67&browser=plans&browserId=67&planView=deps&board=55&planAnchor=55',
+      '#/graph?node=task_67&browser=plans&browserId=67&planView=deps&board=55',
     )
     navigate(plansHref({ planId: 55, taskId: 67, view: 'deps' }))
     expect(await screen.findByRole('heading', { name: 'Leaf task' })).toBeInTheDocument()
