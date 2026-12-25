@@ -56,7 +56,7 @@ export function useBrowserSelect({
                       route.planAnchorId ??
                       null,
                   }
-                : {}),
+                : { planAnchorId: null }),
             }),
           )
         }

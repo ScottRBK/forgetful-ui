@@ -455,7 +455,9 @@ function GraphShellOverview({
       const nodeId = `plan_${planId}`
       if (merge.mergedNodes.some((node) => node.id === nodeId)) {
         selectNode(nodeId)
-        pushNavigate(graphRouteHref(route, { browser: 'plans', browserId: planId }))
+        pushNavigate(
+          graphRouteHref(route, { browser: 'plans', browserId: planId, planAnchorId: null }),
+        )
       } else {
         // Back to the plan is selection, not focus: fetch-level select
         // in place so the camera and the address stay put.
@@ -540,7 +542,7 @@ function GraphShellOverview({
                     route.planAnchorId ??
                     null,
                 }
-              : {}),
+              : { planAnchorId: null }),
           }),
         )
       }
