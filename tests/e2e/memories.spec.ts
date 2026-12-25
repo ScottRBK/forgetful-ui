@@ -1070,12 +1070,12 @@ test('write mode follows the server ceiling and keeps the draft after a rejected
 
   // The instance advertises writes and this browser has not opted out, so the
   // controls are offered. Opting out here removes them again.
-  await expect(page.getByRole('button', { name: 'Turn off' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Turn off write mode' })).toBeVisible()
   await expect(page.getByText(/Write mode is on/)).toBeVisible()
-  await page.getByRole('button', { name: 'Turn off' }).click()
+  await page.getByRole('button', { name: 'Turn off write mode' }).click()
   await expect(page.getByRole('button', { name: 'Edit memory' })).toHaveCount(0)
   await expect(page.getByText(/Write mode is on/)).toHaveCount(0)
-  await page.getByRole('button', { name: 'Turn on' }).click()
+  await page.getByRole('button', { name: 'Turn on write mode' }).click()
   await expect(page.getByText(/Write mode is on/)).toBeVisible()
 
   await page.getByRole('button', { name: 'Edit memory' }).click()
@@ -1171,7 +1171,7 @@ test('shows a conflict and sends no update when the memory changes after the edi
 
   await page.goto('/#/graph?node=memory_2001&browser=memories')
   await expect(page.getByRole('heading', { name: opened.title })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Turn off' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Turn off write mode' })).toBeVisible()
 
   await page.getByRole('button', { name: 'Edit memory' }).click()
   const content = page.getByLabel('Content')
