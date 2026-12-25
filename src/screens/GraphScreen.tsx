@@ -668,7 +668,14 @@ function GraphShellOverview({
         // Close the browser surface; the column closes with it
         // (the detail surface is not open behind it).
         setBrowseCollection('')
-        pushNavigate(graphRouteHref(route, { browser: null, browserId: null, browserIdRaw: null }))
+        pushNavigate(
+          graphRouteHref(route, {
+            browser: null,
+            browserId: null,
+            browserIdRaw: null,
+            ...(id === 'search' ? { searchQ: null } : {}),
+          }),
+        )
         setLayout((current) => ({ ...current, leftOpen: false }))
         return
       }
@@ -819,9 +826,15 @@ function GraphShellOverview({
             browseCollection={browseCollection}
             onCloseBrowseCollection={() => {
               // Close the browser surface even when it is showing
-              // as the fallback for an empty detail state.
+              // as the fallback for an empty detail state. Closing
+              // search also clears its query parameter.
               setBrowseCollection('')
-              navigate(graphRouteHref(route, { browser: null }))
+              navigate(
+                graphRouteHref(route, {
+                  browser: null,
+                  ...(browseCollection === 'search' ? { searchQ: null } : {}),
+                }),
+              )
               if (leftView === 'browser') {
                 setLayout((current) => ({ ...current, leftOpen: false }))
               }

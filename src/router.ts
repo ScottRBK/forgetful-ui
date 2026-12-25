@@ -133,6 +133,8 @@ export interface GraphRoute extends MemoryQuery {
   batchSize: number
   /** Graph-side obsolete filter (separate from the memory browser's list-local `obsolete` flag); null is the default not-obsolete view. */
   graphObsolete: GraphObsoleteFilter | null
+  /** Graph search query (`sq`), separate from every browser's own `q`. */
+  searchQ: string | null
   /** Hosted-panel filter state for the non-memory collections. */
   projectStatus: string | null
   projectRepo: string | null
@@ -454,8 +456,11 @@ function graphRouteFromParams(params: URLSearchParams, query: string): GraphRout
     updatedFrom: null,
     updatedTo: null,
     obsolete: null,
+    searchQ: null,
   }
   parseQuery(query, route)
+  const sq = params.get('sq')
+  route.searchQ = sq === null || sq === '' ? null : sq
   return route
 }
 
@@ -612,6 +617,10 @@ export function parseRoute(hash: string): AppRoute {
   if (first === 'search' && segments.length === 1) {
     const route = graphRouteFromParams(params, query)
     route.browser = 'search'
+    if (route.q !== null) {
+      route.searchQ = route.q
+      route.q = null
+    }
     return route
   }
 
@@ -657,6 +666,7 @@ export function graphHref(params: {
   loadMode?: GraphLoadMode
   batchSize?: number
   graphObsolete?: GraphObsoleteFilter | null
+  searchQ?: string | null
   streamEntity?: string | null
   streamAction?: string | null
   streamPage?: number
@@ -719,6 +729,7 @@ export function graphHref(params: {
         ? String(params.batchSize)
         : null,
     graphObsolete: params.graphObsolete ?? null,
+    sq: params.searchQ || null,
     streamEntity: params.streamEntity ?? null,
     streamAction: params.streamAction ?? null,
     streamPage: params.streamPage !== undefined && params.streamPage > 1 ? params.streamPage : null,
@@ -750,6 +761,7 @@ export function graphHref(params: {
         ['load', params.loadMode !== undefined],
         ['batch', params.batchSize !== undefined],
         ['graphObsolete', params.graphObsolete !== undefined],
+        ['sq', params.searchQ !== undefined],
         ['planAnchor', params.planAnchorId !== undefined],
       ]
       let changed = false
@@ -803,6 +815,7 @@ export function graphRouteHref(
     loadMode?: GraphLoadMode
     batchSize?: number
     graphObsolete?: GraphObsoleteFilter | null
+    searchQ?: string | null
     streamEntity?: string | null
     streamAction?: string | null
     streamPage?: number
@@ -854,6 +867,7 @@ export function graphRouteHref(
     batchSize: overrides.batchSize === undefined ? route.batchSize : overrides.batchSize,
     graphObsolete:
       overrides.graphObsolete === undefined ? route.graphObsolete : overrides.graphObsolete,
+    searchQ: overrides.searchQ === undefined ? route.searchQ : overrides.searchQ,
     streamEntity:
       overrides.streamEntity === undefined ? route.streamEntity : overrides.streamEntity,
     streamAction:

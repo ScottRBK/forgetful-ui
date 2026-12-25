@@ -688,7 +688,7 @@ export function BoardTopControls({
         className={BOARD_ICON_BTN}
         aria-label="Open search"
         aria-pressed={route.browser === 'search'}
-        title="Search memories and entities"
+        title="Search selected node types"
         onClick={() =>
           pushNavigate(
             graphRouteHref(route, {

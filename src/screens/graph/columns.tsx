@@ -466,6 +466,7 @@ export function LeftColumn({
           <PanelShell
             title={BROWSER_COLLECTION_LABELS[browseCollection]}
             ariaLabel="Browse collections"
+            closeVariant={browseCollection === 'search' ? 'icon' : 'word'}
             onClose={onCloseBrowseCollection}
             className="min-h-0 flex-1"
           >
