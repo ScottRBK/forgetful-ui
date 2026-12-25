@@ -25,11 +25,11 @@ export function useBrowserSelect({
   selectedRef?: React.RefObject<GraphNodeRecord | null>
 }): {
   onDockClickCapture: (event: React.MouseEvent) => void
-  selectRecord: (type: GraphNodeType, id: number, label?: string) => void
+  selectRecord: (type: GraphNodeType, id: number, label?: string, planAnchorId?: number | null) => void
   handleRecordCreated: (type: GraphNodeType, id: number, label?: string) => Promise<void>
 } {
   const handleBrowserSelect = useCallback(
-    async (type: GraphNodeType, id: number, rowLabel?: string) => {
+    async (type: GraphNodeType, id: number, rowLabel?: string, taskPlanId?: number | null) => {
       // Selection writes the url (push): browser + browserId open
       // the detail in front of that collection's browser, so Back
       // steps detail to browser to overview. Re-picking the record
@@ -41,7 +41,23 @@ export function useBrowserSelect({
           pushNavigate(graphRouteHref(route, { browserId: null, browserIdRaw: null }))
         } else {
           pushNavigate(
-            graphRouteHref(route, { browser: browserTypeForNodeType(type), browserId: id }),
+            graphRouteHref(route, {
+              browser: browserTypeForNodeType(type),
+              browserId: id,
+              // A task selection carries its plan as the anchor, so a
+              // reload can tell task <id> from plan <id> with no
+              // in-session context.
+              ...(type === 'task'
+                ? {
+                    planAnchorId:
+                      taskPlanId ??
+                      (merge.mergedNodes.find((node) => node.id === nodeId)?.data
+                        .plan_id as number | undefined) ??
+                      route.planAnchorId ??
+                      null,
+                  }
+                : {}),
+            }),
           )
         }
       }
@@ -285,6 +301,12 @@ export function resolveUrlDetail(
       (focus.type === 'plan' || focus.type === 'task')
     ) {
       return { nodeId: `${focus.type}_${numeric}`, mismatch: null }
+    }
+    // Selection writes carry the task's plan as the anchor
+    // (browserId=<task>&planAnchorId=<plan>): the anchor is not the
+    // addressed id, so the addressed record is the task.
+    if (route.planAnchorId !== null && numeric !== route.planAnchorId) {
+      return { nodeId: `task_${numeric}`, mismatch: null }
     }
     const hasPlan = mergedNodes.some((node) => node.id === `plan_${numeric}`)
     const hasTask = mergedNodes.some((node) => node.id === `task_${numeric}`)

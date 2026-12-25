@@ -377,7 +377,7 @@ function graphRouteFromParams(params: URLSearchParams, query: string): GraphRout
     browser: graphBrowserFromParam(params.get('browser')),
     browserId: optionalPositiveInt(params.get('browserId')),
     browserIdRaw: params.get('browserId'),
-    planAnchorId: null,
+    planAnchorId: optionalPositiveInt(params.get('planAnchor')),
     projectStatus: textParam(params, 'projectStatus'),
     projectRepo: textParam(params, 'projectRepo'),
     documentType: textParam(params, 'documentType'),
@@ -590,6 +590,7 @@ export function graphHref(params: {
   browser?: string | null
   browserId?: number | null
   browserIdRaw?: string | null
+  planAnchorId?: number | null
   projectStatus?: string | null
   projectRepo?: string | null
   documentType?: string | null
@@ -637,6 +638,7 @@ export function graphHref(params: {
     cross: params.crossPageEdges === false ? '0' : null,
     browser: params.browser ?? null,
     browserId: params.browserIdRaw ?? (params.browserId != null ? String(params.browserId) : null),
+    planAnchor: params.planAnchorId ?? null,
     projectStatus: params.projectStatus ?? null,
     projectRepo: params.projectRepo ?? null,
     documentType: params.documentType ?? null,
@@ -687,6 +689,7 @@ export function graphHref(params: {
         ['board', params.boardPlanId !== undefined],
         ['inview', params.inViewParam !== undefined],
         ['stream', params.streamParam !== undefined || params.streamOpen !== undefined],
+        ['planAnchor', params.planAnchorId !== undefined],
       ]
       let changed = false
       for (const [key, specified] of checks) {
@@ -722,6 +725,7 @@ export function graphRouteHref(
     browser?: string | null
     browserId?: number | null
     browserIdRaw?: string | null
+    planAnchorId?: number | null
     projectStatus?: string | null
     projectRepo?: string | null
     documentType?: string | null
@@ -763,6 +767,8 @@ export function graphRouteHref(
         : overrides.browserId !== undefined
           ? null
           : route.browserIdRaw,
+    planAnchorId:
+      overrides.planAnchorId === undefined ? route.planAnchorId : overrides.planAnchorId,
     projectStatus:
       overrides.projectStatus === undefined ? route.projectStatus : overrides.projectStatus,
     projectRepo: overrides.projectRepo === undefined ? route.projectRepo : overrides.projectRepo,

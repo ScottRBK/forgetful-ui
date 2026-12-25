@@ -296,11 +296,11 @@ function GraphShellOverview({
     (urlDetail.candidates?.length ?? 0) > 0
   const mobileLeftAllowed =
     !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
+  const gateNodeType =
+    effectiveNode?.type ??
+    (urlDetail.nodeId !== null ? parseGraphNodeId(urlDetail.nodeId)?.type : null)
   const leftSurfaceVisible =
-    (boardPlanId === null ||
-      effectiveNode?.type === 'task' ||
-      effectiveNode?.type === 'plan' ||
-      leftView === 'browser') &&
+    (boardPlanId === null || gateNodeType === 'task' || gateNodeType === 'plan' || leftView === 'browser') &&
     layout.leftOpen &&
     mobileLeftAllowed &&
     ((leftView === 'browser' && browseCollection !== '') ||
@@ -433,7 +433,14 @@ function GraphShellOverview({
     navigate(graphRouteHref(route, { hiddenEdgeGroups: Array.from(hidden) }))
   }
 
-  const overviewHref = graphRouteHref(route, { focus: null, depth: 1 })
+  const overviewHref = graphRouteHref(route, {
+    focus: null,
+    depth: 1,
+    browser: null,
+    browserId: null,
+    browserIdRaw: null,
+    boardPlanId: null,
+  })
 
   const { onDockClickCapture, selectRecord, handleRecordCreated } = useBrowserSelect({
     merge,
@@ -484,20 +491,28 @@ function GraphShellOverview({
   // task's context, so its detail can name the owning plan in the
   // cross-plan warning and return there.
   const selectRecordWithContext = useCallback(
-    (type: GraphNodeType, id: number, label?: string) => {
-      if (type === 'task') {
-        const ctx =
+    (type: GraphNodeType, id: number, label?: string, taskPlanId?: number | null) => {
+      let ctx = taskPlanId ?? null
+      if (type === 'task' && ctx === null) {
+        ctx =
           planContextTask?.planId ??
           (effectiveNode?.type === 'plan'
             ? (parseGraphNodeId(effectiveNode.id)?.id ?? null)
             : null) ??
+          (rawDetailNode?.type === 'plan'
+            ? (parseGraphNodeId(rawDetailNode.id)?.id ?? null)
+            : null) ??
+          (selectedNodeId !== null &&
+          parseGraphNodeId(selectedNodeId)?.type === 'plan'
+            ? (parseGraphNodeId(selectedNodeId)?.id ?? null)
+            : null) ??
           (route.focus?.type === 'plan' ? route.focus.id : null) ??
           route.planAnchorId
-        if (ctx !== null) setPlanContextTask({ planId: ctx, taskId: id })
       }
-      selectRecord(type, id, label)
+      if (type === 'task' && ctx !== null) setPlanContextTask({ planId: ctx, taskId: id })
+      selectRecord(type, id, label, type === 'task' ? ctx : undefined)
     },
-    [selectRecord, planContextTask, effectiveNode, route.focus, route.planAnchorId],
+    [selectRecord, planContextTask, effectiveNode, rawDetailNode, selectedNodeId, route.focus, route.planAnchorId],
   )
   const handleNodeSelect = useCallback(
     (id: string) => {
@@ -512,6 +527,20 @@ function GraphShellOverview({
           graphRouteHref(route, {
             browser: browserTypeForNodeType(parsed.type),
             browserId: parsed.id,
+            // A task selection carries its plan as the anchor, so a
+            // reload can tell task <id> from plan <id> with no
+            // in-session context.
+            ...(parsed.type === 'task'
+              ? {
+                  planAnchorId:
+                    (merge.mergedNodes.find((node) => node.id === id)?.data.plan_id as
+                      | number
+                      | undefined) ??
+                    planContextTask?.planId ??
+                    route.planAnchorId ??
+                    null,
+                }
+              : {}),
           }),
         )
       }

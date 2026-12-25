@@ -561,7 +561,7 @@ export function BoardTopControls({
   return (
     <div
       ref={rootRef}
-      className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-nowrap items-center gap-x-3 px-3 pt-2"
+      className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-nowrap items-center gap-x-3 px-3 pt-2"
     >
       <div className="flex min-w-0 flex-nowrap items-center gap-x-3">
         {isFocused && focus !== null ? (
