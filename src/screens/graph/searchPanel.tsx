@@ -51,25 +51,32 @@ interface SearchResults {
 }
 
 function ResultButton({
+  type,
   title,
   meta,
   onSelect,
 }: {
+  type: GraphNodeType
   title: string
   meta: string
   onSelect: () => void
 }) {
+  // The same flat row anatomy as the in-view and activity lists:
+  // type dot, truncating primary label, right-aligned meta.
   return (
     <li>
       <button
         type="button"
         onClick={onSelect}
-        className="block w-full rounded px-3 py-2 text-left hover:bg-canvas/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-300"
+        className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-surface-raised/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-300"
       >
-        <span className="block text-[12.5px] font-medium text-ink [overflow-wrap:anywhere]">
-          {title}
-        </span>
-        <span className="mt-0.5 block text-[10px] text-muted">{meta}</span>
+        <span
+          aria-hidden="true"
+          className="h-2 w-2 shrink-0 rounded-full"
+          style={{ backgroundColor: `var(--node-${type})` }}
+        />
+        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{title}</span>
+        <span className="shrink-0 text-[10px] text-muted-dark normal-case">{meta}</span>
       </button>
     </li>
   )
@@ -416,109 +423,114 @@ export function SearchPanel({
     q !== null && selectedTypes.includes('entity') && !entityListFilterSupported(forgetfulVersion)
 
   return (
-    <div className="space-y-5 p-3">
-      <form
-        className="flex flex-wrap items-center gap-2"
-        onSubmit={(event) => {
-          event.preventDefault()
-          navigate(graphRouteHref(route, { browser: 'search', q: searchInput.trim() || null }))
-        }}
-      >
-        <label htmlFor="global-search-input" className="sr-only">
-          Search selected node types
-        </label>
-        <input
-          id="global-search-input"
-          ref={inputRef}
-          aria-label="Search selected node types"
-          value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
-          placeholder="Search selected node types"
-          className="field min-w-0 flex-1"
-        />
-        <button type="submit" aria-label="Apply search" className="btn-compact">
-          Apply
-        </button>
-      </form>
+    <div>
+      {/* The hosted-browser flush zeroes padding on this root's
+          direct children; the inner wrapper carries the inset. */}
+      <div className="space-y-5 px-3 pb-3 pt-3">
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(event) => {
+            event.preventDefault()
+            navigate(graphRouteHref(route, { browser: 'search', q: searchInput.trim() || null }))
+          }}
+        >
+          <label htmlFor="global-search-input" className="sr-only">
+            Search selected node types
+          </label>
+          <input
+            id="global-search-input"
+            ref={inputRef}
+            aria-label="Search selected node types"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+            placeholder="Search selected node types"
+            className="field min-w-0 flex-1"
+          />
+          <button type="submit" aria-label="Apply search" className="btn-compact">
+            Apply
+          </button>
+        </form>
 
-      {q === null ? (
-        <p className="text-[12px] text-muted">
-          Type to search {selectedTypes.map((t) => nodeTypeLabel(t).toLowerCase()).join(', ')}
-        </p>
-      ) : null}
+        {q === null ? (
+          <p className="text-[12px] text-muted">
+            Type to search {selectedTypes.map((t) => nodeTypeLabel(t).toLowerCase()).join(', ')}
+          </p>
+        ) : null}
 
-      {showEntityFilterNotice ? (
-        <p className="text-[11px] leading-relaxed text-muted">
-          This Forgetful instance is older than v0.8.2 and may ignore entity search filters. Update
-          the backend for reliable entity matches.
-        </p>
-      ) : null}
+        {showEntityFilterNotice ? (
+          <p className="text-[11px] leading-relaxed text-muted">
+            This Forgetful instance is older than v0.8.2 and may ignore entity search filters.
+            Update the backend for reliable entity matches.
+          </p>
+        ) : null}
 
-      {q !== null && results.state.status === 'loading' && (
-        <p className="text-[12px] text-muted">Searching…</p>
-      )}
-      {q !== null && results.state.status === 'error' && (
-        <ErrorPanel
-          title="Could not search"
-          message={results.state.message}
-          onRetry={results.retry}
-        />
-      )}
+        {q !== null && results.state.status === 'loading' && (
+          <p className="text-[12px] text-muted">Searching…</p>
+        )}
+        {q !== null && results.state.status === 'error' && (
+          <ErrorPanel
+            title="Could not search"
+            message={results.state.message}
+            onRetry={results.retry}
+          />
+        )}
 
-      {q !== null &&
-        ready !== null &&
-        selectedTypes.map((type) => {
-          const section = ready.sections[type]
-          const error = ready.errors[type]
-          const label = SECTION_LABELS[type]
-          const seeAll =
-            section && section.total > RESULT_LIMIT && q !== null
-              ? seeAllHref(type, q, route)
-              : null
-          return (
-            <section key={type} aria-labelledby={`search-${type}-heading`}>
-              <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <h3 id={`search-${type}-heading`} className="text-[13px] font-semibold text-ink">
-                  {label}
-                  {section ? ` (${section.total.toLocaleString()})` : ''}
-                </h3>
-                {seeAll && (
-                  <a href={seeAll} className="text-[11px] font-medium text-teal hover:underline">
-                    See all {section?.total.toLocaleString()}
-                  </a>
-                )}
-              </div>
-              {error !== undefined && (
-                <div className="mt-3">
-                  <ErrorPanel
-                    title={`Could not load ${label}`}
-                    message={error}
-                    onRetry={results.retry}
-                  />
+        {q !== null &&
+          ready !== null &&
+          selectedTypes.map((type) => {
+            const section = ready.sections[type]
+            const error = ready.errors[type]
+            const label = SECTION_LABELS[type]
+            const seeAll =
+              section && section.total > RESULT_LIMIT && q !== null
+                ? seeAllHref(type, q, route)
+                : null
+            return (
+              <section key={type} aria-labelledby={`search-${type}-heading`}>
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h3 id={`search-${type}-heading`} className="text-[13px] font-semibold text-ink">
+                    {label}
+                    {section ? ` (${section.total.toLocaleString()})` : ''}
+                  </h3>
+                  {seeAll && (
+                    <a href={seeAll} className="text-[11px] font-medium text-teal hover:underline">
+                      See all {section?.total.toLocaleString()}
+                    </a>
+                  )}
                 </div>
-              )}
-              {error === undefined && section && section.items.length === 0 && (
-                <p className="mt-3 text-[12px] text-muted">No {label.toLowerCase()} match</p>
-              )}
-              {error === undefined && section && section.items.length > 0 && (
-                <ul className="mt-3 divide-y divide-line rounded-md border border-line bg-panel">
-                  {section.items.map((hit) => (
-                    <ResultButton
-                      key={hit.id}
-                      title={hit.title}
-                      meta={hit.meta}
-                      onSelect={() =>
-                        onSelectResult
-                          ? onSelectResult(type, hit.id, hit.title)
-                          : navigate(graphHref({ focus: { type, id: hit.id } }))
-                      }
+                {error !== undefined && (
+                  <div className="mt-3">
+                    <ErrorPanel
+                      title={`Could not load ${label}`}
+                      message={error}
+                      onRetry={results.retry}
                     />
-                  ))}
-                </ul>
-              )}
-            </section>
-          )
-        })}
+                  </div>
+                )}
+                {error === undefined && section && section.items.length === 0 && (
+                  <p className="mt-3 text-[12px] text-muted">No {label.toLowerCase()} match</p>
+                )}
+                {error === undefined && section && section.items.length > 0 && (
+                  <ul className="mt-2 divide-y divide-line">
+                    {section.items.map((hit) => (
+                      <ResultButton
+                        key={hit.id}
+                        type={type}
+                        title={hit.title}
+                        meta={hit.meta}
+                        onSelect={() =>
+                          onSelectResult
+                            ? onSelectResult(type, hit.id, hit.title)
+                            : navigate(graphHref({ focus: { type, id: hit.id } }))
+                        }
+                      />
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )
+          })}
+      </div>
     </div>
   )
 }
