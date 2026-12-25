@@ -4517,9 +4517,9 @@ test('preserves the camera when a node is dragged after zooming', async ({ page 
 
   await page.mouse.move(centerX, centerY)
   await page.mouse.wheel(0, -1000)
-  await page.waitForTimeout(400)
-  const zoomed = await measureInkBounds(page)
-  expect(zoomed.width).toBeGreaterThan(initial.width * 1.25)
+  await expect
+    .poll(async () => (await measureInkBounds(page)).width, { timeout: 10_000 })
+    .toBeGreaterThan(initial.width * 1.25)
 
   await page.mouse.move(centerX, centerY)
   await page.mouse.down()
