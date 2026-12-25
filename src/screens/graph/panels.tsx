@@ -334,6 +334,7 @@ export function BrowserPanel({
     route.importanceMax,
     route.q,
     route.mode,
+    route.obsolete,
     route.updatedFrom,
     route.updatedTo,
     route.projectStatus,

@@ -455,6 +455,37 @@ describe('obsolete memory filter (list-local)', () => {
     expect(screen.getByLabelText('Obsolete filter')).toHaveValue('')
   })
 
+  it('changing the obsolete filter refetches the list without a reload', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=memories')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: (request) => echoPageResponse(mixed(), request, 'memories', 2),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('link', { name: 'Current memory' })).toBeInTheDocument()
+    const before = fetcher.requests.filter((r) => r.url.pathname === '/api/v1/memories').length
+    const user = userEvent.setup()
+    await user.selectOptions(screen.getByLabelText('Obsolete filter'), 'only')
+    await waitFor(() =>
+      expect(
+        fetcher.requests
+          .filter((r) => r.url.pathname === '/api/v1/memories')
+          .at(-1)
+          ?.url.searchParams.get('include_obsolete'),
+      ).toBe('true'),
+    )
+    expect(await screen.findByRole('link', { name: 'Retired memory' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Current memory' })).not.toBeInTheDocument()
+    expect(
+      fetcher.requests.filter((r) => r.url.pathname === '/api/v1/memories').length,
+    ).toBeGreaterThan(before)
+    // Semantic fallback preserves the obsolete parameter.
+    expect(window.location.hash).toContain('obsolete=only')
+  })
+
   it('include obsolete asks the server for obsolete memories too', async () => {
     window.history.replaceState(null, '', '/#/graph?browser=memories&obsolete=all')
     const fetcher = installFetchStub([

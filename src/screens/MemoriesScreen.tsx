@@ -166,6 +166,7 @@ export function MemoriesScreen({
                 importanceMin: route.importanceMin,
                 importanceMax: route.importanceMax,
                 q: route.q,
+                obsolete: route.obsolete,
                 mode: 'substring',
                 updatedFrom: route.updatedFrom,
                 updatedTo: route.updatedTo,
