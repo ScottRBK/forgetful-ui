@@ -514,13 +514,19 @@ export function useMergedGraph({
 
 export function ActivityStreamProvider({
   capabilities,
+  externallyPaused = false,
   children,
 }: {
   capabilities: CapabilityState
+  // The rail's live-updates switch pauses the one socket without
+  // unmounting anything: views, camera and selection survive the
+  // toggle and the reconnect that follows it.
+  externallyPaused?: boolean
   children: ReactNode
 }) {
   const enabled = featureState(capabilities, 'activity') === 'enabled'
   const [paused, setPaused] = useState(false)
+  const effectivePaused = paused || externallyPaused
   const [events, setEvents] = useState<ActivityStreamFrame[]>([])
   const [lastEvent, setLastEvent] = useState<ActivityStreamFrame | null>(null)
   const [retryNonce, setRetryNonce] = useState(0)
@@ -529,7 +535,7 @@ export function ActivityStreamProvider({
   const [version, setVersion] = useState(0)
   const status = useActivityStream({
     enabled,
-    paused,
+    paused: effectivePaused,
     retryNonce,
     onEvent: useCallback((event: ActivityStreamFrame) => {
       setEvents((previous) => [event, ...previous].slice(0, 100))
@@ -546,14 +552,24 @@ export function ActivityStreamProvider({
       events,
       lastEvent,
       status,
-      paused,
+      paused: effectivePaused,
       togglePaused,
       retry,
       subscribeNonce,
       gapNonce,
       version,
     }),
-    [events, lastEvent, status, paused, togglePaused, retry, subscribeNonce, gapNonce, version],
+    [
+      events,
+      lastEvent,
+      status,
+      effectivePaused,
+      togglePaused,
+      retry,
+      subscribeNonce,
+      gapNonce,
+      version,
+    ],
   )
   return <ActivityStreamContext.Provider value={value}>{children}</ActivityStreamContext.Provider>
 }

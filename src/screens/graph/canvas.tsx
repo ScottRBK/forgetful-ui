@@ -477,6 +477,7 @@ function TaskBoardSurface({
   selectedTaskId,
   onCloseBoard,
   onSelectTask,
+  liveRefreshKey,
 }: {
   planId: number
   route: GraphRoute
@@ -485,6 +486,9 @@ function TaskBoardSurface({
   selectedTaskId: number | null
   onCloseBoard?: () => void
   onSelectTask?: (taskId: number) => void
+  // Bumped by task/plan activity while live updates are on; the
+  // board refetches its summaries so it follows the stream too.
+  liveRefreshKey?: number
 }) {
   const stageRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -563,6 +567,7 @@ function TaskBoardSurface({
         canRead={featureState(capabilities, 'planning') !== 'disabled'}
         writesAdvertised={writesAdvertised}
         onSelectTask={onSelectTask}
+        liveRefreshKey={liveRefreshKey}
       />
     </div>
   )
@@ -598,6 +603,9 @@ export function GraphBoardSection({
   effectiveInViewOpen,
   sheetCovering,
   boardPlanId,
+  boardLiveSeq,
+  focusDetailLabel,
+  onShowFocusDetail,
   onStageSelectTask,
   writesAdvertised,
   onCloseBoard,
@@ -643,6 +651,9 @@ export function GraphBoardSection({
   effectiveInViewOpen?: boolean
   sheetCovering?: boolean
   boardPlanId?: number | null
+  boardLiveSeq?: number
+  focusDetailLabel?: string | null
+  onShowFocusDetail?: () => void
   onStageSelectTask?: (taskId: number) => void
   writesAdvertised?: boolean
   onCloseBoard?: () => void
@@ -663,6 +674,8 @@ export function GraphBoardSection({
     <section aria-label="Graph canvas" className="relative min-h-0 flex-1">
       {!sheetCovering && (
         <BoardTopControls
+          focusDetailLabel={focusDetailLabel}
+          onShowFocusDetail={onShowFocusDetail}
           isFocused={isFocused}
           focus={focus}
           fg={fg}
@@ -728,6 +741,7 @@ export function GraphBoardSection({
       ) : null}
       {boardPlanId !== null && boardPlanId !== undefined && (
         <TaskBoardSurface
+          liveRefreshKey={boardLiveSeq}
           planId={boardPlanId}
           route={route}
           capabilities={capabilities}

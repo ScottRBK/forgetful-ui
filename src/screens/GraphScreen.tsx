@@ -64,6 +64,9 @@ function GraphShellOverview({
 }) {
   const mirrored = railSide === 'right'
   const route = useGraphFilterPrefs(routeProp)
+  // Live updates follow the activity stream unless the rail switch
+  // (live=0 in the address) turns them off.
+  const liveUpdates = route.liveParam ?? true
   const focus = route.focus
   const isFocused = focus !== null
   const ov = useOverviewGraph(route, capabilities, !isFocused)
@@ -174,6 +177,7 @@ function GraphShellOverview({
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingRefreshRef = useRef(false)
   const handledSeqRef = useRef(0)
+  const [boardLiveSeq, setBoardLiveSeq] = useState(0)
   const applyPendingActivity = useCallback(() => {
     const fresh = stream.events
       .filter((frame) => frame.seq > handledSeqRef.current)
@@ -181,8 +185,16 @@ function GraphShellOverview({
     if (fresh.length === 0) return
     const lastFresh = fresh[fresh.length - 1]
     if (lastFresh) handledSeqRef.current = lastFresh.seq
+    // Live updates off: frames are dropped, not queued, so turning
+    // them back on never replays a backlog into the graph.
+    if (!liveUpdates) return
     void mergeRef.current?.applyActivityBatch(fresh)
-  }, [stream.events])
+    // An open task board follows its plan's task and plan activity
+    // the same way the graph does.
+    if (fresh.some((frame) => frame.entity_type === 'task' || frame.entity_type === 'plan')) {
+      setBoardLiveSeq((value) => value + 1)
+    }
+  }, [stream.events, liveUpdates])
   useEffect(() => {
     if (stream.paused || stream.version === 0) return
     if (refreshTimerRef.current !== null) clearTimeout(refreshTimerRef.current)
@@ -526,6 +538,34 @@ function GraphShellOverview({
       route.planAnchorId,
     ],
   )
+  // Reopen the focussed node's detail after it was closed: the
+  // canvas affordance writes browserId like any selection, so the
+  // address stays truthful and Back steps back out of it.
+  const focusNodeId = focus !== null ? `${focus.type}_${focus.id}` : null
+  const focusDetailLabel =
+    isFocused && focus !== null && selectedNodeId !== focusNodeId
+      ? `Show ${nodeFocusLabel(focus.type, focus.id)} detail`
+      : null
+  const handleShowFocusDetail = useCallback(() => {
+    if (focus === null || focusNodeId === null) return
+    pushNavigate(
+      graphRouteHref(route, {
+        browser: browserTypeForNodeType(focus.type),
+        browserId: focus.id,
+        ...(focus.type === 'task'
+          ? {
+              planAnchorId:
+                (merge.mergedNodes.find((node) => node.id === focusNodeId)?.data.plan_id as
+                  | number
+                  | undefined) ??
+                route.planAnchorId ??
+                null,
+            }
+          : { planAnchorId: null }),
+      }),
+    )
+    selectNode(focusNodeId)
+  }, [focus, focusNodeId, merge.mergedNodes, route, selectNode])
   const handleNodeSelect = useCallback(
     (id: string) => {
       const parsed = parseGraphNodeId(id)
@@ -563,7 +603,7 @@ function GraphShellOverview({
   const selectedPlanTask = selectedPlanTaskFor(route, effectiveNode)
   const toggleStreamPanel = useCallback(() => {
     const opening = !effectiveStreamOpen
-    pushNavigate(graphRouteHref(route, { streamOpen: opening, streamParam: opening }))
+    pushNavigate(graphRouteHref(route, { streamOpen: opening, streamParam: opening ? true : null }))
     if (opening) setMobileOpened((current) => ({ ...current, stream: true }))
     setLayout((current) => {
       if (opening && sheetLayout) {
@@ -623,7 +663,7 @@ function GraphShellOverview({
   )
   const toggleInViewPanel = useCallback(() => {
     const opening = !showInView
-    pushNavigate(graphRouteHref(route, { inViewParam: opening }))
+    pushNavigate(graphRouteHref(route, { inViewParam: opening ? true : null }))
     if (opening) setMobileOpened((current) => ({ ...current, inView: true }))
     setLayout((current) => ({
       ...current,
@@ -791,6 +831,9 @@ function GraphShellOverview({
             sheetCovering={isMobile && (leftSurfaceVisible || effectiveStreamOpen || showInView)}
             onToggleInView={toggleInViewPanel}
             boardPlanId={boardPlanId}
+            boardLiveSeq={boardLiveSeq}
+            focusDetailLabel={focusDetailLabel}
+            onShowFocusDetail={handleShowFocusDetail}
             writesAdvertised={writesAdvertised}
             onStageSelectTask={(taskId) => selectRecordWithContext('task', taskId)}
             onCloseBoard={closeBoard}
@@ -836,6 +879,8 @@ function GraphShellOverview({
             skippedEdges={skippedEdges}
             browseNotice={browseNotice}
             focusedToggleEdgeGroup={focusedToggleEdgeGroup}
+            onCloseStreamPanel={toggleStreamPanel}
+            onCloseInViewPanel={toggleInViewPanel}
           />
         )}
       </div>
@@ -878,5 +923,12 @@ export default function GraphScreen({
       onToggleTheme={onToggleTheme}
     />
   )
-  return <ActivityStreamProvider capabilities={capabilities}>{shell}</ActivityStreamProvider>
+  return (
+    <ActivityStreamProvider
+      capabilities={capabilities}
+      externallyPaused={route.liveParam === false}
+    >
+      {shell}
+    </ActivityStreamProvider>
+  )
 }

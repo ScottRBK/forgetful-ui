@@ -23,6 +23,7 @@ export function PlanBoardSection({
   writesAdvertised = false,
   onRecordCreated,
   onSelectTask,
+  liveRefreshKey = 0,
 }: {
   route: PlansRoute
   planId: number
@@ -30,6 +31,9 @@ export function PlanBoardSection({
   writesAdvertised?: boolean
   onRecordCreated?: RecordCreatedHandler
   onSelectTask?: (taskId: number) => void
+  // Bumped by task/plan activity while live updates are on: the
+  // board refetches so it follows the stream like the graph does.
+  liveRefreshKey?: number
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const [showCreate, setShowCreate] = useState(false)
@@ -56,6 +60,9 @@ export function PlanBoardSection({
   )
   const tasksRetryRef = useRef(tasks.retry)
   tasksRetryRef.current = tasks.retry
+  useEffect(() => {
+    if (liveRefreshKey > 0) tasksRetryRef.current()
+  }, [liveRefreshKey])
   const planRetryRef = useRef(plan.retry)
   planRetryRef.current = plan.retry
   useEffect(() => {

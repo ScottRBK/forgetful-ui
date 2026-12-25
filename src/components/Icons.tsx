@@ -107,6 +107,22 @@ export function RefreshIcon({ className = 'h-4 w-4' }: IconProps) {
   )
 }
 
+export function XIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M5 5l14 14M19 5L5 19" />
+    </svg>
+  )
+}
+
 export function ArrowLeftIcon({ className = 'h-4 w-4' }: IconProps) {
   return (
     <svg

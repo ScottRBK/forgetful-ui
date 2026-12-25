@@ -1435,3 +1435,97 @@ describe('rail pin control', () => {
     expect(pin.getAttribute('title')).toContain('right edge')
   })
 })
+
+describe('live updates switch, focus detail affordance and panel chrome', () => {
+  it('turns live updates off in the rail and writes live=0, then back on', async () => {
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: 'Turn off live updates' }))
+    expect(window.location.hash).toContain('live=0')
+    expect(screen.getByRole('button', { name: 'Turn on live updates' })).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    )
+    await user.click(screen.getByRole('button', { name: 'Turn on live updates' }))
+    expect(window.location.hash).toContain('live=1')
+  })
+
+  it('shows the stream as paused while live updates are off', async () => {
+    window.history.replaceState(null, '', '/#/graph?live=0')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Stream state: Paused/ })).toBeInTheDocument()
+  })
+
+  it('closes the in-view panel with the icon chrome and removes inview from the url', async () => {
+    window.history.replaceState(null, '', '/#/graph?inview=1')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    const close = await screen.findByRole('button', { name: 'Close In this view panel' })
+    expect(close.querySelector('svg')).not.toBeNull()
+    await user.click(close)
+    expect(window.location.hash).not.toContain('inview=')
+  })
+
+  it('refetches an open task board when task activity lands', async () => {
+    const eventSource = installEventSourceMock()
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?node=plan_55&browser=plans&browserId=55&board=55',
+    )
+    const stub = installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    expect(await screen.findByRole('region', { name: 'Task board' })).toBeInTheDocument()
+    const taskRequests = () =>
+      stub.requests.filter((request) => request.url.pathname === '/api/v1/tasks').length
+    await waitFor(() => expect(taskRequests()).toBeGreaterThan(0))
+    const before = taskRequests()
+    const source = eventSource.last()
+    await act(async () => {
+      source?.dispatch('open')
+      source?.dispatch(
+        'activity',
+        JSON.stringify({
+          seq: 71,
+          entity_type: 'task',
+          entity_id: 66,
+          action: 'updated',
+          snapshot: { title: 'Board task' },
+          created_at: '2026-01-03T00:00:00Z',
+        }),
+      )
+    })
+    await new Promise((resolve) => setTimeout(resolve, 1900))
+    expect(taskRequests()).toBeGreaterThan(before)
+  })
+
+  it('opens no socket and refetches nothing while live updates are off', async () => {
+    const eventSource = installEventSourceMock()
+    window.history.replaceState(null, '', '/#/graph?live=0&node=plan_55&browserId=55&board=55')
+    const stub = installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    expect(await screen.findByRole('region', { name: 'Task board' })).toBeInTheDocument()
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    expect(eventSource.instances).toHaveLength(0)
+    const taskRequests = () =>
+      stub.requests.filter((request) => request.url.pathname === '/api/v1/tasks').length
+    const before = taskRequests()
+    await new Promise((resolve) => setTimeout(resolve, 1700))
+    expect(taskRequests()).toBe(before)
+  })
+
+  it('reopens a closed focussed detail from the canvas chrome, writing browserId', async () => {
+    window.history.replaceState(null, '', '/#/graph?node=memory_101')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: 'Close detail' }))
+    const show = await screen.findByRole('button', { name: /Show memory #101 detail/ })
+    await user.click(show)
+    expect(window.location.hash).toContain('browserId=101')
+    expect(await screen.findByRole('heading', { name: 'Synthetic memory 101' })).toBeInTheDocument()
+  })
+})

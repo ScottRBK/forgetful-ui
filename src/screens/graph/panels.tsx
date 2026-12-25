@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import type { GraphNodeRecord, GraphNodeType } from '../../api/types'
+import { XIcon } from '../../components/Icons'
 import type { CapabilityState } from '../../hooks/useCapabilities'
 import {
   EDGE_GROUP_ORDER,
@@ -64,12 +65,17 @@ export function PanelHeader({
   heading = false,
   actions,
   showClose = true,
+  closeVariant = 'word',
 }: {
   title: string
   onClose: () => void
   heading?: boolean
   actions?: React.ReactNode
   showClose?: boolean
+  // 'icon' is the bordered-square glyph treatment the detail
+  // header uses for its back/close control; 'word' keeps the
+  // text link for surfaces that have always carried one.
+  closeVariant?: 'word' | 'icon'
 }) {
   const titleClassName = 'text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-dark'
   return (
@@ -81,16 +87,27 @@ export function PanelHeader({
       )}
       <div className="flex items-center gap-2">
         {actions}
-        {showClose && (
-          <button
-            type="button"
-            className="text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
-            aria-label={`Close ${title} panel`}
-            onClick={onClose}
-          >
-            Close
-          </button>
-        )}
+        {showClose &&
+          (closeVariant === 'icon' ? (
+            <button
+              type="button"
+              className="inline-flex h-6 w-6 items-center justify-center rounded border border-line-dark text-muted-dark hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+              aria-label={`Close ${title} panel`}
+              title={`Close ${title} panel`}
+              onClick={onClose}
+            >
+              <XIcon className="h-3.5 w-3.5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
+              aria-label={`Close ${title} panel`}
+              onClick={onClose}
+            >
+              Close
+            </button>
+          ))}
       </div>
     </div>
   )
@@ -110,6 +127,7 @@ export function PanelShell({
   onClose,
   actions,
   showClose,
+  closeVariant,
   className = '',
   bodyClassName = 'min-h-0 flex-1 overflow-y-auto',
   children,
@@ -121,6 +139,7 @@ export function PanelShell({
   onClose: () => void
   actions?: React.ReactNode
   showClose?: boolean
+  closeVariant?: 'word' | 'icon'
   className?: string
   bodyClassName?: string
   children: React.ReactNode
@@ -137,6 +156,7 @@ export function PanelShell({
         onClose={onClose}
         actions={actions}
         showClose={showClose}
+        closeVariant={closeVariant}
       />
       <div className={bodyClassName}>{children}</div>
     </section>

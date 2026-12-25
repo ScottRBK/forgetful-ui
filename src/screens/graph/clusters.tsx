@@ -396,6 +396,8 @@ export function BoardTopControls({
   onToggleTheme,
   nodeTotal,
   edgeCount,
+  focusDetailLabel,
+  onShowFocusDetail,
 }: {
   isFocused: boolean
   focus: GraphFocus | null
@@ -411,6 +413,10 @@ export function BoardTopControls({
   onToggleTheme?: () => void
   nodeTotal?: number
   edgeCount?: number
+  // Label for the focussed node's detail while that detail is
+  // closed ('Show detail'); null when the detail already shows.
+  focusDetailLabel?: string | null
+  onShowFocusDetail?: () => void
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [rowWidth, setRowWidth] = useState(0)
@@ -494,8 +500,20 @@ export function BoardTopControls({
       Return to graph
     </a>
   ) : null
+  const focusDetailButton = focusDetailLabel ? (
+    <button
+      type="button"
+      className="inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-ink-soft shadow-sm hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+      aria-label={focusDetailLabel}
+      title={focusDetailLabel}
+      onClick={onShowFocusDetail}
+    >
+      {focusDetailLabel}
+    </button>
+  ) : null
   const inlineActions = (
     <>
+      {focusDetailButton}
       {returnPill}
       <button
         type="button"
@@ -734,6 +752,19 @@ export function BoardTopControls({
                   >
                     <ArrowLeftIcon className="h-3.5 w-3.5" /> Return to graph
                   </a>
+                )}
+                {focusDetailLabel && (
+                  <button
+                    type="button"
+                    className={menuItemClass}
+                    aria-label={focusDetailLabel}
+                    onClick={() => {
+                      onShowFocusDetail?.()
+                      setMenuOpen(false)
+                    }}
+                  >
+                    {focusDetailLabel}
+                  </button>
                 )}
                 <button
                   type="button"

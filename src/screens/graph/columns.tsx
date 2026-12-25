@@ -521,6 +521,8 @@ export function RightColumn({
   focusedToggleEdgeGroup,
   capabilities,
   writesAdvertised,
+  onCloseStreamPanel,
+  onCloseInViewPanel,
 }: {
   mirrored?: boolean
   layout: GraphLayoutState
@@ -548,6 +550,10 @@ export function RightColumn({
   skippedEdges: number
   browseNotice?: string | null
   focusedToggleEdgeGroup: (group: EdgeGroupId, visible: boolean) => void
+  // Panel closes go through the url toggles so the stream/inview
+  // parameters leave the address instead of lingering behind.
+  onCloseStreamPanel?: () => void
+  onCloseInViewPanel?: () => void
 }) {
   const isMobile = useMobileLayout()
   const focusedHandlers = focusedNodeTypeHandlers(route)
@@ -593,10 +599,12 @@ export function RightColumn({
           title="Activity Stream"
           ariaLabel="Activity stream"
           heading
+          closeVariant="icon"
           className={`min-h-0 flex-1 ${showInView ? 'border-b border-line-dark' : ''}`}
           bodyClassName="min-h-0 flex-1 overflow-hidden"
           onClose={() => {
-            setLayout((current) => ({ ...current, streamOpen: false }))
+            if (onCloseStreamPanel) onCloseStreamPanel()
+            else setLayout((current) => ({ ...current, streamOpen: false }))
             document.getElementById('toggle-stream-panel')?.focus()
           }}
         >
@@ -644,9 +652,14 @@ export function RightColumn({
           id="in-this-view-panel"
           title="In this view"
           ariaLabel="In this view"
+          closeVariant="icon"
           className="min-h-0 flex-1"
           bodyClassName="flex min-h-0 flex-1 flex-col px-3 pb-3"
-          onClose={() => setLayout((current) => ({ ...current, inViewOpen: false }))}
+          onClose={() => {
+            if (onCloseInViewPanel) onCloseInViewPanel()
+            else setLayout((current) => ({ ...current, inViewOpen: false }))
+            document.querySelector<HTMLElement>('[aria-label="Toggle in this view panel"]')?.focus()
+          }}
         >
           <NodesInViewPanel
             nodes={merge.mergedNodes}

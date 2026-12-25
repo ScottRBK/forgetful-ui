@@ -34,6 +34,8 @@ interface SidebarProps {
   writesAdvertised: boolean
   sessionsEnabled: boolean
   capabilities: CapabilityState
+  liveUpdates: boolean
+  onToggleLiveUpdates: () => void
   onRetryCapabilities: () => void
   onToggleType: (type: SidebarPanelType) => void
   railSide: 'left' | 'right'
@@ -109,6 +111,8 @@ export function Sidebar({
   writesAdvertised,
   sessionsEnabled,
   capabilities,
+  liveUpdates,
+  onToggleLiveUpdates,
   onRetryCapabilities,
   onToggleType,
   railSide,
@@ -306,6 +310,16 @@ export function Sidebar({
             ) : (
               <span className="h-2 w-2 rounded-full bg-slate-600" title="Write mode unavailable" />
             )}
+            <button
+              type="button"
+              className={`h-2.5 w-2.5 rounded-full ${liveUpdates ? 'bg-teal-300' : 'bg-slate-500'}`}
+              onClick={onToggleLiveUpdates}
+              aria-label={liveUpdates ? 'Turn off live updates' : 'Turn on live updates'}
+              aria-pressed={liveUpdates}
+              title={
+                liveUpdates ? 'Live updates are on — turn off' : 'Live updates are off — turn on'
+              }
+            />
           </div>
         ) : (
           <div>
@@ -349,6 +363,21 @@ export function Sidebar({
                 ) : (
                   <span className="text-sidebar-muted">Unavailable</span>
                 )}
+              </li>
+              <li className="flex items-center gap-2 text-[11px]">
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${liveUpdates ? 'bg-teal-300' : 'bg-slate-500'}`}
+                />
+                <span className="flex-1 text-slate-300">Live updates</span>
+                <button
+                  type="button"
+                  className="btn-compact"
+                  onClick={onToggleLiveUpdates}
+                  aria-pressed={liveUpdates}
+                  aria-label={liveUpdates ? 'Turn off live updates' : 'Turn on live updates'}
+                >
+                  {liveUpdates ? 'Turn off' : 'Turn on'}
+                </button>
               </li>
             </ul>
             {gate.allowed && (
