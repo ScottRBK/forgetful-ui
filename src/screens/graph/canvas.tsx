@@ -44,6 +44,7 @@ export function GraphCanvasPanel({
   theme,
   loading = false,
   loadMode,
+  depth,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -54,6 +55,7 @@ export function GraphCanvasPanel({
   theme?: 'light' | 'dark'
   loading?: boolean
   loadMode?: GraphLoadMode
+  depth?: number
 }) {
   return (
     <div className="absolute inset-0" aria-busy={loading || undefined}>
@@ -77,6 +79,7 @@ export function GraphCanvasPanel({
           theme={theme}
           loading={loading}
           loadMode={loadMode}
+          depth={depth}
         />
       </Suspense>
       {loading && (
@@ -692,24 +695,6 @@ export function GraphBoardSection({
           refreshGraphData={refreshGraphData}
           theme={theme}
           onToggleTheme={onToggleTheme}
-          nodeTotal={
-            isFocused
-              ? fg.graphState.status === 'ready'
-                ? fg.nodes.length
-                : undefined
-              : ov.overviewState.status === 'ready'
-                ? merge.mergedNodes.length
-                : undefined
-          }
-          edgeCount={
-            isFocused
-              ? fg.graphState.status === 'ready'
-                ? fg.visibleEdges.length
-                : undefined
-              : ov.overviewState.status === 'ready'
-                ? merge.mergedEdges.length
-                : undefined
-          }
         />
       )}
       {showCanvas ? (
@@ -730,6 +715,7 @@ export function GraphBoardSection({
             theme={theme}
             loading={graphLoading}
             loadMode={route.loadMode}
+            depth={route.depth}
           />
         </div>
       ) : boardPlanId === null || boardPlanId === undefined ? (
