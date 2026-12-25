@@ -28,14 +28,18 @@ async function clickStrip(page: Page, name: string) {
 }
 
 async function expectStripReadout(page: Page, pattern: RegExp, options?: { timeout?: number }) {
-  const more = page.getByRole('button', { name: 'More actions' })
-  if (await more.isVisible().catch(() => false)) {
-    const menu = page.getByRole('menu')
-    if (!(await menu.isVisible().catch(() => false))) {
-      await more.click()
-    }
+  // Totals live in the In this view panel now (beside Node types and
+  // Connection groups), not on the bar or in its menu.
+  const text = page.getByText(pattern)
+  if (await text.isVisible().catch(() => false)) {
+    await expect(text).toBeVisible(options)
+    return
   }
-  await expect(page.getByText(pattern)).toBeVisible(options)
+  const region = page.getByRole('region', { name: 'In this view' })
+  if (!(await region.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: 'Toggle in this view panel' }).click()
+  }
+  await expect(text).toBeVisible(options)
 }
 
 async function findCopperCentroid(page: Page): Promise<CopperCentroid | null> {
@@ -1445,6 +1449,105 @@ test('sequential loading reframes after every page without manual zoom', async (
   await expect.poll(() => graphRequests, { timeout: 15_000 }).toBe(5)
   const finalZoom = await settledZoom()
   expect(finalZoom).toBeLessThanOrEqual(laterZoom)
+})
+
+test('changing depth while focussed reframes to the new neighbourhood', async ({ page }) => {
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/.well-known') {
+      await route.fulfill(
+        json({
+          schema_version: 1,
+          capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph/subgraph') {
+      const depth = Number(url.searchParams.get('depth') ?? 1)
+      const near = [
+        {
+          id: 'memory_101',
+          type: 'memory',
+          label: 'Depth centre memory',
+          depth: 0,
+          data: { id: 101, importance: 5 },
+        },
+        {
+          id: 'memory_102',
+          type: 'memory',
+          label: 'Depth neighbour memory',
+          depth: 1,
+          data: { id: 102, importance: 5 },
+        },
+      ]
+      const far =
+        depth >= 3
+          ? [201, 202, 203, 204].map((id) => ({
+              id: `memory_${id}`,
+              type: 'memory',
+              label: `Depth far memory ${id}`,
+              depth: 2,
+              data: { id, importance: 5 },
+            }))
+          : []
+      await route.fulfill(json({ nodes: [...near, ...far], edges: [], meta: { truncated: false } }))
+      return
+    }
+    if (url.pathname === '/api/v1/memories/101') {
+      await route.fulfill(
+        json({
+          id: 101,
+          title: 'Depth centre memory',
+          content: 'c',
+          context: 'c',
+          importance: 5,
+          keywords: [],
+          tags: [],
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.goto('/#/graph?node=memory_101&depth=1')
+  const graphContainer = page.locator('[data-graph-engine]')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  const settledZoom = async () => {
+    let settled = ''
+    await expect
+      .poll(
+        async () => {
+          const first = await graphContainer.getAttribute('data-graph-camera')
+          await page.waitForTimeout(350)
+          const second = await graphContainer.getAttribute('data-graph-camera')
+          settled = first !== null && first === second && first !== '1:0:0' ? first : ''
+          return settled
+        },
+        { timeout: 15_000 },
+      )
+      .not.toBe('')
+    return Number(settled.split(':')[0])
+  }
+  const beforeZoom = await settledZoom()
+  const depth3 = page.getByRole('link', { name: 'Depth 3' })
+  if (!(await depth3.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: 'More actions' }).click()
+  }
+  await depth3.click()
+  await expect(page).toHaveURL(/#\/graph\?node=memory_101&depth=3/)
+  await expect(page.getByText('Depth far memory 201')).toBeVisible({ timeout: 15_000 })
+  const afterZoom = await settledZoom()
+  // The larger neighbourhood reframed itself; no manual zoom needed.
+  expect(afterZoom).toBeLessThan(beforeZoom * 0.9)
 })
 
 test('graph overview appends beyond one thousand without moving the camera', async ({ page }) => {
