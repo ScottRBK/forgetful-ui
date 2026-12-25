@@ -3629,7 +3629,8 @@ test('opens a selected memory graph, shows a real canvas and node details', asyn
   await expect(page.locator('canvas')).toBeVisible()
 
   const graphRequests = requests.filter((request) => request.url.includes('/api/v1/graph/subgraph'))
-  expect(graphRequests.at(-1)?.url).toContain('node_id=memory_101')
+  // Picking the entity while focussed moved the focus to it.
+  expect(graphRequests.at(-1)?.url).toContain('node_id=entity_9')
   expect(graphRequests.at(-1)?.url).toContain('depth=2')
   expect(graphRequests.at(-1)?.url).toContain('max_nodes=100')
   expect(graphRequests.at(-1)?.url).not.toContain('node_types=')
