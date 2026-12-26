@@ -77,7 +77,8 @@ export type GraphLoadMode = 'compact' | 'sequential' | 'parallel'
 
 export interface GraphRoute extends MemoryQuery {
   kind: 'graph'
-  focus: GraphFocus | null
+  /** Focused anchors as a set (empty = overview). One `node=` parameter per anchor. */
+  focuses: GraphFocus[]
   depth: number
   page: number
   projectId: number | null
@@ -393,11 +394,26 @@ function memoryListQueryValues(
 // `node=<type>_<id>` is the canonical form, matching the server's node_id. Links
 // written before the graph could focus any type used `memory=<id>`, so that
 // still parses.
-function graphFocusFromParams(params: URLSearchParams): GraphFocus | null {
-  const node = params.get('node')
-  if (node !== null && node !== '') return parseGraphNodeId(node)
+function graphFocusesFromParams(params: URLSearchParams): GraphFocus[] {
+  const seen = new Set<string>()
+  const focuses: GraphFocus[] = []
+  for (const node of params.getAll('node')) {
+    if (node === '') continue
+    const parsed = parseGraphNodeId(node)
+    if (parsed === null) continue
+    const key = `${parsed.type}_${parsed.id}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    focuses.push(parsed)
+  }
+  if (focuses.length > 0) return focuses
   const memoryId = optionalPositiveInt(params.get('memory'))
-  return memoryId === null ? null : { type: 'memory', id: memoryId }
+  return memoryId === null ? [] : [{ type: 'memory', id: memoryId }]
+}
+
+/** The primary (first) focused anchor, for surfaces that name one record. */
+export function primaryFocus(route: GraphRoute): GraphFocus | null {
+  return route.focuses[0] ?? null
 }
 
 function parseQuery(query: string, route: MemoryRoute | GraphRoute): void {
@@ -414,7 +430,7 @@ function parseQuery(query: string, route: MemoryRoute | GraphRoute): void {
 function graphRouteFromParams(params: URLSearchParams, query: string): GraphRoute {
   const route: GraphRoute = {
     kind: 'graph',
-    focus: graphFocusFromParams(params),
+    focuses: graphFocusesFromParams(params),
     depth: 1,
     page: 1,
     projectId: null,
@@ -514,7 +530,7 @@ export function parseRoute(hash: string): AppRoute {
     const route = graphRouteFromParams(params, query)
     const memoryId = segments[1] ? optionalPositiveInt(segments[1]) : null
     if (memoryId !== null) {
-      route.focus = { type: 'memory', id: memoryId }
+      route.focuses = [{ type: 'memory', id: memoryId }]
     } else {
       route.browser = 'memories'
     }
@@ -525,7 +541,7 @@ export function parseRoute(hash: string): AppRoute {
     const route = graphRouteFromParams(params, query)
     const projectId = segments[1] ? optionalPositiveInt(segments[1]) : null
     if (projectId !== null) {
-      route.focus = { type: 'project', id: projectId }
+      route.focuses = [{ type: 'project', id: projectId }]
     } else {
       route.browser = 'projects'
     }
@@ -541,12 +557,12 @@ export function parseRoute(hash: string): AppRoute {
     route.browser = 'plans'
     route.browserId = taskId ?? planId
     route.planAnchorId = taskId !== null ? planId : null
-    route.focus =
+    route.focuses =
       taskId !== null
-        ? { type: 'task', id: taskId }
+        ? [{ type: 'task', id: taskId }]
         : planId !== null
-          ? { type: 'plan', id: planId }
-          : null
+          ? [{ type: 'plan', id: planId }]
+          : []
     route.planStatus = textParam(params, 'status')
     route.planView = params.get('view') === 'deps' ? 'deps' : 'board'
     return route
@@ -556,7 +572,7 @@ export function parseRoute(hash: string): AppRoute {
     const route = graphRouteFromParams(params, query)
     const documentId = segments[1] ? optionalPositiveInt(segments[1]) : null
     if (documentId !== null) {
-      route.focus = { type: 'document', id: documentId }
+      route.focuses = [{ type: 'document', id: documentId }]
     } else {
       route.browser = 'documents'
     }
@@ -568,7 +584,7 @@ export function parseRoute(hash: string): AppRoute {
     const route = graphRouteFromParams(params, query)
     const artifactId = segments[1] ? optionalPositiveInt(segments[1]) : null
     if (artifactId !== null) {
-      route.focus = { type: 'code_artifact', id: artifactId }
+      route.focuses = [{ type: 'code_artifact', id: artifactId }]
     } else {
       route.browser = 'code'
     }
@@ -580,7 +596,7 @@ export function parseRoute(hash: string): AppRoute {
     const route = graphRouteFromParams(params, query)
     const fileId = segments[1] ? optionalPositiveInt(segments[1]) : null
     if (fileId !== null) {
-      route.focus = { type: 'file', id: fileId }
+      route.focuses = [{ type: 'file', id: fileId }]
     } else {
       route.browser = 'files'
     }
@@ -592,7 +608,7 @@ export function parseRoute(hash: string): AppRoute {
     const route = graphRouteFromParams(params, query)
     const skillId = segments[1] ? optionalPositiveInt(segments[1]) : null
     if (skillId !== null) {
-      route.focus = { type: 'skill', id: skillId }
+      route.focuses = [{ type: 'skill', id: skillId }]
     } else {
       route.browser = 'skills'
     }
@@ -603,7 +619,7 @@ export function parseRoute(hash: string): AppRoute {
     const route = graphRouteFromParams(params, query)
     const entityId = segments[1] ? optionalPositiveInt(segments[1]) : null
     if (entityId !== null) {
-      route.focus = { type: 'entity', id: entityId }
+      route.focuses = [{ type: 'entity', id: entityId }]
     } else {
       route.browser = 'entities'
     }
@@ -654,6 +670,9 @@ function queryString(values: Record<string, string | number | null>): string {
 }
 
 export function graphHref(params: {
+  /** Focused anchor set; one repeated `node=` parameter per anchor. */
+  focuses?: GraphFocus[] | null
+  /** Legacy single-anchor spelling, normalised to a one-element set. */
   focus?: GraphFocus | null
   depth?: number
   page?: number
@@ -703,8 +722,8 @@ export function graphHref(params: {
   const defaultTypes =
     nodeTypes.length === CORE_GRAPH_NODE_TYPES.length &&
     nodeTypes.every((type, index) => type === CORE_GRAPH_NODE_TYPES[index])
+  const focuses = params.focuses ?? (params.focus ? [params.focus] : [])
   const query = queryString({
-    node: params.focus ? `${params.focus.type}_${params.focus.id}` : null,
     depth: depth > 1 ? depth : null,
     ...memoryListQueryValues(params),
     types: defaultTypes ? null : nodeTypes.join(','),
@@ -792,12 +811,17 @@ export function graphHref(params: {
         }
       }
       if (changed) {
-        const qs = out.toString()
+        const finalParams = new URLSearchParams()
+        for (const anchor of focuses) finalParams.append('node', `${anchor.type}_${anchor.id}`)
+        for (const [key, value] of out) finalParams.append(key, value)
+        const qs = finalParams.toString()
         return qs === '' ? '#/graph' : `#/graph?${qs}`
       }
     }
   }
-  return `#/graph${query}`
+  if (focuses.length === 0) return `#/graph${query}`
+  const nodeQuery = focuses.map((anchor) => `node=${anchor.type}_${anchor.id}`).join('&')
+  return query === '' ? `#/graph?${nodeQuery}` : `#/graph?${nodeQuery}&${query.slice(1)}`
 }
 
 /**
@@ -807,6 +831,7 @@ export function graphHref(params: {
 export function graphRouteHref(
   route: GraphRoute,
   overrides: {
+    focuses?: GraphFocus[] | null
     focus?: GraphFocus | null
     depth?: number
     nodeTypes?: GraphNodeType[]
@@ -845,7 +870,14 @@ export function graphRouteHref(
   } = {},
 ): string {
   return graphHref({
-    focus: overrides.focus === undefined ? route.focus : overrides.focus,
+    focuses:
+      overrides.focuses !== undefined
+        ? overrides.focuses
+        : overrides.focus !== undefined
+          ? overrides.focus
+            ? [overrides.focus]
+            : []
+          : route.focuses,
     depth: overrides.depth ?? route.depth,
     page: route.page,
     projectId: overrides.projectId === undefined ? route.projectId : overrides.projectId,

@@ -5,10 +5,10 @@ import type { ConnectionState } from '../hooks/useConnection'
 import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
 import type { EdgeGroupId } from '../lib/graphEdges'
 import { nodeFocusLabel, nodeTypeLabel, parseGraphNodeId } from '../lib/graphStyle'
-import type { GraphLoadMode, GraphNodeBudget, GraphRoute } from '../router'
-import { navigate, pushNavigate, replaceNavigate } from '../router'
+import type { GraphFocus, GraphLoadMode, GraphNodeBudget, GraphRoute } from '../router'
+import { navigate, primaryFocus, pushNavigate, replaceNavigate } from '../router'
 import { GraphBoardSection } from './graph/canvas'
-import { focusGate, summarizeGraphEdges } from './graph/clusters'
+import { focusedGate, summarizeGraphEdges } from './graph/clusters'
 import {
   type BrowserCollection,
   browserTypeForNodeType,
@@ -16,6 +16,7 @@ import {
   RightColumn,
 } from './graph/columns'
 import { useFocusedGraph, useOverviewGraph } from './graph/data'
+import { applyFocusDoubleClick, cancelPendingFocus, commitPendingFocus } from './graph/focusQueue'
 import {
   ActivityStreamProvider,
   accessHighlightNodeId,
@@ -73,17 +74,70 @@ function GraphShellOverview({
   // Live updates follow the activity stream unless the rail switch
   // (live=0 in the address) turns them off.
   const liveUpdates = route.liveParam ?? true
-  const focus = route.focus
-  const isFocused = focus !== null
+  const focuses = route.focuses
+  const focus = primaryFocus(route)
+  const isFocused = focuses.length > 0
   const ov = useOverviewGraph(route, capabilities, !isFocused)
-  const gate = focus !== null ? focusGate(focus.type, capabilities) : 'open'
-  const fg = useFocusedGraph(
-    route,
-    focus ?? { type: 'memory', id: 0 },
-    isFocused && gate === 'open',
-  )
+  const gateInfo = focusedGate(focuses, capabilities)
+  const gate = gateInfo.state
+  const fg = useFocusedGraph(route, focuses, isFocused && gate === 'open')
   const refreshGraphData = isFocused ? fg.refreshGraphData : ov.refreshGraphData
   const refreshToken = isFocused ? fg.refreshToken : ov.refreshToken
+  // Registered before useGraphEscapeStack below: its window-capture
+  // Escape listener must see a queueing Escape first to cancel the
+  // queue instead of the stack stepping a panel.
+  // Multi-focus queueing: shift+double-clicks queue pending chips
+  // without committing; releasing Shift commits the whole set and
+  // Escape cancels it. A plain double-click commits immediately.
+  const [pendingFocuses, setPendingFocuses] = useState<GraphFocus[]>([])
+  const pendingFocusesRef = useRef(pendingFocuses)
+  pendingFocusesRef.current = pendingFocuses
+  const commitFocusSet = useCallback(
+    (next: GraphFocus[]) => {
+      pushNavigate(graphRouteHref(route, { focuses: next }))
+    },
+    [route],
+  )
+  const handleNodeDoubleClick = useCallback(
+    (id: string, shiftKey: boolean) => {
+      const parsed = parseGraphNodeId(id)
+      if (parsed === null) return
+      const result = applyFocusDoubleClick(pendingFocusesRef.current, parsed, shiftKey)
+      setPendingFocuses(result.pending)
+      if (result.commit !== null) commitFocusSet(result.commit)
+    },
+    [commitFocusSet],
+  )
+  useEffect(() => {
+    const onKeyUp = (event: KeyboardEvent) => {
+      if (event.key !== 'Shift') return
+      const result = commitPendingFocus(pendingFocusesRef.current)
+      if (result.commit !== null) {
+        setPendingFocuses(result.pending)
+        commitFocusSet(result.commit)
+      }
+    }
+    const onKeyDownCapture = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || pendingFocusesRef.current.length === 0) return
+      event.stopPropagation()
+      event.preventDefault()
+      setPendingFocuses(cancelPendingFocus(pendingFocusesRef.current).pending)
+    }
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('keydown', onKeyDownCapture, true)
+    return () => {
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('keydown', onKeyDownCapture, true)
+    }
+  }, [commitFocusSet])
+  const handleRemoveFocus = useCallback(
+    (remove: GraphFocus) => {
+      commitFocusSet(
+        focuses.filter((anchor) => !(anchor.type === remove.type && anchor.id === remove.id)),
+      )
+    },
+    [commitFocusSet, focuses],
+  )
   const [browseNotice, setBrowseNotice] = useState<string | null>(null)
   useEffect(() => {
     if (browseNotice === null) return
@@ -281,7 +335,8 @@ function GraphShellOverview({
     scope: isFocused
       ? {
           includedTypes: null,
-          scopedProjectId: route.projectId ?? (focus?.type === 'project' ? focus.id : null),
+          scopedProjectId:
+            route.projectId ?? focuses.find((anchor) => anchor.type === 'project')?.id ?? null,
           budgetCap: route.budget === null || route.budget === 'all' ? null : route.budget,
           requireConnection: true,
           obsolete: route.graphObsolete,
@@ -314,14 +369,14 @@ function GraphShellOverview({
   // centre node (lagging graph, or still loading) still opens its
   // detail from the focus itself — the inspector fetches by id.
   const focusFallbackNode = useMemo<GraphNodeRecord | null>(() => {
-    if (effectiveNode !== null || route.focus === null || inspectorDismissedRef.current) return null
+    if (effectiveNode !== null || focus === null || inspectorDismissedRef.current) return null
     return {
-      id: `${route.focus.type}_${route.focus.id}`,
-      type: route.focus.type,
-      label: nodeFocusLabel(route.focus.type, route.focus.id),
+      id: `${focus.type}_${focus.id}`,
+      type: focus.type,
+      label: nodeFocusLabel(focus.type, focus.id),
       data: {},
     }
-  }, [effectiveNode, route.focus])
+  }, [effectiveNode, focus])
   // Canonicalise an explicitly compact address on load: load=compact
   // is the default and spells no cross state, so both leave the
   // address (replace, no extra history entry).
@@ -361,7 +416,7 @@ function GraphShellOverview({
     urlDetail.pending === true ||
     (urlDetail.candidates?.length ?? 0) > 0
   const mobileLeftAllowed =
-    !isMobile || mobileOpened.left || route.browser !== null || route.focus !== null
+    !isMobile || mobileOpened.left || route.browser !== null || focus !== null
   const gateNodeType =
     effectiveNode?.type ??
     (urlDetail.nodeId !== null ? parseGraphNodeId(urlDetail.nodeId)?.type : null)
@@ -472,14 +527,10 @@ function GraphShellOverview({
     // (columns falls back to it then); drop it when focus moves to
     // a different plan. Clearing on task focus would race the
     // hashchange render that follows a Back-to-plan click.
-    if (
-      route.focus?.type === 'plan' &&
-      planContextTask !== null &&
-      planContextTask.planId !== route.focus.id
-    ) {
+    if (focus?.type === 'plan' && planContextTask !== null && planContextTask.planId !== focus.id) {
       setPlanContextTask(null)
     }
-  }, [route.focus, planContextTask])
+  }, [focus, planContextTask])
 
   const edgeSummary = useMemo(() => summarizeGraphEdges(merge.mergedEdges), [merge.mergedEdges])
   const gatedFeatureLabels = [
@@ -505,8 +556,8 @@ function GraphShellOverview({
     const focusTarget = parseGraphNodeId(node.id)
     if (focusTarget === null) return null
     return isFocused
-      ? graphRouteHref(route, { focus: focusTarget, depth: 1 })
-      : graphRouteHref(route, { focus: focusTarget, depth: 1, nodeTypes: ov.effectiveTypes })
+      ? graphRouteHref(route, { focuses: [focusTarget], depth: 1 })
+      : graphRouteHref(route, { focuses: [focusTarget], depth: 1, nodeTypes: ov.effectiveTypes })
   }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the centre resets the selection
@@ -534,7 +585,7 @@ function GraphShellOverview({
   }
 
   const overviewHref = graphRouteHref(route, {
-    focus: null,
+    focuses: [],
     depth: 1,
     browser: null,
     browserId: null,
@@ -627,7 +678,7 @@ function GraphShellOverview({
           (selectedNodeId !== null && parseGraphNodeId(selectedNodeId)?.type === 'plan'
             ? (parseGraphNodeId(selectedNodeId)?.id ?? null)
             : null) ??
-          (route.focus?.type === 'plan' ? route.focus.id : null) ??
+          (focus?.type === 'plan' ? focus.id : null) ??
           route.planAnchorId
       }
       if (type === 'task' && ctx !== null) setPlanContextTask({ planId: ctx, taskId: id })
@@ -639,7 +690,7 @@ function GraphShellOverview({
       effectiveNode,
       rawDetailNode,
       selectedNodeId,
-      route.focus,
+      focus,
       route.planAnchorId,
     ],
   )
@@ -699,14 +750,10 @@ function GraphShellOverview({
       if (alreadyShowing) {
         pushNavigate(graphRouteHref(route, { browserId: null, browserIdRaw: null }))
       } else {
-        // While a neighbourhood is focussed, clicking another
-        // canvas node moves the focus to it: the address gains the
-        // new node= alongside browserId, and the new neighbourhood
-        // loads and frames. Browser-row selection is unchanged.
-        const refocus = route.focus !== null && id !== `${route.focus.type}_${route.focus.id}`
+        // Single-click opens detail only, in every view: focusing
+        // is the double-click gesture (see handleNodeDoubleClick).
         pushNavigate(
           graphRouteHref(route, {
-            ...(refocus ? { focus: { type: parsed.type, id: parsed.id } } : {}),
             browser: browserTypeForNodeType(parsed.type),
             browserId: parsed.id,
             browserIdRaw: directBrowserIdRaw(parsed.type, parsed.id),
@@ -730,7 +777,8 @@ function GraphShellOverview({
     },
     [route, selectNode, selectedNodeId, merge.mergedNodes, planContextTask],
   )
-  const scopedProjectId = route.projectId ?? (focus?.type === 'project' ? focus.id : null)
+  const scopedProjectId =
+    route.projectId ?? focuses.find((anchor) => anchor.type === 'project')?.id ?? null
   const selectedPlanTask = selectedPlanTaskFor(route, effectiveNode)
   const toggleStreamPanel = useCallback(() => {
     const opening = !effectiveStreamOpen
@@ -1011,7 +1059,11 @@ function GraphShellOverview({
         <div className="flex min-w-0 flex-1 flex-col">
           <GraphBoardSection
             isFocused={isFocused}
-            focus={focus}
+            focus={gateInfo.focus}
+            focuses={focuses}
+            pendingFocuses={pendingFocuses}
+            onRemoveFocus={handleRemoveFocus}
+            onNodeDoubleClick={handleNodeDoubleClick}
             fg={fg}
             ov={ov}
             route={route}

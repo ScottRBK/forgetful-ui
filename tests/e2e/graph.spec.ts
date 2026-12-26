@@ -4338,8 +4338,10 @@ test('opens a selected memory graph, shows a real canvas and node details', asyn
   await expect(page.locator('canvas')).toBeVisible()
 
   const graphRequests = requests.filter((request) => request.url.includes('/api/v1/graph/subgraph'))
-  // Picking the entity while focussed moved the focus to it.
-  expect(graphRequests.at(-1)?.url).toContain('node_id=entity_9')
+  // Picking the entity while focussed opened its detail only; the
+  // focused set is unchanged by single-clicks, so the depth change
+  // refetches the original neighbourhood.
+  expect(graphRequests.at(-1)?.url).toContain('node_id=memory_101')
   expect(graphRequests.at(-1)?.url).toContain('depth=2')
   expect(graphRequests.at(-1)?.url).toContain('max_nodes=100')
   expect(graphRequests.at(-1)?.url).not.toContain('node_types=')
@@ -5738,6 +5740,420 @@ test('focused view hides cross-page, defaults budget to unlimited, and shows eve
   // Cross-page edges are an overview-only control, like Load.
   await expect(page.getByRole('checkbox', { name: 'Cross-page links' })).toHaveCount(0)
   await expect(page.getByLabel('Load mode')).toHaveCount(0)
+})
+
+async function registerTwoAnchorFixture(page: Page) {
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  const titles: Record<string, string> = {
+    '101': 'Alpha centre memory',
+    '201': 'Bravo centre memory',
+    '102': 'Shared neighbour memory',
+    '103': 'Alpha only memory',
+    '202': 'Bravo only memory',
+  }
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      const compact = url.searchParams.get('projection') === 'compact'
+      await route.fulfill(
+        json({
+          nodes: [
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Alpha centre memory',
+              data: { id: 101, importance: 5 },
+            },
+            {
+              id: 'memory_201',
+              type: 'memory',
+              label: 'Bravo centre memory',
+              data: { id: 201, importance: 5 },
+            },
+          ],
+          edges: [],
+          meta: {
+            memory_count: 2,
+            total_memory_count: 2,
+            offset: Number(url.searchParams.get('offset') ?? 0),
+            limit: Number(url.searchParams.get('limit') ?? 100),
+            has_more: false,
+            entity_count: 0,
+            project_count: 0,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 0,
+            ...(compact
+              ? {
+                  projection: 'compact',
+                  sampled: false,
+                  truncated: false,
+                  max_nodes: 100,
+                  nodes_total: 2,
+                  edges_total: 0,
+                }
+              : {}),
+          },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph/subgraph') {
+      const centre = url.searchParams.get('node_id')
+      const node = (id: number, label: string, depth: number) => ({
+        id: `memory_${id}`,
+        type: 'memory',
+        label,
+        depth,
+        data: { id, importance: 5 },
+      })
+      const edge = (id: string, source: number, target: number) => ({
+        id,
+        source: `memory_${source}`,
+        target: `memory_${target}`,
+        type: 'memory_link',
+      })
+      const body =
+        centre === 'memory_201'
+          ? {
+              nodes: [
+                node(201, 'Bravo centre memory', 0),
+                node(102, 'Shared neighbour memory', 1),
+                node(202, 'Bravo only memory', 1),
+              ],
+              edges: [edge('e3', 201, 102), edge('e4', 201, 202), edge('e-cross', 103, 202)],
+            }
+          : {
+              nodes: [
+                node(101, 'Alpha centre memory', 0),
+                node(102, 'Shared neighbour memory', 1),
+                node(103, 'Alpha only memory', 1),
+              ],
+              edges: [edge('e1', 101, 102), edge('e2', 102, 103), edge('e-cross', 103, 202)],
+            }
+      await route.fulfill(
+        json({
+          ...body,
+          meta: {
+            center_node_id: centre,
+            depth: Number(url.searchParams.get('depth') ?? 1),
+            node_types: ['memory'],
+            max_nodes: Number(url.searchParams.get('max_nodes') ?? 100),
+            edge_count: body.edges.length,
+            truncated: false,
+          },
+        }),
+      )
+      return
+    }
+    const memoryMatch = /^\/api\/v1\/memories\/(\d+)$/.exec(url.pathname)
+    if (memoryMatch) {
+      const id = Number(memoryMatch[1])
+      await route.fulfill(
+        json({
+          id,
+          title: titles[String(id)] ?? `Memory ${id}`,
+          content: 'Synthetic.',
+          context: '',
+          keywords: [],
+          tags: [],
+          importance: 5,
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+          project_ids: [],
+          linked_memory_ids: [],
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+}
+
+/** Page-space centroids of the memory-coloured node clusters. */
+async function memoryNodeClusters(
+  page: Page,
+  wanted: number,
+): Promise<Array<{ x: number; y: number }>> {
+  const box = await page.locator('canvas').boundingBox()
+  if (!box) throw new Error('Canvas has no box')
+  const result = await page
+    .locator('canvas')
+    .evaluate((canvas: HTMLCanvasElement, count: number) => {
+      const context = canvas.getContext('2d')
+      if (!context) return null
+      const { width, height } = canvas
+      const pixels = context.getImageData(0, 0, width, height).data
+      const points: Array<{ x: number; y: number }> = []
+      for (let y = 0; y < height; y += 2) {
+        for (let x = 0; x < width; x += 2) {
+          const index = (y * width + x) * 4
+          const red = pixels[index] ?? 0
+          const green = pixels[index + 1] ?? 0
+          const blue = pixels[index + 2] ?? 0
+          if (
+            (Math.abs(red - 94) < 3 && Math.abs(green - 234) < 3 && Math.abs(blue - 212) < 3) ||
+            (Math.abs(red - 56) < 3 && Math.abs(green - 140) < 3 && Math.abs(blue - 127) < 3)
+          ) {
+            points.push({ x, y })
+          }
+        }
+      }
+      if (points.length < count) return null
+      const byX = [...points].sort((a, b) => a.x - b.x)
+      let centres = Array.from({ length: count }, (_, index) => {
+        const pick = byX[Math.round((index * (byX.length - 1)) / Math.max(1, count - 1))]
+        return pick ?? (byX[0] as { x: number; y: number })
+      })
+      if (count === 1)
+        centres = [
+          {
+            x: points.reduce((sum, point) => sum + point.x, 0) / points.length,
+            y: points.reduce((sum, point) => sum + point.y, 0) / points.length,
+          },
+        ]
+      for (let iteration = 0; iteration < 12 && count > 1; iteration += 1) {
+        const sums = centres.map(() => ({ x: 0, y: 0, n: 0 }))
+        for (const point of points) {
+          let best = 0
+          let bestDistance = Number.POSITIVE_INFINITY
+          centres.forEach((centre, index) => {
+            const distance = (point.x - centre.x) ** 2 + (point.y - centre.y) ** 2
+            if (distance < bestDistance) {
+              bestDistance = distance
+              best = index
+            }
+          })
+          const bucket = sums[best]
+          if (bucket) {
+            bucket.x += point.x
+            bucket.y += point.y
+            bucket.n += 1
+          }
+        }
+        centres = sums.map((bucket, index) =>
+          bucket.n > 0
+            ? { x: bucket.x / bucket.n, y: bucket.y / bucket.n }
+            : (centres[index] as { x: number; y: number }),
+        )
+      }
+      return { width, height, centres }
+    }, wanted)
+  if (!result) throw new Error(`Expected ${wanted} memory node clusters on the canvas`)
+  return result.centres
+    .map((centre) => ({
+      x: box.x + (centre.x * box.width) / result.width,
+      y: box.y + (centre.y * box.height) / result.height,
+    }))
+    .sort((a, b) => a.x - b.x)
+}
+
+async function clusterLabel(page: Page, point: { x: number; y: number }): Promise<string> {
+  await page.mouse.move(point.x, point.y, { steps: 3 })
+  await page.waitForTimeout(400)
+  return page.evaluate(() => {
+    const leaf = [...document.querySelectorAll('*')].find(
+      (element) =>
+        element.childElementCount === 0 && (element.textContent ?? '').trim().endsWith('· memory'),
+    )
+    return leaf?.textContent?.trim() ?? ''
+  })
+}
+
+test('double-click focuses one neighbourhood with a removable chip', async ({ page }) => {
+  await registerTwoAnchorFixture(page)
+  await page.goto('/#/graph')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  await expect(page.getByText('Double-click a node to focus its neighbourhood.')).toBeVisible()
+  const [first] = await memoryNodeClusters(page, 2)
+  if (!first) throw new Error('Expected two memory clusters')
+  await page.mouse.dblclick(first.x, first.y)
+  const focused = await expect
+    .poll(() => page.url(), { timeout: 4_000 })
+    .toContain('node=memory_')
+    .then(() => true)
+    .catch(() => false)
+  if (!focused) {
+    // One retry from a fresh measure: under full-suite load the
+    // first pair can straddle a selection pan and miss its node.
+    const [retry] = await memoryNodeClusters(page, 2)
+    if (!retry) throw new Error('Expected two memory clusters on retry')
+    await page.mouse.dblclick(retry.x, retry.y)
+    await expect.poll(() => page.url()).toContain('node=memory_')
+  }
+  const chips = page.getByRole('group', { name: 'Focused neighbourhoods' })
+  await expect(chips).toBeVisible()
+  await expect(chips.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(1)
+  // The focus hint stands down while the chip bar is showing.
+  await expect(page.getByText('Double-click a node to focus its neighbourhood.')).toHaveCount(0)
+  await chips.getByRole('button', { name: /Remove .* from focused set/ }).click()
+  await expect.poll(() => page.url()).not.toContain('node=')
+  await expect(page.getByText('Double-click a node to focus its neighbourhood.')).toBeVisible({
+    timeout: 15_000,
+  })
+})
+
+test('shift double-click queues pending chips and Shift release commits the union', async ({
+  page,
+}) => {
+  await registerTwoAnchorFixture(page)
+  await page.setViewportSize({ width: 2100, height: 1000 })
+  await page.goto('/#/graph')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  const chipBar = page.getByRole('group', { name: 'Focused neighbourhoods' })
+  await page.keyboard.down('Shift')
+  // One retry from a fresh measure if the first pair straddles
+  // the selection pan under load and misses its node.
+  let queuedFirst = false
+  for (let attempt = 0; attempt < 2 && !queuedFirst; attempt += 1) {
+    const [point] = await memoryNodeClusters(page, 2)
+    if (!point) throw new Error('Expected two memory clusters')
+    await page.mouse.dblclick(point.x, point.y)
+    queuedFirst = await expect(chipBar.getByText(/pending focus/))
+      .toBeVisible({ timeout: 4_000 })
+      .then(() => true)
+      .catch(() => false)
+  }
+  expect(queuedFirst).toBe(true)
+  await expect(chipBar).toBeVisible({ timeout: 15_000 })
+  expect(page.url()).not.toContain('node=')
+  // The first click selected its node and pan-on-select centred
+  // it (pushing the other node offscreen), so re-frame to bring
+  // both back into view, then queue the still-unqueued node. One
+  // retry from a fresh re-frame if the pair straddles a pan.
+  let queuedSecond = false
+  for (let attempt = 0; attempt < 2 && !queuedSecond; attempt += 1) {
+    await page.getByRole('button', { name: 'Re-frame graph' }).click()
+    await settledCamera(page)
+    const queuedText = (await chipBar.textContent()) ?? ''
+    let secondPoint: { x: number; y: number } | undefined
+    for (const cluster of await memoryNodeClusters(page, 2)) {
+      const label = (await clusterLabel(page, cluster)).replace(/ · memory$/, '')
+      if (label !== '' && !queuedText.includes(label)) secondPoint = cluster
+    }
+    if (!secondPoint) throw new Error('Second node cluster not identified')
+    await page.mouse.dblclick(secondPoint.x, secondPoint.y)
+    queuedSecond = await expect
+      .poll(() => chipBar.getByText(/memory #\d+/).count(), { timeout: 4_000 })
+      .toBe(2)
+      .then(() => true)
+      .catch(() => false)
+  }
+  expect(queuedSecond).toBe(true)
+  await page.keyboard.up('Shift')
+  await expect.poll(() => page.url()).toContain('node=memory_101')
+  await expect.poll(() => page.url()).toContain('node=memory_201')
+  // Union: shared neighbour once, both centres and both-only nodes,
+  // and the cross-neighbourhood edge counted in the edge total.
+  await expect(page.getByRole('button', { name: /Shared neighbour memory/ })).toHaveCount(1, {
+    timeout: 15_000,
+  })
+  await expect(page.getByRole('button', { name: /Alpha only memory/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Bravo only memory/ })).toBeVisible()
+  await expect(page.getByText(/5 edges/)).toBeVisible()
+  await expect(chipBar.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(2)
+})
+
+test('Escape cancels a pending multi-focus queue with no commit', async ({ page }) => {
+  await registerTwoAnchorFixture(page)
+  await page.goto('/#/graph')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  const chipBar = page.getByRole('group', { name: 'Focused neighbourhoods' })
+  await page.keyboard.down('Shift')
+  let queuedFirst = false
+  for (let attempt = 0; attempt < 2 && !queuedFirst; attempt += 1) {
+    const [point] = await memoryNodeClusters(page, 2)
+    if (!point) throw new Error('Expected two memory clusters')
+    await page.mouse.dblclick(point.x, point.y)
+    queuedFirst = await expect(chipBar.getByText(/pending focus/))
+      .toBeVisible({ timeout: 4_000 })
+      .then(() => true)
+      .catch(() => false)
+  }
+  expect(queuedFirst).toBe(true)
+  await page.keyboard.press('Escape')
+  await page.keyboard.up('Shift')
+  await expect(chipBar).toHaveCount(0)
+  expect(page.url()).not.toContain('node=')
+  await expect(page.getByText('Double-click a node to focus its neighbourhood.')).toBeVisible()
+})
+
+test('two-anchor focus URL round-trips reload and history, chip removal drops one anchor', async ({
+  page,
+}) => {
+  await registerTwoAnchorFixture(page)
+  await page.goto('/#/graph?node=memory_101&node=memory_201')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  const chips = page.getByRole('group', { name: 'Focused neighbourhoods' })
+  await expect(chips.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(2, {
+    timeout: 15_000,
+  })
+  await expect(page.getByRole('button', { name: /Shared neighbour memory/ })).toHaveCount(1)
+  await page.reload()
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await expect(chips.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(2, {
+    timeout: 15_000,
+  })
+  await chips.getByRole('button', { name: /Remove memory #201 from focused set/ }).click()
+  await expect.poll(() => page.url()).not.toContain('node=memory_201')
+  await expect.poll(() => page.url()).toContain('node=memory_101')
+  await page.goBack()
+  await expect.poll(() => page.url()).toContain('node=memory_201')
+  await expect(chips.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(2)
+})
+
+test('single canvas click inside a focused view opens detail without refocusing', async ({
+  page,
+}) => {
+  await registerTwoAnchorFixture(page)
+  await page.goto('/#/graph?node=memory_101')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  // Identify the shared neighbour by hover tooltip when it
+  // answers; otherwise click clusters until its detail opens
+  // (each click re-centres on the picked node, so re-measure).
+  let target: { x: number; y: number } | undefined
+  for (const cluster of await memoryNodeClusters(page, 3)) {
+    const label = await clusterLabel(page, cluster)
+    if (label.startsWith('Shared neighbour memory')) target = cluster
+  }
+  if (target) {
+    await page.mouse.click(target.x, target.y)
+  } else {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const [firstCluster] = await memoryNodeClusters(page, 3)
+      if (!firstCluster) break
+      await page.mouse.click(firstCluster.x, firstCluster.y)
+      if (
+        await page
+          .getByRole('heading', { name: 'Shared neighbour memory' })
+          .isVisible()
+          .catch(() => false)
+      ) {
+        break
+      }
+      await page.waitForTimeout(500)
+    }
+  }
+  await expect(page.getByRole('heading', { name: 'Shared neighbour memory' })).toBeVisible({
+    timeout: 15_000,
+  })
+  expect(page.url()).toContain('node=memory_101')
+  expect(page.url()).toContain('browserId=102')
+  expect(page.url()).not.toContain('node=memory_102')
 })
 
 for (const loadMode of ['compact', 'sequential', 'parallel'] as const) {

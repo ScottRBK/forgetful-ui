@@ -6,14 +6,14 @@ import type {
   SubgraphEdge,
 } from '../../api/types'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
-import { CompressIcon, EclipseModeIcon, StackModeIcon } from '../../components/Icons'
+import { CompressIcon, EclipseModeIcon, StackModeIcon, XIcon } from '../../components/Icons'
 import type { ActivityStreamStatus } from '../../hooks/useActivityStream'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
 import { nodeNumber } from '../../lib/format'
 import { nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
 import type { GraphFocus, GraphLoadMode, GraphNodeBudget, GraphRoute } from '../../router'
-import { memoriesHref, plansHref, pushNavigate } from '../../router'
+import { memoriesHref, plansHref, primaryFocus, pushNavigate } from '../../router'
 import { PlanBoardSection } from '../plans/board'
 import {
   BoardBottomControls,
@@ -52,6 +52,7 @@ export function GraphCanvasPanel({
   depth,
   accessHighlightId = null,
   annotationsHidden = false,
+  onNodeDoubleClick,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -64,6 +65,7 @@ export function GraphCanvasPanel({
   depth?: number
   accessHighlightId?: string | null
   annotationsHidden?: boolean
+  onNodeDoubleClick?: (id: string, shiftKey: boolean) => void
 }) {
   return (
     <div
@@ -93,6 +95,7 @@ export function GraphCanvasPanel({
           depth={depth}
           accessHighlightId={accessHighlightId}
           hideAnnotations={annotationsHidden}
+          onNodeDoubleClick={onNodeDoubleClick}
         />
       </Suspense>
       {loading && (
@@ -665,6 +668,10 @@ export function GraphBoardSection({
   onShowBoardDetail,
   onNewTask,
   accessHighlightId = null,
+  focuses = [],
+  pendingFocuses = [],
+  onRemoveFocus,
+  onNodeDoubleClick,
   onLoadModeChange,
   onBatchSizeChange,
   focusDetailLabel,
@@ -720,6 +727,12 @@ export function GraphBoardSection({
   onShowBoardDetail?: () => void
   onNewTask?: () => void
   accessHighlightId?: string | null
+  /** The focused anchor set; `focus` is its primary (or gated) anchor. */
+  focuses?: GraphFocus[]
+  /** Shift-queued anchors awaiting the Shift release commit. */
+  pendingFocuses?: GraphFocus[]
+  onRemoveFocus?: (focus: GraphFocus) => void
+  onNodeDoubleClick?: (id: string, shiftKey: boolean) => void
   onLoadModeChange?: (mode: GraphLoadMode) => void
   onBatchSizeChange?: (batchSize: number) => void
   focusDetailLabel?: string | null
@@ -794,6 +807,7 @@ export function GraphBoardSection({
   const resolvedBoardMode = boardMode ?? route.boardMode
   const boardEclipsed =
     boardPlanId !== null && boardPlanId !== undefined && resolvedBoardMode !== 'stacked'
+  const primary = primaryFocus(route)
   return (
     <section aria-label="Graph canvas" className="relative flex min-h-0 flex-1 flex-col">
       <div className="relative min-h-0 flex-1">
@@ -811,6 +825,7 @@ export function GraphBoardSection({
               onShowFocusDetail={onShowFocusDetail}
               isFocused={isFocused}
               focus={focus}
+              focuses={focuses}
               fg={fg}
               route={route}
               gate={gate}
@@ -846,6 +861,7 @@ export function GraphBoardSection({
               loading={graphLoading}
               accessHighlightId={accessHighlightId}
               annotationsHidden={boardEclipsed}
+              onNodeDoubleClick={onNodeDoubleClick}
               depth={route.depth}
             />
           </div>
@@ -941,13 +957,53 @@ export function GraphBoardSection({
           selectedTaskId={
             effectiveNode?.type === 'task'
               ? nodeNumber(effectiveNode.id)
-              : route.focus?.type === 'task'
-                ? route.focus.id
+              : primary?.type === 'task'
+                ? primary.id
                 : null
           }
           onCloseBoard={onCloseBoard}
           onSelectTask={onStageSelectTask}
         />
+      )}
+      {(focuses.length > 0 || pendingFocuses.length > 0) && (
+        <fieldset className="pointer-events-none absolute left-1/2 top-14 z-20 m-0 flex max-w-[85%] -translate-x-1/2 flex-wrap justify-center gap-1.5 border-0 p-0">
+          <legend className="sr-only">Focused neighbourhoods</legend>
+          {focuses.map((anchor) => {
+            const anchorId = `${anchor.type}_${anchor.id}`
+            const label = nodeFocusLabel(anchor.type, anchor.id)
+            return (
+              <span
+                key={anchorId}
+                className="pointer-events-auto inline-flex items-center gap-1 rounded-full border border-line-dark bg-surface-raised py-0.5 pl-2.5 pr-1 text-[11px] font-medium whitespace-nowrap text-ink shadow-sm"
+              >
+                {label}
+                <button
+                  type="button"
+                  aria-label={`Remove ${label} from focused set`}
+                  title={`Remove ${label} from focused set`}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded-full text-muted-dark hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+                  onClick={() => onRemoveFocus?.(anchor)}
+                >
+                  <XIcon className="h-3 w-3" />
+                </button>
+              </span>
+            )
+          })}
+          {pendingFocuses.map((anchor) => {
+            const anchorId = `${anchor.type}_${anchor.id}`
+            const label = nodeFocusLabel(anchor.type, anchor.id)
+            return (
+              <span
+                key={`pending-${anchorId}`}
+                title="Pending — release Shift to focus together, Escape to cancel"
+                className="pointer-events-auto inline-flex items-center rounded-full border border-dashed border-line-dark bg-surface-raised/80 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap text-ink-soft shadow-sm"
+              >
+                {label}
+                <span className="sr-only">(pending focus)</span>
+              </span>
+            )
+          })}
+        </fieldset>
       )}
     </section>
   )

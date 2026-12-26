@@ -21,6 +21,7 @@ import type {
   SessionsRoute,
   SkillsRoute,
 } from '../../router'
+import { primaryFocus } from '../../router'
 import CodeScreen from '../CodeScreen'
 import DocumentsScreen from '../DocumentsScreen'
 import EntitiesScreen from '../EntitiesScreen'
@@ -374,7 +375,7 @@ export function BrowserPanel({
   writesAdvertised: boolean
   scopedProjectId: number | null
 }) {
-  const focus = route.focus
+  const focus = primaryFocus(route)
   const focusId = (type: GraphNodeType): number | null => (focus?.type === type ? focus.id : null)
   // The panel route is synthesised from graph parameters: the focused
   // record, the scoped project, the memory query context and the
@@ -383,7 +384,7 @@ export function BrowserPanel({
   // create forms, drafts) on every shell rerender.
   const routeKey = JSON.stringify([
     collection,
-    route.focus,
+    primaryFocus(route),
     route.page,
     route.projectId,
     route.sortBy,

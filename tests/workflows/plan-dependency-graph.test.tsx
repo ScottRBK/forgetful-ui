@@ -491,7 +491,7 @@ describe('Plans dependency workflow', () => {
     expect(parsed.kind).toBe('graph')
     if (parsed.kind === 'graph') {
       expect(parsed.planView).toBe('deps')
-      expect(parsed.focus).toEqual({ type: 'task', id: 66 })
+      expect(parsed.focuses).toEqual([{ type: 'task', id: 66 }])
       expect(parsed.browserId).toBe(66)
     }
   })

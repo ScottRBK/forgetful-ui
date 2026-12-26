@@ -71,7 +71,7 @@ const focusedCache = new Map<string, SubgraphResponse>()
  *   their type or obsolete flag), so the neighbourhood stays
  *   readable. Isolated nodes — notably projects the overview
  *   always carries — drop unless they neighbour a kept memory.
- *   A focussed centre (`keepId`) always passes.
+ *   Focussed centres always pass.
  *
  * When no memory in the response carries an `is_obsolete` flag at
  * all, the server was asked for obsolete-only (wire value
@@ -84,13 +84,14 @@ export function graphObsoleteVisibleNodes(
   route: GraphRoute,
   nodes: GraphNodeRecord[],
   edges: readonly SubgraphEdge[],
-  keepId: string | null = null,
+  keepIds: readonly string[] = [],
 ): GraphNodeRecord[] {
+  const keepIdSet = new Set(keepIds)
   const mode = route.graphObsolete
   if (mode === 'all') return nodes
   if (mode === null) {
     return nodes.filter(
-      (node) => node.id === keepId || node.type !== 'memory' || node.data.is_obsolete !== true,
+      (node) => keepIdSet.has(node.id) || node.type !== 'memory' || node.data.is_obsolete !== true,
     )
   }
   const memories = nodes.filter((node) => node.type === 'memory')
@@ -104,7 +105,7 @@ export function graphObsoleteVisibleNodes(
     if (keptMemoryIds.has(edge.target)) neighbourIds.add(edge.source)
   }
   return nodes.filter(
-    (node) => node.id === keepId || keptMemoryIds.has(node.id) || neighbourIds.has(node.id),
+    (node) => keepIdSet.has(node.id) || keptMemoryIds.has(node.id) || neighbourIds.has(node.id),
   )
 }
 
@@ -442,19 +443,64 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
   }
 }
 
-export function useFocusedGraph(route: GraphRoute, focus: GraphFocus, enabled = true) {
+/**
+ * Client-side union of per-anchor subgraph responses for a focused
+ * set: nodes deduped by id (first response wins), edges deduped by
+ * id. Edges whose endpoints are both in the union stay visible
+ * (including links between different neighbourhoods); dangling
+ * edges are kept in the data so the existing endpoint filter can
+ * still count and report them as hidden. No server change: the
+ * focused set is fetched as one depth-N subgraph per anchor.
+ */
+export function unionFocusSubgraphs(responses: SubgraphResponse[]): SubgraphResponse {
+  const nodes: SubgraphResponse['nodes'] = []
+  const seenNodes = new Set<string>()
+  for (const response of responses) {
+    for (const node of response.nodes) {
+      if (seenNodes.has(node.id)) continue
+      seenNodes.add(node.id)
+      nodes.push(node)
+    }
+  }
+  const edges: SubgraphResponse['edges'] = []
+  const seenEdges = new Set<string>()
+  for (const response of responses) {
+    for (const edge of response.edges) {
+      if (seenEdges.has(edge.id)) continue
+      seenEdges.add(edge.id)
+      edges.push(edge)
+    }
+  }
+  const first = responses[0]
+  return {
+    nodes,
+    edges,
+    meta: {
+      center_node_id: first?.meta.center_node_id ?? '',
+      depth: first?.meta.depth ?? 1,
+      node_types: [...new Set(responses.flatMap((response) => response.meta.node_types))],
+      max_nodes: responses.reduce((sum, response) => sum + response.meta.max_nodes, 0),
+      edge_count: edges.length,
+      truncated: responses.some((response) => response.meta.truncated),
+    },
+  }
+}
+
+export function useFocusedGraph(route: GraphRoute, focuses: GraphFocus[], enabled = true) {
   const [graphState, setGraphState] = useState<GraphState>({ status: 'loading' })
   const [refreshToken, setRefreshToken] = useState(0)
-  const centerId = `${focus.type}_${focus.id}`
+  const anchorIds = focuses.map((anchor) => `${anchor.type}_${anchor.id}`)
+  const centerId = anchorIds[0] ?? ''
 
-  // A different centre is a different neighbourhood. Keeping the old selection
-  // because the new centre happens to contain that node shows one record under
-  // another record's heading; depth changes and refreshes keep the selection
-  // because they do not change the centre.
-  const focusedKey = `${centerId}|${route.depth}|${route.budget ?? 'all'}|${route.graphObsolete ?? ''}`
+  // A different anchor set is a different union neighbourhood.
+  // Keeping the old selection because the new set happens to
+  // contain that node shows one record under another record's
+  // heading; depth changes and refreshes keep the selection
+  // because they do not change the set.
+  const focusedKey = `${anchorIds.join(',')}|${route.depth}|${route.budget ?? 'all'}|${route.graphObsolete ?? ''}`
   // biome-ignore lint/correctness/useExhaustiveDependencies: refreshToken triggers a reload
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || focuses.length === 0) return
     const cachedFocused = focusedCache.get(focusedKey)
     if (cachedFocused !== undefined && refreshToken === 0) {
       setGraphState({ status: 'ready', data: cachedFocused })
@@ -463,63 +509,89 @@ export function useFocusedGraph(route: GraphRoute, focus: GraphFocus, enabled = 
     const controller = new AbortController()
     let active = true
     setGraphState({ status: 'loading' })
-    getSubgraph(
-      {
-        nodeId: centerId,
-        depth: route.depth,
-        maxNodes: maxNodesForBudget(route.budget, UNLIMITED_MAX_NODES),
-        obsolete: route.graphObsolete,
-      },
-      controller.signal,
-    )
-      .then((data) => {
-        if (!active || controller.signal.aborted) return
-        cacheSet(focusedCache, focusedKey, data)
-        if (!Array.isArray(data.nodes) || !Array.isArray(data.edges)) {
-          setGraphState({ status: 'error', message: 'The graph response was not valid.' })
-          return
-        }
-        if (!data.nodes.some((node) => node.id === centerId)) {
+    const maxNodes = maxNodesForBudget(route.budget, UNLIMITED_MAX_NODES)
+    void (async () => {
+      // One depth-N subgraph per anchor, fetched together; a 404
+      // (or an answer without its anchor) drops only that anchor,
+      // and the set is missing only when every anchor is.
+      const results = await Promise.all(
+        focuses.map(async (anchor) => {
+          const anchorId = `${anchor.type}_${anchor.id}`
+          try {
+            const data = await getSubgraph(
+              { nodeId: anchorId, depth: route.depth, maxNodes, obsolete: route.graphObsolete },
+              controller.signal,
+            )
+            if (!Array.isArray(data.nodes) || !Array.isArray(data.edges)) {
+              throw new Error('The graph response was not valid.')
+            }
+            return data.nodes.some((node) => node.id === anchorId)
+              ? { data, absentReason: null }
+              : { data: null, absentReason: 'no-centre' as const }
+          } catch (error) {
+            if (isAbortError(error) || controller.signal.aborted) throw error
+            if (error instanceof ApiError && error.status === 404) {
+              return { data: null, absentReason: '404' as const }
+            }
+            throw error
+          }
+        }),
+      )
+      if (!active || controller.signal.aborted) return
+      const present = results.flatMap((result) => (result.data === null ? [] : [result.data]))
+      if (present.length === 0) {
+        // A lone anchor whose 200 response omitted it is a malformed
+        // answer, surfaced as an error (the pre-multi behaviour). A
+        // 404, or every anchor absent in a set, is simply missing.
+        const only = results[0]
+        const onlyAnchor = focuses[0]
+        if (
+          focuses.length === 1 &&
+          only !== undefined &&
+          onlyAnchor !== undefined &&
+          only.absentReason === 'no-centre'
+        ) {
           setGraphState({
             status: 'error',
-            message: `The response did not include ${nodeFocusLabel(focus.type, focus.id)}.`,
+            message: `The response did not include ${nodeFocusLabel(onlyAnchor.type, onlyAnchor.id)}.`,
           })
           return
         }
-        setGraphState({ status: 'ready', data })
-      })
-      .catch((error: unknown) => {
-        if (!active || controller.signal.aborted || isAbortError(error)) return
-        if (error instanceof ApiError && error.status === 404) {
-          setGraphState({ status: 'missing' })
-          return
-        }
-        setGraphState({ status: 'error', message: errorMessage(error) })
-      })
+        setGraphState({ status: 'missing' })
+        return
+      }
+      const data = unionFocusSubgraphs(present)
+      cacheSet(focusedCache, focusedKey, data)
+      setGraphState({ status: 'ready', data })
+    })().catch((error: unknown) => {
+      if (!active || controller.signal.aborted || isAbortError(error)) return
+      setGraphState({ status: 'error', message: errorMessage(error) })
+    })
     return () => {
       active = false
       controller.abort()
     }
-  }, [centerId, route.depth, refreshToken, route.budget, enabled, focusedKey])
+  }, [focusedKey, route.depth, refreshToken, route.budget, enabled])
 
-  // The last ready neighbourhood for this centre, kept on screen
-  // while a refresh runs: dropping to an empty graph mid-refresh
-  // would unmount the detail surface (and any editor in it) under
-  // the user's edit. The loading status still reports honestly.
-  const retainedRef = useRef<{ centerId: string; data: SubgraphResponse } | null>(null)
+  // The last ready union for this anchor set, kept on screen while
+  // a refresh runs: dropping to an empty graph mid-refresh would
+  // unmount the detail surface (and any editor in it) under the
+  // user's edit. The loading status still reports honestly.
+  const retainedRef = useRef<{ key: string; data: SubgraphResponse } | null>(null)
   useEffect(() => {
-    if (graphState.status === 'ready') retainedRef.current = { centerId, data: graphState.data }
-  }, [graphState, centerId])
+    if (graphState.status === 'ready')
+      retainedRef.current = { key: focusedKey, data: graphState.data }
+  }, [graphState, focusedKey])
   const effectiveData =
     graphState.status === 'ready'
       ? graphState.data
-      : retainedRef.current?.centerId === centerId
+      : retainedRef.current?.key === focusedKey
         ? retainedRef.current.data
         : null
   const nodes =
     effectiveData === null
       ? []
-      : graphObsoleteVisibleNodes(route, effectiveData.nodes, effectiveData.edges, centerId)
+      : graphObsoleteVisibleNodes(route, effectiveData.nodes, effectiveData.edges, anchorIds)
   const refreshGraphData = useCallback(() => {
     clearIdTitleCache()
     focusedCache.clear()

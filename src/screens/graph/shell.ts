@@ -17,9 +17,11 @@ import { featureState } from '../../hooks/useCapabilities'
 import { asNumber, nodeNumber } from '../../lib/format'
 import { nodeTypeLabel, parseGraphNodeId } from '../../lib/graphStyle'
 import {
+  type GraphFocus,
   type GraphRoute,
   graphRouteHref,
   navigate,
+  primaryFocus,
   pushNavigate,
   replaceNavigate,
 } from '../../router'
@@ -90,10 +92,11 @@ export function useBrowserSelect({
       // Hopping between focused projects: a different project than
       // the current focus changes the neighbourhood (focus), it is
       // not an out-of-scope pick.
+      const routePrimary = primaryFocus(route)
       if (
         type === 'project' &&
-        route.focus?.type === 'project' &&
-        route.focus.id !== id &&
+        routePrimary?.type === 'project' &&
+        routePrimary.id !== id &&
         !merge.mergedNodes.some((node) => node.id === nodeId)
       ) {
         pushNavigate(graphRouteHref(route, { focus: { type: 'project', id }, depth: 1 }))
@@ -220,13 +223,13 @@ export function selectedPlanTaskFor(
   route: GraphRoute,
   effectiveNode: GraphNodeRecord | null,
 ): { planId: number | null; taskId: number | null } {
+  const primary = primaryFocus(route)
   return {
     planId:
       effectiveNode?.type === 'plan'
         ? (nodeNumber(effectiveNode.id) ?? null)
         : effectiveNode?.type === 'task'
-          ? (asNumber(effectiveNode.data.plan_id) ??
-            (route.focus?.type === 'plan' ? route.focus.id : null))
+          ? (asNumber(effectiveNode.data.plan_id) ?? (primary?.type === 'plan' ? primary.id : null))
           : null,
     taskId: effectiveNode?.type === 'task' ? nodeNumber(effectiveNode.id) : null,
   }
@@ -339,7 +342,7 @@ export function resolveUrlDetail(
     // The plans collection holds both plans and tasks, so a bare id
     // is ambiguous on its own: the focussed node disambiguates,
     // then the current view, then the legacy plan-anchor default.
-    const focus = route.focus
+    const focus = primaryFocus(route)
     // Back-to-plan writes browserId=<plan> over a task focus; the
     // in-session context names that intent explicitly.
     if (
@@ -470,7 +473,7 @@ export function useBareBrowserIdProbe(
       ),
     [capabilities],
   )
-  const active = route.browser === null && route.focus === null && route.browserId !== null
+  const active = route.browser === null && primaryFocus(route) === null && route.browserId !== null
   const id = route.browserId
   const cacheKey = active && id !== null ? `${id}:${enabledTypes.join(',')}` : null
   const [state, setState] = useState<{ key: string; hits: BareIdHit[] } | null>(null)
@@ -563,7 +566,6 @@ export function useUrlDetailSelection({
       route.browserIdRaw,
       route.browserId,
       route.browser,
-      route.focus,
       mergedNodes,
       planContextTask,
       capabilitiesReady,
@@ -572,6 +574,7 @@ export function useUrlDetailSelection({
     ],
   )
   const prevNodeIdRef = useRef<string | null>(null)
+  const primary = primaryFocus(route)
   useEffect(() => {
     if (resolved.nodeId !== null) {
       setSelectedNodeId(resolved.nodeId)
@@ -583,9 +586,9 @@ export function useUrlDetailSelection({
       clearSelection()
       // A focussed record keeps its detail; the browser returns
       // only when nothing focussed is showing.
-      if (route.browser !== null && route.focus === null) setLeftView('browser')
+      if (route.browser !== null && primary === null) setLeftView('browser')
     }
-  }, [resolved.nodeId, route.browser, route.focus, setSelectedNodeId, clearSelection, setLeftView])
+  }, [resolved.nodeId, route.browser, primary, setSelectedNodeId, clearSelection, setLeftView])
   // A unique bare-id hit rewrites the address to its canonical
   // collection (replace, so the untyped form leaves no history
   // entry of its own).
@@ -662,7 +665,7 @@ export function useGraphEscapeStack({
         leftView === 'detail' && detailVisible
           ? escapeNode?.type === 'task'
             ? (asNumber(escapeNode.data.plan_id) ?? planContextTask?.planId ?? route.planAnchorId)
-            : escapeNode === null && route.focus?.type === 'task'
+            : escapeNode === null && primaryFocus(route)?.type === 'task'
               ? (planContextTask?.planId ?? route.planAnchorId)
               : null
           : null
@@ -706,8 +709,8 @@ export function useGraphEscapeStack({
               escapePlanId,
               escapeNode?.type === 'task'
                 ? (nodeNumber(escapeNode.id) ?? undefined)
-                : route.focus?.type === 'task'
-                  ? route.focus.id
+                : primaryFocus(route)?.type === 'task'
+                  ? (primaryFocus(route)?.id ?? undefined)
                   : undefined,
             )
           } else {
@@ -770,6 +773,10 @@ export function useGraphEscapeStack({
  * A sessions deep link opens the session detail, and losing it
  * (delete/close) restores the sessions browser.
  */
+function focusKeyOf(candidate: GraphFocus | null): string | null {
+  return candidate === null ? null : `${candidate.type}_${candidate.id}`
+}
+
 export function useLeftSurface(
   route: GraphRoute,
   capabilities: CapabilityState,
@@ -779,13 +786,13 @@ export function useLeftSurface(
     browserCollectionFromParam(route.browser),
   )
   const [leftView, setLeftView] = useState<'browser' | 'detail'>(() =>
-    route.focus !== null ? 'detail' : 'browser',
+    primaryFocus(route) !== null ? 'detail' : 'browser',
   )
   // Sessions resolve only when addressed as sessions: a bare
   // browserId with no browser is never inferred to be a session.
   const sessionInspectorActive =
     route.browserId !== null &&
-    route.focus === null &&
+    primaryFocus(route) === null &&
     route.browser === 'sessions' &&
     featureState(capabilities, 'sessions') === 'enabled'
   const prevBrowserRef = useRef(route.browser)
@@ -816,17 +823,16 @@ export function useLeftSurface(
   // Navigating to a focused record (deep link, focus link, history)
   // swaps the surface to its detail; returning to overview does not
   // (selection persists there by design).
-  const prevFocusKeyRef = useRef(
-    route.focus === null ? null : `${route.focus.type}_${route.focus.id}`,
-  )
+  const primary = primaryFocus(route)
+  const prevFocusKeyRef = useRef(focusKeyOf(primary))
   useEffect(() => {
-    const key = route.focus === null ? null : `${route.focus.type}_${route.focus.id}`
+    const key = focusKeyOf(primary)
     if (key !== null && key !== prevFocusKeyRef.current) {
       setLeftView('detail')
       setLayout((current) => (current.leftOpen ? current : { ...current, leftOpen: true }))
     }
     prevFocusKeyRef.current = key
-  }, [route.focus, setLayout])
+  }, [primary, setLayout])
   const prevSessionActiveRef = useRef(sessionInspectorActive)
   useEffect(() => {
     const wasActive = prevSessionActiveRef.current

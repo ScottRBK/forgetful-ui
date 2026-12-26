@@ -50,6 +50,14 @@ interface GraphCanvasProps {
   selectedId: string | null
   centerId: string | null
   onSelect: (id: string) => void
+  /**
+   * Second click on the same node within 400ms, with the shift
+   * state of that click. Single clicks still route to onSelect:
+   * the first click of a double-click opens detail, the second
+   * commits (or queues, with Shift) the focus gesture instead of
+   * toggling the detail off.
+   */
+  onNodeDoubleClick?: (id: string, shiftKey: boolean) => void
   theme?: 'light' | 'dark'
   /** Edges skipped because an endpoint is outside the current node set. */
   onSkippedEdges?: (count: number) => void
@@ -157,6 +165,7 @@ export default function GraphCanvas({
   selectedId,
   centerId,
   onSelect,
+  onNodeDoubleClick,
   onSkippedEdges,
   theme = 'dark',
   loading = false,
@@ -195,6 +204,7 @@ export default function GraphCanvas({
   const cameraSnapshot = useRef<{ k: number; cx: number; cy: number } | null>(null)
   const prevSelectedRef = useRef<string | null>(null)
   const lastDragEndAtRef = useRef(0)
+  const lastNodeClickRef = useRef<{ id: string; time: number } | null>(null)
   const userInteractedRef = useRef(false)
   const prevSyncDepthRef = useRef<number | null>(null)
   // A depth change arms this instead of reframing immediately: the
@@ -1037,8 +1047,20 @@ export default function GraphCanvas({
             draggedIdsRef.current.add(String(node.id))
             lastDragEndAtRef.current = Date.now()
           }}
-          onNodeClick={(node) => {
-            if (typeof node.id === 'string') onSelect(node.id)
+          onNodeClick={(node, event) => {
+            if (typeof node.id !== 'string') return
+            const now = Date.now()
+            const last = lastNodeClickRef.current
+            lastNodeClickRef.current = { id: node.id, time: now }
+            const isDoubleClick =
+              now - lastDragEndAtRef.current >= 500 &&
+              (event.detail >= 2 ||
+                (last !== null && last.id === node.id && now - last.time <= 400))
+            if (isDoubleClick) {
+              onNodeDoubleClick?.(node.id, event.shiftKey)
+              return
+            }
+            onSelect(node.id)
           }}
           onZoom={(transform) => {
             zoomRef.current = transform.k

@@ -2,7 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it } from 'vitest'
 import App from '../../src/App'
-import { graphHref } from '../../src/router'
+import { graphHref, graphRouteHref, parseRoute } from '../../src/router'
 import { installFetchStub, jsonResponse, type RouteStub } from '../helpers/fetchStub'
 import { memory, project } from '../helpers/synthetic'
 
@@ -513,6 +513,58 @@ describe('load-mode switching during an active load', () => {
     await new Promise((resolve) => setTimeout(resolve, 600))
     expect(screen.queryByRole('button', { name: /Compact late memory/ })).toBeNull()
     expect(screen.getByLabelText('Load mode')).toHaveValue('sequential')
+  })
+})
+
+describe('multi-anchor focus in the address', () => {
+  it('parses repeated node parameters into a focus set', () => {
+    const route = parseRoute('#/graph?node=memory_101&node=project_7&depth=2')
+    expect(route.kind).toBe('graph')
+    if (route.kind !== 'graph') throw new Error('expected a graph route')
+    expect(route.focuses).toEqual([
+      { type: 'memory', id: 101 },
+      { type: 'project', id: 7 },
+    ])
+    expect(route.depth).toBe(2)
+  })
+
+  it('keeps single-node and legacy memory addresses working, deduped', () => {
+    const single = parseRoute('#/graph?node=memory_101')
+    if (single.kind !== 'graph') throw new Error('expected a graph route')
+    expect(single.focuses).toEqual([{ type: 'memory', id: 101 }])
+    const legacy = parseRoute('#/graph?memory=9')
+    if (legacy.kind !== 'graph') throw new Error('expected a graph route')
+    expect(legacy.focuses).toEqual([{ type: 'memory', id: 9 }])
+    const dupe = parseRoute('#/graph?node=memory_101&node=memory_101&node=bad')
+    if (dupe.kind !== 'graph') throw new Error('expected a graph route')
+    expect(dupe.focuses).toEqual([{ type: 'memory', id: 101 }])
+    const overview = parseRoute('#/graph')
+    if (overview.kind !== 'graph') throw new Error('expected a graph route')
+    expect(overview.focuses).toEqual([])
+  })
+
+  it('serialises a focus set as repeated node parameters and round-trips', () => {
+    const href = graphHref({
+      focuses: [
+        { type: 'memory', id: 101 },
+        { type: 'project', id: 7 },
+      ],
+      depth: 2,
+    })
+    expect(href).toContain('node=memory_101')
+    expect(href).toContain('node=project_7')
+    const roundTripped = parseRoute(href)
+    if (roundTripped.kind !== 'graph') throw new Error('expected a graph route')
+    expect(roundTripped.focuses).toEqual([
+      { type: 'memory', id: 101 },
+      { type: 'project', id: 7 },
+    ])
+    expect(roundTripped.depth).toBe(2)
+    // Clearing the set drops every node parameter.
+    const overview = parseRoute('#/graph?node=memory_101&node=project_7')
+    if (overview.kind !== 'graph') throw new Error('expected a graph route')
+    const cleared = graphRouteHref(overview, { focuses: [] })
+    expect(cleared).not.toContain('node=')
   })
 })
 

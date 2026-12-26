@@ -555,7 +555,7 @@ describe('collapsible navigation and the graph landing flag', () => {
   it('parses a legacy landing link to the graph without changing the bare-route parse', () => {
     const flagged = parseRoute('#/?landing=graph')
     expect(flagged.kind).toBe('graph')
-    if (flagged.kind === 'graph') expect(flagged.focus).toBeNull()
+    if (flagged.kind === 'graph') expect(flagged.focuses).toEqual([])
     // A bare address parses straight to the graph now (no memories kind).
     expect(parseRoute('#/').kind).toBe('graph')
     expect(parseRoute('').kind).toBe('graph')
