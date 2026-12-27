@@ -683,7 +683,11 @@ export function useGraphEscapeStack({
       if (boardPlanId !== null) open.push('board')
       if (leftView === 'browser' && layout.leftOpen && browseCollection !== '') open.push('browser')
       if (layout.inViewOpen) open.push('inView')
-      if (route.focus !== null && route.browserIdRaw === null && onClearFocus !== undefined) {
+      if (
+        primaryFocus(route) !== null &&
+        route.browserIdRaw === null &&
+        onClearFocus !== undefined
+      ) {
         open.push('focus')
       }
       if (open.length === 0) return

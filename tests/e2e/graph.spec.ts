@@ -5970,15 +5970,19 @@ async function clusterLabel(page: Page, point: { x: number; y: number }): Promis
   })
 }
 
-test('double-click focuses one neighbourhood with a removable chip', async ({ page }) => {
+test('shift-click focuses one neighbourhood with a removable chip', async ({ page }) => {
   await registerTwoAnchorFixture(page)
   await page.goto('/#/graph')
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
   await awaitEngineStopped(page)
-  await expect(page.getByText('Double-click a node to focus its neighbourhood.')).toBeVisible()
+  await expect(
+    page.getByText('Shift-click a node to focus its neighbourhood. Ctrl-click to queue several.'),
+  ).toBeVisible()
   const [first] = await memoryNodeClusters(page, 2)
   if (!first) throw new Error('Expected two memory clusters')
-  await page.mouse.dblclick(first.x, first.y)
+  await page.keyboard.down('Shift')
+  await page.mouse.click(first.x, first.y)
+  await page.keyboard.up('Shift')
   const focused = await expect
     .poll(() => page.url(), { timeout: 4_000 })
     .toContain('node=memory_')
@@ -5989,38 +5993,42 @@ test('double-click focuses one neighbourhood with a removable chip', async ({ pa
     // first pair can straddle a selection pan and miss its node.
     const [retry] = await memoryNodeClusters(page, 2)
     if (!retry) throw new Error('Expected two memory clusters on retry')
-    await page.mouse.dblclick(retry.x, retry.y)
+    await page.keyboard.down('Shift')
+    await page.mouse.click(retry.x, retry.y)
+    await page.keyboard.up('Shift')
     await expect.poll(() => page.url()).toContain('node=memory_')
   }
   const chips = page.getByRole('group', { name: 'Focused neighbourhoods' })
   await expect(chips).toBeVisible()
   await expect(chips.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(1)
   // The focus hint stands down while the chip bar is showing.
-  await expect(page.getByText('Double-click a node to focus its neighbourhood.')).toHaveCount(0)
+  await expect(
+    page.getByText('Shift-click a node to focus its neighbourhood. Ctrl-click to queue several.'),
+  ).toHaveCount(0)
   await chips.getByRole('button', { name: /Remove .* from focused set/ }).click()
   await expect.poll(() => page.url()).not.toContain('node=')
-  await expect(page.getByText('Double-click a node to focus its neighbourhood.')).toBeVisible({
+  await expect(
+    page.getByText('Shift-click a node to focus its neighbourhood. Ctrl-click to queue several.'),
+  ).toBeVisible({
     timeout: 15_000,
   })
 })
 
-test('shift double-click queues pending chips and Shift release commits the union', async ({
-  page,
-}) => {
+test('ctrl-click queues pending chips and Ctrl release commits the union', async ({ page }) => {
   await registerTwoAnchorFixture(page)
   await page.setViewportSize({ width: 2100, height: 1000 })
   await page.goto('/#/graph')
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
   await awaitEngineStopped(page)
   const chipBar = page.getByRole('group', { name: 'Focused neighbourhoods' })
-  await page.keyboard.down('Shift')
+  await page.keyboard.down('Control')
   // One retry from a fresh measure if the first pair straddles
   // the selection pan under load and misses its node.
   let queuedFirst = false
   for (let attempt = 0; attempt < 2 && !queuedFirst; attempt += 1) {
     const [point] = await memoryNodeClusters(page, 2)
     if (!point) throw new Error('Expected two memory clusters')
-    await page.mouse.dblclick(point.x, point.y)
+    await page.mouse.click(point.x, point.y)
     queuedFirst = await expect(chipBar.getByText(/pending focus/))
       .toBeVisible({ timeout: 4_000 })
       .then(() => true)
@@ -6029,10 +6037,9 @@ test('shift double-click queues pending chips and Shift release commits the unio
   expect(queuedFirst).toBe(true)
   await expect(chipBar).toBeVisible({ timeout: 15_000 })
   expect(page.url()).not.toContain('node=')
-  // The first click selected its node and pan-on-select centred
-  // it (pushing the other node offscreen), so re-frame to bring
-  // both back into view, then queue the still-unqueued node. One
-  // retry from a fresh re-frame if the pair straddles a pan.
+  // Re-frame to bring both nodes into view, then queue the
+  // still-unqueued node. One retry from a fresh re-frame if the
+  // click straddles a pan.
   let queuedSecond = false
   for (let attempt = 0; attempt < 2 && !queuedSecond; attempt += 1) {
     await page.getByRole('button', { name: 'Re-frame graph' }).click()
@@ -6044,7 +6051,7 @@ test('shift double-click queues pending chips and Shift release commits the unio
       if (label !== '' && !queuedText.includes(label)) secondPoint = cluster
     }
     if (!secondPoint) throw new Error('Second node cluster not identified')
-    await page.mouse.dblclick(secondPoint.x, secondPoint.y)
+    await page.mouse.click(secondPoint.x, secondPoint.y)
     queuedSecond = await expect
       .poll(() => chipBar.getByText(/memory #\d+/).count(), { timeout: 4_000 })
       .toBe(2)
@@ -6052,7 +6059,7 @@ test('shift double-click queues pending chips and Shift release commits the unio
       .catch(() => false)
   }
   expect(queuedSecond).toBe(true)
-  await page.keyboard.up('Shift')
+  await page.keyboard.up('Control')
   await expect.poll(() => page.url()).toContain('node=memory_101')
   await expect.poll(() => page.url()).toContain('node=memory_201')
   // Union: shared neighbour once, both centres and both-only nodes,
@@ -6072,12 +6079,12 @@ test('Escape cancels a pending multi-focus queue with no commit', async ({ page 
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
   await awaitEngineStopped(page)
   const chipBar = page.getByRole('group', { name: 'Focused neighbourhoods' })
-  await page.keyboard.down('Shift')
+  await page.keyboard.down('Control')
   let queuedFirst = false
   for (let attempt = 0; attempt < 2 && !queuedFirst; attempt += 1) {
     const [point] = await memoryNodeClusters(page, 2)
     if (!point) throw new Error('Expected two memory clusters')
-    await page.mouse.dblclick(point.x, point.y)
+    await page.mouse.click(point.x, point.y)
     queuedFirst = await expect(chipBar.getByText(/pending focus/))
       .toBeVisible({ timeout: 4_000 })
       .then(() => true)
@@ -6085,10 +6092,12 @@ test('Escape cancels a pending multi-focus queue with no commit', async ({ page 
   }
   expect(queuedFirst).toBe(true)
   await page.keyboard.press('Escape')
-  await page.keyboard.up('Shift')
+  await page.keyboard.up('Control')
   await expect(chipBar).toHaveCount(0)
   expect(page.url()).not.toContain('node=')
-  await expect(page.getByText('Double-click a node to focus its neighbourhood.')).toBeVisible()
+  await expect(
+    page.getByText('Shift-click a node to focus its neighbourhood. Ctrl-click to queue several.'),
+  ).toBeVisible()
 })
 
 test('two-anchor focus URL round-trips reload and history, chip removal drops one anchor', async ({

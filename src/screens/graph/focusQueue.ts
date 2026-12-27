@@ -4,16 +4,16 @@ import type { GraphFocus } from '../../router'
  * The multi-focus queueing state machine, pure so the gesture rules
  * are testable without a canvas:
  *
- * - Plain (no-shift) double-click: commit that single focus at once,
- *   replacing any focused set and clearing any pending queue.
- * - Shift double-click: queue the node as a pending focus (deduped,
- *   in arrival order) and commit nothing yet.
- * - Shift released: commit the whole queued set together.
+ * - Shift+click (the focus gesture): commit that single focus at
+ *   once, replacing any focused set and clearing any pending queue.
+ * - Ctrl+click (the queue gesture): queue the node as a pending
+ *   focus (deduped, in arrival order) and commit nothing yet.
+ * - Ctrl released: commit the whole queued set together.
  * - Escape while queueing: cancel the queue with no commit.
  *
- * Single clicks never reach this machine: they open detail (see
- * GraphCanvas, which pairs clicks into double-clicks and only then
- * calls in here with the shift state of the second click).
+ * Plain single clicks never reach this machine: they open detail
+ * (see GraphCanvas, which routes Shift/Ctrl clicks here and plain
+ * clicks to selection).
  */
 export interface FocusQueueAction {
   pending: GraphFocus[]
@@ -25,12 +25,14 @@ function sameFocus(a: GraphFocus, b: GraphFocus): boolean {
   return a.type === b.type && a.id === b.id
 }
 
-export function applyFocusDoubleClick(
+export type FocusGesture = 'focus' | 'queue'
+
+export function applyFocusGesture(
   pending: readonly GraphFocus[],
   focus: GraphFocus,
-  shiftKey: boolean,
+  gesture: FocusGesture,
 ): FocusQueueAction {
-  if (!shiftKey) {
+  if (gesture === 'focus') {
     return { pending: [], commit: [focus] }
   }
   if (pending.some((queued) => sameFocus(queued, focus))) {

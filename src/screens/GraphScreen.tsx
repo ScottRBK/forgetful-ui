@@ -16,7 +16,12 @@ import {
   RightColumn,
 } from './graph/columns'
 import { useFocusedGraph, useOverviewGraph } from './graph/data'
-import { applyFocusDoubleClick, cancelPendingFocus, commitPendingFocus } from './graph/focusQueue'
+import {
+  applyFocusGesture,
+  cancelPendingFocus,
+  commitPendingFocus,
+  type FocusGesture,
+} from './graph/focusQueue'
 import {
   ActivityStreamProvider,
   accessHighlightNodeId,
@@ -86,9 +91,9 @@ function GraphShellOverview({
   // Registered before useGraphEscapeStack below: its window-capture
   // Escape listener must see a queueing Escape first to cancel the
   // queue instead of the stack stepping a panel.
-  // Multi-focus queueing: shift+double-clicks queue pending chips
-  // without committing; releasing Shift commits the whole set and
-  // Escape cancels it. A plain double-click commits immediately.
+  // Multi-focus queueing: Ctrl+clicks queue pending chips without
+  // committing; releasing Ctrl commits the whole set and Escape
+  // cancels it. A Shift+click commits its single focus at once.
   const [pendingFocuses, setPendingFocuses] = useState<GraphFocus[]>([])
   const pendingFocusesRef = useRef(pendingFocuses)
   pendingFocusesRef.current = pendingFocuses
@@ -98,11 +103,11 @@ function GraphShellOverview({
     },
     [route],
   )
-  const handleNodeDoubleClick = useCallback(
-    (id: string, shiftKey: boolean) => {
+  const handleNodeFocusGesture = useCallback(
+    (id: string, gesture: FocusGesture) => {
       const parsed = parseGraphNodeId(id)
       if (parsed === null) return
-      const result = applyFocusDoubleClick(pendingFocusesRef.current, parsed, shiftKey)
+      const result = applyFocusGesture(pendingFocusesRef.current, parsed, gesture)
       setPendingFocuses(result.pending)
       if (result.commit !== null) commitFocusSet(result.commit)
     },
@@ -110,7 +115,7 @@ function GraphShellOverview({
   )
   useEffect(() => {
     const onKeyUp = (event: KeyboardEvent) => {
-      if (event.key !== 'Shift') return
+      if (event.key !== 'Control') return
       const result = commitPendingFocus(pendingFocusesRef.current)
       if (result.commit !== null) {
         setPendingFocuses(result.pending)
@@ -463,7 +468,8 @@ function GraphShellOverview({
     surfaceTouchSeqRef.current += 1
     surfaceTouchedRef.current[key] = surfaceTouchSeqRef.current
   }, [])
-  const focusKey = route.focus !== null ? `${route.focus.type}_${route.focus.id}` : null
+  const primaryFocusNow = primaryFocus(route)
+  const focusKey = primaryFocusNow !== null ? `${primaryFocusNow.type}_${primaryFocusNow.id}` : null
   useEffect(() => {
     if (focusKey !== null) touchSurface('focus')
   }, [focusKey, touchSurface])
@@ -750,8 +756,8 @@ function GraphShellOverview({
       if (alreadyShowing) {
         pushNavigate(graphRouteHref(route, { browserId: null, browserIdRaw: null }))
       } else {
-        // Single-click opens detail only, in every view: focusing
-        // is the double-click gesture (see handleNodeDoubleClick).
+        // Plain click opens detail only, in every view: focusing is
+        // the Shift/Ctrl-click gestures (see handleNodeFocusGesture).
         pushNavigate(
           graphRouteHref(route, {
             browser: browserTypeForNodeType(parsed.type),
@@ -1063,7 +1069,7 @@ function GraphShellOverview({
             focuses={focuses}
             pendingFocuses={pendingFocuses}
             onRemoveFocus={handleRemoveFocus}
-            onNodeDoubleClick={handleNodeDoubleClick}
+            onNodeFocusGesture={handleNodeFocusGesture}
             fg={fg}
             ov={ov}
             route={route}

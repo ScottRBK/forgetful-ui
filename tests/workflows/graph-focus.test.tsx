@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { SubgraphResponse } from '../../src/api/types'
 import { unionFocusSubgraphs } from '../../src/screens/graph/data'
 import {
-  applyFocusDoubleClick,
+  applyFocusGesture,
   cancelPendingFocus,
   commitPendingFocus,
 } from '../../src/screens/graph/focusQueue'
@@ -10,28 +10,28 @@ import {
 const memory = (id: number) => ({ type: 'memory' as const, id })
 
 describe('multi-focus queue state machine', () => {
-  it('a plain double-click commits that single focus immediately', () => {
-    expect(applyFocusDoubleClick([], memory(101), false)).toEqual({
+  it('a Shift-click (focus gesture) commits that single focus immediately', () => {
+    expect(applyFocusGesture([], memory(101), 'focus')).toEqual({
       pending: [],
       commit: [memory(101)],
     })
-    // ...even when a queue was building: plain replaces everything.
-    expect(applyFocusDoubleClick([memory(101)], memory(201), false)).toEqual({
+    // ...even when a queue was building: focus replaces everything.
+    expect(applyFocusGesture([memory(101)], memory(201), 'focus')).toEqual({
       pending: [],
       commit: [memory(201)],
     })
   })
 
-  it('shift double-clicks queue without committing, deduped in order', () => {
-    const first = applyFocusDoubleClick([], memory(101), true)
+  it('Ctrl-clicks (queue gesture) queue without committing, deduped in order', () => {
+    const first = applyFocusGesture([], memory(101), 'queue')
     expect(first).toEqual({ pending: [memory(101)], commit: null })
-    const second = applyFocusDoubleClick(first.pending, memory(201), true)
+    const second = applyFocusGesture(first.pending, memory(201), 'queue')
     expect(second).toEqual({ pending: [memory(101), memory(201)], commit: null })
-    const dupe = applyFocusDoubleClick(second.pending, memory(101), true)
+    const dupe = applyFocusGesture(second.pending, memory(101), 'queue')
     expect(dupe).toEqual({ pending: [memory(101), memory(201)], commit: null })
   })
 
-  it('releasing Shift commits the whole queued set, and an empty queue commits nothing', () => {
+  it('releasing Ctrl commits the whole queued set, and an empty queue commits nothing', () => {
     expect(commitPendingFocus([memory(101), memory(201)])).toEqual({
       pending: [],
       commit: [memory(101), memory(201)],

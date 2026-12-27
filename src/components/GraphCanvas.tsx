@@ -51,13 +51,13 @@ interface GraphCanvasProps {
   centerId: string | null
   onSelect: (id: string) => void
   /**
-   * Second click on the same node within 400ms, with the shift
-   * state of that click. Single clicks still route to onSelect:
-   * the first click of a double-click opens detail, the second
-   * commits (or queues, with Shift) the focus gesture instead of
-   * toggling the detail off.
+   * Focus gestures: Shift+click focuses the node's neighbourhood
+   * ('focus'), Ctrl+click queues it for a multi-focus commit on
+   * Ctrl release ('queue'). Plain clicks route to onSelect; a
+   * plain second click within 400ms is swallowed so it cannot
+   * toggle the just-opened detail off.
    */
-  onNodeDoubleClick?: (id: string, shiftKey: boolean) => void
+  onNodeFocusGesture?: (id: string, gesture: 'focus' | 'queue') => void
   theme?: 'light' | 'dark'
   /** Edges skipped because an endpoint is outside the current node set. */
   onSkippedEdges?: (count: number) => void
@@ -165,7 +165,7 @@ export default function GraphCanvas({
   selectedId,
   centerId,
   onSelect,
-  onNodeDoubleClick,
+  onNodeFocusGesture,
   onSkippedEdges,
   theme = 'dark',
   loading = false,
@@ -1052,14 +1052,20 @@ export default function GraphCanvas({
             const now = Date.now()
             const last = lastNodeClickRef.current
             lastNodeClickRef.current = { id: node.id, time: now }
-            const isDoubleClick =
-              now - lastDragEndAtRef.current >= 500 &&
-              (event.detail >= 2 ||
-                (last !== null && last.id === node.id && now - last.time <= 400))
-            if (isDoubleClick) {
-              onNodeDoubleClick?.(node.id, event.shiftKey)
+            const afterDrag = now - lastDragEndAtRef.current >= 500
+            if (afterDrag && event.ctrlKey) {
+              onNodeFocusGesture?.(node.id, 'queue')
               return
             }
+            if (afterDrag && event.shiftKey) {
+              onNodeFocusGesture?.(node.id, 'focus')
+              return
+            }
+            const isDoubleClick =
+              afterDrag &&
+              (event.detail >= 2 ||
+                (last !== null && last.id === node.id && now - last.time <= 400))
+            if (isDoubleClick) return
             onSelect(node.id)
           }}
           onZoom={(transform) => {
