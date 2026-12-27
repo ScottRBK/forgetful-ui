@@ -377,6 +377,7 @@ export default function DocumentsScreen({
                   page,
                   projectId: route.projectId,
                   documentType: route.documentType,
+                  q: route.q,
                 })
               }
             />

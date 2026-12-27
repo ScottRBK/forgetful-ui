@@ -127,8 +127,8 @@ function seeAllHref(type: GraphNodeType, q: string, route: GraphRoute): string |
  * permitting), grouped by type with totals. Selecting a result
  * pans the graph to that node and opens its detail; See all opens
  * the corresponding browser filtered by q. Browser list state is
- * untouched: search reads the route q but never writes browser
- * filters beyond the search panel's own.
+ * untouched: search reads and writes its own `sq` parameter only,
+ * never a browser's `q`.
  */
 export function SearchPanel({
   route,
@@ -142,19 +142,19 @@ export function SearchPanel({
   onSelectResult?: (type: GraphNodeType, id: number, label?: string) => void
 }) {
   const inputRef = useRef<HTMLInputElement | null>(null)
-  const [searchInput, setSearchInput] = useState(route.q ?? '')
-  useEffect(() => setSearchInput(route.q ?? ''), [route.q])
+  const [searchInput, setSearchInput] = useState(route.searchQ ?? '')
+  useEffect(() => setSearchInput(route.searchQ ?? ''), [route.searchQ])
   useEffect(() => {
     inputRef.current?.focus()
   }, [])
 
-  const q = route.q
+  const q = route.searchQ
   const selectedTypes = GRAPH_NODE_TYPES.filter(
     (type) => route.nodeTypes.includes(type) && !typeDisabledByCapability(type, capabilities),
   )
   const selectedKey = selectedTypes.join(',')
   const results = useApiData<SearchResults>(
-    `search-${q ?? ''}-${selectedKey}`,
+    `search-${q ?? ''}-${selectedKey}-${route.graphObsolete ?? ''}`,
     async (signal) => {
       const needle = (q ?? '').toLowerCase()
       const sections: SearchResults['sections'] = {}
@@ -186,19 +186,29 @@ export function SearchPanel({
                   q,
                   updatedFrom: null,
                   updatedTo: null,
-                  includeObsolete: route.obsolete !== null,
-                  obsolete: route.obsolete,
+                  includeObsolete: route.graphObsolete !== null,
+                  obsolete: route.graphObsolete,
                 },
                 signal,
               )
+              // The graph obsolete mode governs search hits too: only
+              // mode shows flagged obsolete memories, all shows both,
+              // and the default drops flagged obsolete rows a stub or
+              // an older server might still return.
+              const visibleMemories =
+                route.graphObsolete === 'only'
+                  ? data.memories.filter((m) => m.is_obsolete === true)
+                  : route.graphObsolete === 'all'
+                    ? data.memories
+                    : data.memories.filter((m) => m.is_obsolete !== true)
               return {
-                items: data.memories.map((m) => ({
+                items: visibleMemories.map((m) => ({
                   id: m.id,
                   title: m.title,
                   meta: `${m.importance} importance`,
                   obsolete: m.is_obsolete ?? false,
                 })),
-                total: data.total,
+                total: route.graphObsolete === 'only' ? visibleMemories.length : data.total,
               }
             }),
           )
@@ -438,7 +448,9 @@ export function SearchPanel({
           className="flex flex-wrap items-center gap-2"
           onSubmit={(event) => {
             event.preventDefault()
-            navigate(graphRouteHref(route, { browser: 'search', q: searchInput.trim() || null }))
+            navigate(
+              graphRouteHref(route, { browser: 'search', searchQ: searchInput.trim() || null }),
+            )
           }}
         >
           <label htmlFor="global-search-input" className="sr-only">
