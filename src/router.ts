@@ -681,7 +681,7 @@ export function detailEscapeHref(route: AppRoute): string | null {
       })
     case 'entities':
       if (route.entityId === null) return null
-      return entitiesHref({ page: route.page, entityType: route.entityType })
+      return entitiesHref({ page: route.page, entityType: route.entityType, q: route.q })
     case 'plans':
       if (route.planId === null) return null
       if (route.taskId !== null) {
@@ -690,6 +690,7 @@ export function detailEscapeHref(route: AppRoute): string | null {
           projectId: route.projectId,
           status: route.status,
           planId: route.planId,
+          view: route.view,
         })
       }
       return plansHref({ page: route.page, projectId: route.projectId, status: route.status })

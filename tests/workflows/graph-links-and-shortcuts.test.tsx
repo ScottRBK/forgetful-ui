@@ -645,4 +645,161 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     expect(window.location.hash).toBe(hashBefore)
     expect(screen.getByLabelText('Search memories')).not.toHaveFocus()
   })
+
+  it('navigates to memories search when / is pressed on a non-memory detail route', async () => {
+    window.history.replaceState(null, '', '/#/projects/5?status=active&page=2')
+    installFetchStub([
+      ...appBaseStubs(),
+      {
+        match: /\/api\/v1\/projects\/5$/,
+        handler: () =>
+          jsonResponse({
+            id: 5,
+            name: 'Filtered project five',
+            description: 'Synthetic project detail for slash shortcut.',
+            status: 'active',
+            project_type: 'development',
+            memory_count: 3,
+          }),
+      },
+      {
+        match: '/api/v1/memories',
+        handler: () =>
+          jsonResponse({
+            memories: [memory(101)],
+            total: 1,
+            limit: 20,
+            offset: 0,
+          }),
+      },
+    ])
+
+    render(<App />)
+    await screen.findByText('Synthetic project detail for slash shortcut.')
+
+    const user = userEvent.setup()
+    await user.keyboard('/')
+
+    expect(window.location.hash).toBe('#/memories')
+    const search = await screen.findByLabelText('Search memories')
+    await waitFor(() => {
+      expect(search).toHaveFocus()
+    })
+  })
+
+  it('Escape on entity detail preserves q and page filters', async () => {
+    window.history.replaceState(null, '', '/#/entities/21?q=acme&page=2')
+    installFetchStub([
+      ...appBaseStubs(),
+      {
+        match: /\/api\/v1\/entities\/21\/memories$/,
+        handler: () => jsonResponse({ memories: [], count: 0 }),
+      },
+      {
+        match: /\/api\/v1\/entities\/21\/relationships$/,
+        handler: () => jsonResponse({ relationships: [] }),
+      },
+      {
+        match: /\/api\/v1\/entities\/21$/,
+        handler: () =>
+          jsonResponse({
+            id: 21,
+            name: 'Acme Core',
+            entity_type: 'Organization',
+            notes: 'Synthetic entity detail for Escape.',
+          }),
+      },
+      {
+        match: '/api/v1/entities',
+        handler: (request) =>
+          pagedResponse(
+            [
+              {
+                id: 21,
+                name: 'Acme Core',
+                entity_type: 'Organization',
+                notes: 'Synthetic entity detail for Escape.',
+              },
+            ],
+            request,
+            'entities',
+          ),
+      },
+    ])
+
+    render(<App />)
+    await screen.findByText('Synthetic entity detail for Escape.')
+
+    const user = userEvent.setup()
+    await user.keyboard('{Escape}')
+
+    const listQuery = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+    expect(window.location.hash.startsWith('#/entities?')).toBe(true)
+    expect(listQuery.get('q')).toBe('acme')
+    expect(listQuery.get('page')).toBe('2')
+  })
+
+  it('Escape on a plan task detail in Dependencies view preserves view=deps', async () => {
+    window.history.replaceState(null, '', '/#/plans/55?task=66&view=deps')
+    installFetchStub([
+      ...appBaseStubs(),
+      {
+        match: /\/api\/v1\/plans\/55$/,
+        handler: () =>
+          jsonResponse({
+            id: 55,
+            title: 'Plan 55',
+            goal: 'Keep deps view on Escape.',
+            status: 'active',
+            task_count: 1,
+          }),
+      },
+      {
+        match: /\/api\/v1\/tasks\/66$/,
+        handler: () =>
+          jsonResponse({
+            id: 66,
+            plan_id: 55,
+            title: 'Task 66',
+            description: 'Task detail opened in deps view.',
+            state: 'todo',
+            priority: 'P1',
+            dependency_ids: [],
+            criteria: [],
+          }),
+      },
+      {
+        match: '/api/v1/tasks',
+        handler: (request) =>
+          pagedResponse(
+            [
+              {
+                id: 66,
+                plan_id: 55,
+                title: 'Task 66',
+                state: 'todo',
+                priority: 'P1',
+                blocked: false,
+                dependency_ids: [],
+                criteria_met: 0,
+                criteria_total: 0,
+              },
+            ],
+            request,
+            'tasks',
+          ),
+      },
+    ])
+
+    render(<App />)
+    await screen.findByText('Task detail opened in deps view.')
+
+    const user = userEvent.setup()
+    await user.keyboard('{Escape}')
+
+    const planQuery = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+    expect(window.location.hash.startsWith('#/plans/55?')).toBe(true)
+    expect(planQuery.get('task')).toBeNull()
+    expect(planQuery.get('view')).toBe('deps')
+  })
 })
