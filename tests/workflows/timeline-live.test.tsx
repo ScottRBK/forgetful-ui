@@ -2,6 +2,7 @@ import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
+import { liveRowsAheadOfHistory } from '../../src/screens/TimelineScreen'
 import { installEventSourceMock } from '../helpers/eventSourceMock'
 import { installFetchStub, jsonResponse } from '../helpers/fetchStub'
 
@@ -77,6 +78,24 @@ async function waitForStream(eventSource: ReturnType<typeof installEventSourceMo
 }
 
 describe('Timeline live activity stream', () => {
+  it('drops prepended live rows when history stores the same event without seq', () => {
+    const stored = {
+      id: 88,
+      entity_type: 'memory',
+      entity_id: 902,
+      action: 'created',
+      created_at: '2026-01-04T00:00:00+00:00',
+    }
+    const liveFrame = {
+      seq: 11,
+      entity_type: 'memory',
+      entity_id: 902,
+      action: 'created',
+      created_at: '2026-01-04T00:00:00Z',
+    }
+    expect(liveRowsAheadOfHistory([liveFrame], [stored])).toEqual([])
+  })
+
   it('does not connect when activity_stream is false', async () => {
     window.history.replaceState(null, '', '/#/timeline')
     const eventSource = installEventSourceMock()
@@ -203,9 +222,13 @@ describe('Timeline live activity stream', () => {
     const eventSource = installEventSourceMock()
     const requests: URL[] = []
     const catchUpEvent = {
-      ...liveEvent,
       id: 89,
-      seq: 12,
+      entity_type: liveEvent.entity_type,
+      entity_id: liveEvent.entity_id,
+      action: liveEvent.action,
+      snapshot: liveEvent.snapshot,
+      actor: liveEvent.actor,
+      created_at: liveEvent.created_at,
     }
     installFetchStub([
       ...connectionRoutes,
@@ -289,5 +312,240 @@ describe('Timeline live activity stream', () => {
     expect(source.closed).toBe(false)
     view.unmount()
     expect(source?.closed).toBe(true)
+  })
+
+  it('dedupes live events against history after pause and resume with mismatched timestamps', async () => {
+    window.history.replaceState(null, '', '/#/timeline')
+    const eventSource = installEventSourceMock()
+    let activityCalls = 0
+    installFetchStub([
+      ...connectionRoutes,
+      capabilitiesRoute(true),
+      {
+        match: '/api/v1/activity',
+        handler: (request: { url: URL }) => {
+          activityCalls += 1
+          const afterResume = activityCalls > 2
+          const events = afterResume
+            ? [
+                historicalEvent,
+                {
+                  id: 88,
+                  entity_type: 'memory',
+                  entity_id: 902,
+                  action: 'created',
+                  snapshot: { title: 'Stored after resume' },
+                  actor: 'stream',
+                  created_at: '2026-01-04T00:00:00+00:00',
+                },
+              ]
+            : [historicalEvent]
+          return jsonResponse({
+            events,
+            total: afterResume ? 2 : 1,
+            limit: Number(request.url.searchParams.get('limit') ?? 20),
+            offset: Number(request.url.searchParams.get('offset') ?? 0),
+          })
+        },
+      },
+    ])
+
+    render(<App />)
+    await screen.findByText('updated memory #901')
+    const source = await waitForStream(eventSource)
+    await act(async () => {
+      source.dispatch('open')
+      source.dispatch('activity', JSON.stringify(liveEvent))
+    })
+    await screen.findByText('created memory #902')
+    expect(screen.getByText('2 events')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: 'Pause live stream' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Resume live stream' }))
+    await waitFor(() => expect(screen.getByText('2 events')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getAllByText(/created memory #902/)).toHaveLength(1))
+    expect(screen.queryByText('3 events')).not.toBeInTheDocument()
+  })
+
+  it('shows live events with reused seq numbers after stream reconnect', async () => {
+    window.history.replaceState(null, '', '/#/timeline')
+    const eventSource = installEventSourceMock()
+    installFetchStub([...connectionRoutes, capabilitiesRoute(true), activityRoute([], 0)])
+
+    render(<App />)
+    await screen.findByText('No stored activity events are available.')
+    const source = await waitForStream(eventSource)
+    await act(async () => {
+      source.dispatch('open')
+      source.dispatch(
+        'activity',
+        JSON.stringify({ ...liveEvent, seq: 1, entity_id: 901, action: 'updated' }),
+      )
+      source.dispatch(
+        'activity',
+        JSON.stringify({ ...liveEvent, seq: 2, entity_id: 902, action: 'created' }),
+      )
+    })
+    await screen.findByText('created memory #902')
+
+    await act(async () => {
+      source.dispatch('open')
+      source.dispatch(
+        'activity',
+        JSON.stringify({ ...liveEvent, seq: 1, entity_id: 905, action: 'created' }),
+      )
+    })
+    await screen.findByText('created memory #905')
+  })
+
+  it('shows Reconnecting live stream when error fires while connecting', async () => {
+    window.history.replaceState(null, '', '/#/timeline')
+    const eventSource = installEventSourceMock()
+    installFetchStub([...connectionRoutes, capabilitiesRoute(true), activityRoute()])
+
+    render(<App />)
+    await screen.findByText('updated memory #901')
+    const source = await waitForStream(eventSource)
+    await act(async () => {
+      source.dispatchError(EventSource.CONNECTING)
+    })
+    expect(screen.getByText('Reconnecting live stream')).toBeInTheDocument()
+  })
+
+  it('shows Live stream unavailable and Retry opens a new stream when closed', async () => {
+    window.history.replaceState(null, '', '/#/timeline')
+    const eventSource = installEventSourceMock()
+    installFetchStub([...connectionRoutes, capabilitiesRoute(true), activityRoute()])
+
+    render(<App />)
+    await screen.findByText('updated memory #901')
+    await waitForStream(eventSource)
+    const firstCount = eventSource.instances.length
+    await act(async () => {
+      eventSource.last()?.dispatchError(EventSource.CLOSED)
+    })
+    expect(screen.getByText('Live stream unavailable')).toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Retry live stream' }))
+    await waitFor(() => expect(eventSource.instances.length).toBeGreaterThan(firstCount))
+  })
+
+  it('ignores a late catch-up response after filters change', async () => {
+    window.history.replaceState(null, '', '/#/timeline')
+    const eventSource = installEventSourceMock()
+    let releaseGap: (() => void) | undefined
+    const gapGate = new Promise<void>((resolve) => {
+      releaseGap = resolve
+    })
+    let pageOneLoads = 0
+    installFetchStub([
+      ...connectionRoutes,
+      capabilitiesRoute(true),
+      {
+        match: '/api/v1/activity',
+        handler: async (request) => {
+          const entityType = request.url.searchParams.get('entity_type')
+          const offset = Number(request.url.searchParams.get('offset') ?? 0)
+          if (offset !== 0) {
+            return jsonResponse({ events: [], total: 0, limit: 20, offset })
+          }
+          pageOneLoads += 1
+          if (entityType === 'memory') {
+            return jsonResponse({
+              events: [historicalEvent],
+              total: 1,
+              limit: 20,
+              offset: 0,
+            })
+          }
+          if (pageOneLoads >= 3) {
+            await gapGate
+            return jsonResponse({
+              events: [
+                {
+                  id: 99,
+                  entity_type: 'memory',
+                  entity_id: 777,
+                  action: 'created',
+                  created_at: '2026-01-05T00:00:00Z',
+                },
+              ],
+              total: 5,
+              limit: 20,
+              offset: 0,
+            })
+          }
+          return jsonResponse({
+            events: [historicalEvent],
+            total: 1,
+            limit: 20,
+            offset: 0,
+          })
+        },
+      },
+    ])
+
+    render(<App />)
+    await screen.findByText('updated memory #901')
+    const source = await waitForStream(eventSource)
+    await act(async () => {
+      source.dispatch('open')
+      source.dispatch(
+        'activity',
+        JSON.stringify({ ...liveEvent, seq: 10, entity_id: 888, action: 'updated' }),
+      )
+      source.dispatch('activity', JSON.stringify({ ...liveEvent, seq: 12 }))
+    })
+    await waitFor(() => expect(pageOneLoads).toBeGreaterThanOrEqual(3))
+
+    await userEvent.selectOptions(screen.getByLabelText('Entity type filter'), 'memory')
+    await screen.findByText('updated memory #901')
+
+    if (releaseGap) releaseGap()
+    await act(async () => {})
+    expect(screen.queryByText('created memory #777')).not.toBeInTheDocument()
+  })
+
+  it('caps prepended live rows at PAGE_SIZE', async () => {
+    window.history.replaceState(null, '', '/#/timeline')
+    const eventSource = installEventSourceMock()
+    installFetchStub([...connectionRoutes, capabilitiesRoute(true), activityRoute([], 0)])
+
+    render(<App />)
+    await screen.findByText('No stored activity events are available.')
+    const source = await waitForStream(eventSource)
+    await act(async () => {
+      source.dispatch('open')
+      for (let seq = 1; seq <= 25; seq += 1) {
+        source.dispatch(
+          'activity',
+          JSON.stringify({
+            ...liveEvent,
+            seq,
+            entity_id: 1000 + seq,
+            action: 'created',
+          }),
+        )
+      }
+    })
+    await screen.findByText('created memory #1025')
+    expect(screen.getAllByText(/created memory #/).length).toBe(20)
+    expect(screen.getByText('20 events')).toBeInTheDocument()
+  })
+
+  it('shows the first live event when the history page starts empty', async () => {
+    window.history.replaceState(null, '', '/#/timeline')
+    const eventSource = installEventSourceMock()
+    installFetchStub([...connectionRoutes, capabilitiesRoute(true), activityRoute([], 0)])
+
+    render(<App />)
+    expect(await screen.findByText('No stored activity events are available.')).toBeInTheDocument()
+    const source = await waitForStream(eventSource)
+    await act(async () => {
+      source.dispatch('open')
+      source.dispatch('activity', JSON.stringify(liveEvent))
+    })
+    await screen.findByText('created memory #902')
+    expect(screen.queryByText('No stored activity events are available.')).not.toBeInTheDocument()
+    expect(screen.getByText('1 events')).toBeInTheDocument()
   })
 })

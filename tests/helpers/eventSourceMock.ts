@@ -5,10 +5,12 @@ type Listener = (event: Event) => void
 export interface MockEventSourceInstance {
   url: string
   closed: boolean
+  readyState: number
   addEventListener: (type: string, listener: Listener) => void
   removeEventListener: (type: string, listener: Listener) => void
   close: () => void
   dispatch: (type: string, data?: string) => void
+  dispatchError: (readyState?: number) => void
 }
 
 let instances: MockEventSourceInstance[] = []
@@ -20,8 +22,13 @@ export function installEventSourceMock(): {
   instances = []
 
   class MockEventSource {
+    static readonly CONNECTING = 0
+    static readonly OPEN = 1
+    static readonly CLOSED = 2
+
     url: string
     closed = false
+    readyState = MockEventSource.CONNECTING
     private readonly listeners = new Map<string, Set<Listener>>()
 
     constructor(url: string) {
@@ -29,6 +36,7 @@ export function installEventSourceMock(): {
       const instance: MockEventSourceInstance = {
         url,
         closed: false,
+        readyState: MockEventSource.CONNECTING,
         addEventListener: (type, listener) => {
           let bucket = this.listeners.get(type)
           if (!bucket) {
@@ -42,12 +50,28 @@ export function installEventSourceMock(): {
         },
         close: () => {
           this.closed = true
+          this.readyState = MockEventSource.CLOSED
           instance.closed = true
+          instance.readyState = MockEventSource.CLOSED
         },
         dispatch: (type, data) => {
+          if (type === 'open') {
+            this.readyState = MockEventSource.OPEN
+            instance.readyState = MockEventSource.OPEN
+          }
           const event = new MessageEvent(type, { data })
           const bucket = this.listeners.get(type)
           if (!bucket) return
+          for (const listener of bucket) {
+            listener(event)
+          }
+        },
+        dispatchError: (readyState = MockEventSource.CONNECTING) => {
+          this.readyState = readyState
+          instance.readyState = readyState
+          const bucket = this.listeners.get('error')
+          if (!bucket) return
+          const event = new Event('error')
           for (const listener of bucket) {
             listener(event)
           }

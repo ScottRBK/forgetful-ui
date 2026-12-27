@@ -160,10 +160,11 @@ use the unprefixed `/api/v1` path.
   disabled features show an unavailable state and make no resource requests. Failed or malformed
   discovery means unknown, not disabled; unknown allows a careful read-only attempt and retry.
 - Timeline uses `GET /api/v1/activity` with server limit/offset and supports all five stored action
-  filters: created, updated, deleted, read, and queried. When `activity_stream: true`, page 1 also
-  opens `GET /api/v1/activity/stream` (native `EventSource`) to prepend live events, with a pending
-  banner on later pages. `activity_stream: false` disables the stream; stored history remains
-  readable. Snapshots are labelled historical.
+  filters: created, updated, deleted, read, and queried. When `activity_stream: true`, the UI opens
+  `GET /api/v1/activity/stream` (native `EventSource`) on every timeline page: page 1 prepends live
+  events into the list; later pages keep the current rows and show a pending banner. When
+  `activity_stream: false`, the stream is disabled and the backend stops storing new activity;
+  existing stored history remains readable. Snapshots are labelled historical.
 - Documents and skills are rendered as safe text. Code is inert text in a scrollable `pre`. Files
   show metadata only; binary/base64 content is not displayed or previewed.
 - Each page loads its own screen chunk and list when opened. There is no all-list preload, hidden
@@ -208,8 +209,8 @@ use the unprefixed `/api/v1` path.
 - Strict TypeScript, safe text rendering, and request cancellation are enabled.
 - Authentication is not implemented. If the instance reports that auth is enabled, the app
   stops loading records and explains why.
-- There is no persistent cache, offline mode, write operation, voice interaction, live SSE,
-  file preview/download, or full-record graph preload.
+- There is no persistent cache, offline mode, write operation, voice interaction, file
+  preview/download, or full-record graph preload.
 - Tag and obsolete memory list filters remain out of scope; sorting and filtering from #214 (except
   tags and `include_obsolete`) are available when the connected Forgetful instance supports them.
 - Development and preview use the Vite proxy. A production static deployment uses the API on

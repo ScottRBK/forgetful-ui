@@ -40,6 +40,13 @@ const ENTITY_TYPES = [
 ]
 const ACTIONS = ['created', 'updated', 'deleted', 'read', 'queried']
 
+type TimelineLiveOverlay = {
+  rows: ActivityStreamFrame[]
+  totalBoost: number
+}
+
+const emptyTimelineLiveOverlay = (): TimelineLiveOverlay => ({ rows: [], totalBoost: 0 })
+
 function streamStatusLabel(status: ActivityStreamStatus): string {
   switch (status) {
     case 'connecting':
@@ -77,26 +84,35 @@ function timelineEventKey(event: TimelineDisplayEvent): string {
   if ('id' in event && typeof event.id === 'number') {
     return `id-${event.id}`
   }
-  return `seq-${event.seq}`
+  const frame = event as ActivityStreamFrame
+  return `seq-${frame.seq}`
 }
 
-function seqSet(rows: TimelineDisplayEvent[]): Set<number> {
-  const set = new Set<number>()
-  for (const row of rows) {
-    if ('seq' in row && typeof row.seq === 'number') {
-      set.add(row.seq)
-    }
-  }
-  return set
+function createdAtMatchToken(createdAt: string | undefined): string | number {
+  if (!createdAt) return ''
+  const parsed = Date.parse(createdAt)
+  return Number.isNaN(parsed) ? createdAt : parsed
+}
+
+function activityIdentityKey(event: {
+  entity_type: string
+  entity_id: number
+  action: string
+  created_at?: string
+}): string {
+  const when = createdAtMatchToken(event.created_at)
+  return `${event.entity_type}\u0000${event.entity_id}\u0000${event.action}\u0000${when}`
 }
 
 function liveRowsAheadOfHistory(
   live: ActivityStreamFrame[],
   history: ActivityEventRecord[],
 ): ActivityStreamFrame[] {
-  const historySeqs = seqSet(history)
-  return live.filter((frame) => !historySeqs.has(frame.seq))
+  const historyKeys = new Set(history.map((row) => activityIdentityKey(row)))
+  return live.filter((frame) => !historyKeys.has(activityIdentityKey(frame)))
 }
+
+export { activityIdentityKey, liveRowsAheadOfHistory }
 
 function eventLink(event: TimelineDisplayEvent): { href: string; label: string } | null {
   switch (event.entity_type) {
@@ -227,8 +243,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
 
   const [paused, setPaused] = useState(false)
   const [pendingLiveCount, setPendingLiveCount] = useState(0)
-  const [livePrepended, setLivePrepended] = useState<ActivityStreamFrame[]>([])
-  const [liveTotalBoost, setLiveTotalBoost] = useState(0)
+  const [liveState, setLiveState] = useState<TimelineLiveOverlay>(emptyTimelineLiveOverlay)
   const [catchUp, setCatchUp] = useState<{ events: ActivityEventRecord[]; total: number } | null>(
     null,
   )
@@ -256,18 +271,17 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
 
   const eventsRef = useRef(events)
   eventsRef.current = events
-  const livePrependedRef = useRef(livePrepended)
-  livePrependedRef.current = livePrepended
+  const liveStateRef = useRef(liveState)
+  liveStateRef.current = liveState
   const routeKeyRef = useRef('')
   routeKeyRef.current = `${route.page}|${route.entityType ?? ''}|${route.action ?? ''}`
 
   const applyPage1Refresh = useCallback(
     (data: { events: ActivityEventRecord[]; total: number }, routeKey: string) => {
       if (routeKeyRef.current !== routeKey) return
-      const kept = liveRowsAheadOfHistory(livePrependedRef.current, data.events)
+      const kept = liveRowsAheadOfHistory(liveStateRef.current.rows, data.events)
       setCatchUp({ events: data.events, total: data.total })
-      setLivePrepended(kept)
-      setLiveTotalBoost(kept.length)
+      setLiveState({ rows: kept, totalBoost: kept.length })
     },
     [],
   )
@@ -294,8 +308,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
     catchUpAbortRef.current?.abort()
     catchUpAbortRef.current = null
     setPendingLiveCount(0)
-    setLivePrepended([])
-    setLiveTotalBoost(0)
+    setLiveState(emptyTimelineLiveOverlay())
     setCatchUp(null)
   }, [route.page, route.entityType, route.action])
 
@@ -305,10 +318,14 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
         setPendingLiveCount((count) => count + 1)
         return
       }
-      const knownSeqs = seqSet([...eventsRef.current, ...livePrependedRef.current])
-      if (knownSeqs.has(event.seq)) return
-      setLivePrepended((prev) => [event, ...prev])
-      setLiveTotalBoost((boost) => boost + 1)
+      const eventKey = activityIdentityKey(event)
+      const historyKeys = new Set(eventsRef.current.map((row) => activityIdentityKey(row)))
+      if (historyKeys.has(eventKey)) return
+      setLiveState((prev) => {
+        if (prev.rows.some((row) => activityIdentityKey(row) === eventKey)) return prev
+        const rows = [event, ...prev.rows].slice(0, PAGE_SIZE)
+        return { rows, totalBoost: prev.totalBoost + 1 }
+      })
     },
     [route.page],
   )
@@ -327,7 +344,10 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
   const handleSubscribe = useCallback(() => {
     if (route.page !== 1) return
     const routeKey = routeKeyRef.current
-    void fetchPage1Snapshot(routeKey).catch(() => {
+    catchUpAbortRef.current?.abort()
+    const controller = new AbortController()
+    catchUpAbortRef.current = controller
+    void fetchPage1Snapshot(routeKey, controller.signal).catch(() => {
       // Keep current rows if subscribe refresh fails.
     })
   }, [route.page, fetchPage1Snapshot])
@@ -345,13 +365,13 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
 
   const renderedEvents = useMemo((): TimelineDisplayEvent[] => {
     if (route.page !== 1) return events
-    const seenSeqs = seqSet(events)
-    const extras = livePrepended.filter((item) => !seenSeqs.has(item.seq))
+    const historyKeys = new Set(events.map((item) => activityIdentityKey(item)))
+    const extras = liveState.rows.filter((item) => !historyKeys.has(activityIdentityKey(item)))
     const merged: TimelineDisplayEvent[] = [...extras, ...events]
     return merged.length > PAGE_SIZE ? merged.slice(0, PAGE_SIZE) : merged
-  }, [events, livePrepended, route.page])
+  }, [events, liveState, route.page])
 
-  const renderedTotal = route.page === 1 ? total + liveTotalBoost : total
+  const renderedTotal = route.page === 1 ? total + liveState.totalBoost : total
   const totalPages = Math.max(1, Math.ceil(renderedTotal / PAGE_SIZE))
   const pages = pageItems(route.page, totalPages)
 
@@ -585,9 +605,9 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
       </section>
       <p className="text-[10px] leading-relaxed text-muted">
         {activityStreamEnabled
-          ? 'Timeline lists stored activity history and subscribes to the live activity stream on page 1. Snapshots describe the record at the time of the event.'
+          ? 'Timeline lists stored activity history and opens the live activity stream on every page (page 1 merges events into the list; later pages show a pending banner). When activity_stream is false on the server, new activity is not stored. Snapshots describe the record at the time of the event.'
           : activityStreamFeature === 'disabled'
-            ? 'Timeline reads persisted activity history only. Live streaming is unavailable on this backend. Snapshots describe the record at the time of the event.'
+            ? 'Timeline reads persisted activity history only. Live streaming is unavailable on this backend and new activity is not stored while activity_stream is false. Snapshots describe the record at the time of the event.'
             : 'Timeline reads persisted activity history. Live streaming availability is unknown until capability discovery completes. Snapshots describe the record at the time of the event.'}
       </p>
     </div>
