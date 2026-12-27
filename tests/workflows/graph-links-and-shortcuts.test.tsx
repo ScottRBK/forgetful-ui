@@ -284,7 +284,7 @@ describe('graph node cross-links and Escape', () => {
 })
 
 describe('Search keyboard shortcut', () => {
-  it('focuses the memories search input when / is pressed outside editable fields', async () => {
+  it('focuses the graph search input when / is pressed outside editable fields', async () => {
     window.history.replaceState(null, '', '/#/memories')
     installFetchStub([
       { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
@@ -316,11 +316,12 @@ describe('Search keyboard shortcut', () => {
     await user.keyboard('/')
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Search memories')).toHaveFocus()
+      expect(screen.getByLabelText('Search selected node types')).toHaveFocus()
     })
+    expect(window.location.hash).toContain('browser=search')
   })
 
-  it('keeps memory list filters when / is pressed on a memory detail', async () => {
+  it('keeps memory list filters in the address when / opens graph search on a memory detail', async () => {
     window.history.replaceState(
       null,
       '',
@@ -364,7 +365,7 @@ describe('Search keyboard shortcut', () => {
     expect(listQuery.get('q')).toBe('alpha')
     expect(listQuery.get('project')).toBe('7')
     await waitFor(() => {
-      expect(screen.getByLabelText('Search memories')).toHaveFocus()
+      expect(screen.getByLabelText('Search selected node types')).toHaveFocus()
     })
   })
 
@@ -596,7 +597,11 @@ describe('ScottRBK graph shortcuts regression guards', () => {
       }
 
       expect(timeline).toHaveFocus()
-      expect(screen.getByLabelText('Search memories')).not.toHaveFocus()
+      // '/' may have swapped the memories browser for the graph
+      // search panel; whichever search input exists must not have
+      // stolen focus from the control focused before the frames ran.
+      const panelSearch = screen.queryByLabelText('Search selected node types')
+      if (panelSearch !== null) expect(panelSearch).not.toHaveFocus()
     } finally {
       rafSpy.mockRestore()
     }
@@ -675,10 +680,9 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     const user = userEvent.setup()
     await user.keyboard('/')
 
-    // Shell adaptation: / focuses the memories browser search within the
-    // graph route (the loader layer later retargets it to graph search).
-    expect(window.location.hash).toContain('browser=memories')
-    const search = await screen.findByLabelText('Search memories')
+    // Shell adaptation: / retargets to the graph search panel at this layer.
+    expect(window.location.hash).toContain('browser=search')
+    const search = await screen.findByLabelText('Search selected node types')
     await waitFor(() => {
       expect(search).toHaveFocus()
     })

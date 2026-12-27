@@ -190,9 +190,11 @@ describe('graph control cluster in the overview', () => {
     expect(screen.getByRole('checkbox', { name: 'Cross-page links' })).toBeChecked()
 
     const requests = graphRequests(stub, '/api/v1/graph')
-    // The paginated loader makes the single first page request.
-    expect(requests).toHaveLength(1)
-    expect(requests[0]?.url.searchParams.get('cross_page_edges')).toBe('true')
+    // One compact probe (this stub answers paginated, so the loader
+    // falls back), then the single paginated first page.
+    expect(requests).toHaveLength(2)
+    expect(requests[0]?.url.searchParams.get('projection')).toBe('compact')
+    expect(requests[1]?.url.searchParams.get('cross_page_edges')).toBe('true')
   })
 
   it('stops overview paging at a finite budget instead of loading every page', async () => {
@@ -222,7 +224,7 @@ describe('graph control cluster in the overview', () => {
     await waitFor(() => expect(screen.getByText(/100 nodes/)).toBeInTheDocument())
     expect(screen.getByLabelText('Node budget')).toHaveValue('100')
     // The second page exists on the stub but the budget stopped the loader.
-    expect(graphRequests(stub, '/api/v1/graph')).toHaveLength(1) // first page only: the budget stops paging
+    expect(graphRequests(stub, '/api/v1/graph')).toHaveLength(2) // compact probe + first page, then the budget stops paging
   })
 
   it('records budget and cross-page choices in the URL', async () => {
@@ -488,7 +490,7 @@ describe('graph completeness line', () => {
   })
 
   it('notes that cross-page links are off in the completeness line', async () => {
-    window.history.replaceState(null, '', '/#/graph?types=memory&cross=0')
+    window.history.replaceState(null, '', '/#/graph?load=sequential&cross=0')
     installFetchStub([
       ...commonRoutes(),
       {

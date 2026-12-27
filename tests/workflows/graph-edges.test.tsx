@@ -340,10 +340,11 @@ describe('graph edge legend and filter', () => {
     // The header count reflects the drawn edges only.
     expect(screen.getByText(/7 nodes/)).toBeVisible()
     expect(screen.getByText(/6 edges/)).toBeVisible()
-    // Hiding a group filters loaded data; it does not refetch the overview.
+    // Hiding a group filters loaded data; it does not refetch the overview
+    // (one compact probe + one paginated page at load, nothing after).
     expect(
       fetcher.requests.filter((request) => request.url.pathname === '/api/v1/graph'),
-    ).toHaveLength(1)
+    ).toHaveLength(2)
 
     // A reload parses the same hidden set back out of the hash.
     view.unmount()

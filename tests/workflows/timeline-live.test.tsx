@@ -406,6 +406,142 @@ describe('Timeline live activity stream', () => {
     ).toBeGreaterThanOrEqual(2)
   })
 
+  it('highlights the accessed graph node automatically while the stream is connected', async () => {
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+    window.history.replaceState(null, '', '/#/graph')
+    const eventSource = installEventSourceMock()
+    installFetchStub([
+      ...connectionRoutes,
+      capabilitiesRoute(true),
+      activityRoute(),
+      {
+        match: '/api/v1/graph',
+        handler: (request) =>
+          jsonResponse({
+            nodes: [
+              {
+                id: 'memory_101',
+                type: 'memory',
+                label: 'Access memory one',
+                data: { id: 101, importance: 5 },
+              },
+              {
+                id: 'memory_102',
+                type: 'memory',
+                label: 'Access memory two',
+                data: { id: 102, importance: 5 },
+              },
+            ],
+            edges: [
+              {
+                id: 'memory_101_memory_102',
+                source: 'memory_101',
+                target: 'memory_102',
+                type: 'memory_link',
+                data: null,
+              },
+            ],
+            meta: {
+              memory_count: 2,
+              total_memory_count: 2,
+              offset: Number(request.url.searchParams.get('offset') ?? 0),
+              limit: Number(request.url.searchParams.get('limit') ?? 100),
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 1,
+            },
+          }),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Access memory one/ })).toBeInTheDocument()
+    const source = await waitForStream(eventSource)
+    // No separate toggle: highlighting follows the live connection.
+    expect(screen.queryByRole('button', { name: 'Toggle activity access highlight' })).toBeNull()
+    expect(screen.queryByText('Access highlight')).toBeNull()
+    await act(async () => {
+      source.dispatch('open')
+      source.dispatch(
+        'activity',
+        JSON.stringify({
+          seq: 21,
+          entity_type: 'memory',
+          entity_id: 102,
+          action: 'read',
+          actor: 'stream',
+          created_at: '2026-01-04T00:00:00Z',
+        }),
+      )
+    })
+    await waitFor(() =>
+      expect(document.querySelector('[data-access-highlight="memory_102"]')).not.toBeNull(),
+    )
+    // A collection-wide query frame names no node and highlights nothing new.
+    await act(async () => {
+      source.dispatch(
+        'activity',
+        JSON.stringify({
+          seq: 22,
+          entity_type: 'memory',
+          entity_id: 0,
+          action: 'queried',
+          snapshot: { total_count: 9 },
+          actor: 'stream',
+          created_at: '2026-01-04T00:00:00Z',
+        }),
+      )
+    })
+    expect(document.querySelector('[data-access-highlight="memory_102"]')).not.toBeNull()
+    // Pausing the client stream (the graph Connected button) clears
+    // the live highlight at once; accesses cannot arrive while the
+    // socket is closed, and resume does not replay them.
+    await userEvent.click(screen.getByRole('button', { name: /Pause live stream/ }))
+    await waitFor(() => expect(document.querySelector('[data-access-highlight]')).toBeNull())
+    await act(async () => {
+      source.dispatch(
+        'activity',
+        JSON.stringify({
+          seq: 23,
+          entity_type: 'memory',
+          entity_id: 101,
+          action: 'accessed',
+          actor: 'stream',
+          created_at: '2026-01-04T00:00:00Z',
+        }),
+      )
+    })
+    expect(document.querySelector('[data-access-highlight]')).toBeNull()
+    await userEvent.click(screen.getByRole('button', { name: /Resume live stream/ }))
+    const resumed = await waitForStream(eventSource)
+    await act(async () => {
+      resumed.dispatch('open')
+    })
+    expect(document.querySelector('[data-access-highlight]')).toBeNull()
+    await act(async () => {
+      resumed.dispatch(
+        'activity',
+        JSON.stringify({
+          seq: 24,
+          entity_type: 'memory',
+          entity_id: 101,
+          action: 'accessed',
+          actor: 'stream',
+          created_at: '2026-01-04T00:00:00Z',
+        }),
+      )
+    })
+    await waitFor(() =>
+      expect(document.querySelector('[data-access-highlight="memory_101"]')).not.toBeNull(),
+    )
+  })
+
   it('closes EventSource on unmount', async () => {
     window.history.replaceState(null, '', '/#/timeline')
     const eventSource = installEventSourceMock()

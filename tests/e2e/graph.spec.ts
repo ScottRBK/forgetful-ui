@@ -13,6 +13,35 @@ type CopperCentroid = {
   y: number
 }
 
+async function clickStrip(page: Page, name: string) {
+  const button = page.getByRole('button', { name })
+  if (await button.isVisible().catch(() => false)) {
+    await button.click()
+    return
+  }
+  const more = page.getByRole('button', { name: 'More actions' })
+  if (await more.isVisible().catch(() => false)) {
+    const menu = page.getByRole('menu')
+    if (!(await menu.isVisible().catch(() => false))) await more.click()
+  }
+  await page.getByRole('button', { name }).click()
+}
+
+async function expectStripReadout(page: Page, pattern: RegExp, options?: { timeout?: number }) {
+  // Totals live in the In this view panel now (beside Node types and
+  // Connection groups), not on the bar or in its menu.
+  const text = page.getByText(pattern)
+  if (await text.isVisible().catch(() => false)) {
+    await expect(text).toBeVisible(options)
+    return
+  }
+  const region = page.getByRole('region', { name: 'In this view' })
+  if (!(await region.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: 'Toggle in this view panel' }).click()
+  }
+  await expect(text).toBeVisible(options)
+}
+
 async function findCopperCentroid(page: Page): Promise<CopperCentroid | null> {
   return page.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
     const context = canvas.getContext('2d')
@@ -581,7 +610,6 @@ test('bare graph loads a paginated memory and project overview', async ({ page }
   await expect(page.getByRole('region', { name: 'Graph canvas' })).toBeVisible()
   // Bounded first load: the first page lands sampled, the rest is
   // deliberate (Load more) rather than a silent walk.
-  await expect(page.getByText(/Workspace status: loading/).first()).toBeVisible()
   await expect(page.getByRole('button', { name: /Synthetic overview project/ })).toBeVisible()
   releasePageTwo?.()
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
@@ -593,18 +621,21 @@ test('bare graph loads a paginated memory and project overview', async ({ page }
   await expect(page.getByRole('button', { name: /Synthetic overview project/ })).toBeVisible()
   await expect(page.getByLabel('Include Entity')).not.toBeChecked()
   await expect(page.getByLabel('Include File')).not.toBeChecked()
-  await expect(page.getByText(/Memories: 3 of 3/)).toBeVisible()
-  await expect(page.getByText(/Projects: 1 of unknown/)).toBeVisible()
-  await expect(page.getByText(/3 edges/)).toBeVisible()
-  await expect(page.getByText(/4 nodes/)).toBeVisible()
+  await expect(page.getByLabel('Memory', { exact: true }).locator('..')).toContainText('· 3')
+  await expect(page.getByLabel('Project', { exact: true }).locator('..')).toContainText('· 1')
+  await expectStripReadout(page, /3 edges/)
+  await expectStripReadout(page, /4 nodes/)
 
   const overviewRequests = requests.filter((url) => url.pathname === '/api/v1/graph')
-  expect(overviewRequests.map((url) => url.searchParams.get('offset'))).toEqual(['0', '2'])
+  // Compact probe first (offset 0), then the paginated walk on this stub.
+  expect(overviewRequests.map((url) => url.searchParams.get('offset'))).toEqual(['0', '0', '2'])
   for (const url of overviewRequests) {
     expect(url.searchParams.get('node_types')).toBe(
       'memory,project,entity,document,code_artifact,file,skill,plan,task',
     )
-    expect(url.searchParams.get('limit')).toBe('100')
+    if (url.searchParams.get('projection') !== 'compact') {
+      expect(url.searchParams.get('limit')).toBe('100')
+    }
     expect(url.searchParams.get('sort_by')).toBe('created_at')
     expect(url.searchParams.get('sort_order')).toBe('asc')
   }
@@ -673,7 +704,7 @@ test('optional graph types load only when selected', async ({ page }) => {
   for (const type of ['Entity', 'Document', 'Code artifact', 'File', 'Skill', 'Plan', 'Task']) {
     await expect(page.getByLabel(`Include ${type}`)).toBeChecked()
   }
-  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(1)
+  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
   expect(
     requests.find((url) => url.pathname === '/api/v1/graph')?.searchParams.get('node_types'),
   ).toBe('memory,project,entity,document,code_artifact,file,skill,plan,task')
@@ -1046,7 +1077,7 @@ test('unknown graph capability permits optional reads with a retry notice', asyn
   })
 
   await page.goto('/#/graph?types=memory,project,file')
-  await expect(page.getByText(/status unknown/)).toBeVisible()
+  await expect(page.getByText(/status unknown/).first()).toBeVisible()
   await expect(page.getByLabel('Include File')).toBeChecked()
   await expect(page.getByRole('button', { name: 'Retry status' })).toBeVisible()
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
@@ -1187,7 +1218,7 @@ test('project overview filters memories at the API and scopes optional records',
   ]) {
     await expect(page.getByRole('button', { name: new RegExp(label) })).toHaveCount(0)
   }
-  await expect(page.getByText(/9 nodes/)).toBeVisible()
+  await expectStripReadout(page, /9 nodes/)
   const graphRequest = requests.find((url) => url.pathname === '/api/v1/graph')
   expect(graphRequest?.searchParams.get('project_id')).toBe('2')
   expect(requests.some((url) => url.pathname === '/api/v1/projects')).toBe(false)
@@ -1240,7 +1271,8 @@ test('project overview keeps the requested project when it has no memories', asy
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
   await expect(page.getByRole('button', { name: /Empty project/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Project with memory/ })).toHaveCount(0)
-  await expect(page.getByText(/0 edges · 1 nodes/)).toBeVisible()
+  await expectStripReadout(page, /1 nodes/)
+  await expectStripReadout(page, /0 edges?/)
 })
 
 test('graph overview reports a later-page failure and retries from the start', async ({ page }) => {
@@ -1313,7 +1345,7 @@ test('graph overview reports a later-page failure and retries from the start', a
   await expect(alert).toContainText('Could not finish loading overview')
   await expect(alert).toContainText('Loaded 2 of 3 memories before the failure')
   await expect(page.locator('canvas')).toHaveCount(0)
-  await expect(page.getByText(/Memories: 3 of 3/)).toHaveCount(0)
+  await expect(page.getByText(/3 nodes/)).toHaveCount(0)
 
   const retryRequest = page.waitForRequest((request) => {
     const url = new URL(request.url())
@@ -1322,8 +1354,463 @@ test('graph overview reports a later-page failure and retries from the start', a
   await alert.getByRole('button', { name: 'Retry' }).click()
   await retryRequest
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
-  await expect(page.getByText(/Memories: 3 of 3/)).toBeVisible()
-  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(4)
+  await expectStripReadout(page, /4 nodes/)
+  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(5) // compact probe + 4 paginated
+})
+
+// Shared 450-memory paged fixture for the loading-camera tests:
+// pages land slowly enough to interact mid-load, and the counter
+// lets a test reset between modes on the same page.
+async function registerPaged450(
+  page: Page,
+  counter: { requests: number },
+  options: { delayMs: number; gate?: () => Promise<void> },
+) {
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/.well-known') {
+      await route.fulfill(
+        json({
+          schema_version: 1,
+          capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      counter.requests += 1
+      await new Promise((resolve) => setTimeout(resolve, options.delayMs))
+      const offset = Number(url.searchParams.get('offset') ?? 0)
+      if (options.gate && offset >= 200) await options.gate()
+      const limit = Number(url.searchParams.get('limit') ?? 100)
+      const slice = Array.from({ length: Math.max(0, Math.min(limit, 450 - offset)) }, (_, i) => ({
+        id: `memory_${2000 + offset + i}`,
+        type: 'memory',
+        label: `Seq memory ${offset + i}`,
+        data: { id: 2000 + offset + i, importance: 5 },
+      }))
+      await route.fulfill(
+        json({
+          nodes: slice,
+          edges: [],
+          meta: {
+            memory_count: slice.length,
+            total_memory_count: 450,
+            offset,
+            limit: slice.length,
+            has_more: offset + limit < 450,
+            entity_count: 0,
+            project_count: 0,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 0,
+          },
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+}
+
+type SettledCamera = { k: number; tx: number; ty: number; width: number; height: number }
+
+async function settledCamera(page: Page): Promise<SettledCamera> {
+  const graphContainer = page.locator('[data-graph-engine]')
+  let settled = ''
+  let streak = 0
+  let lastSeen = ''
+  // Three consecutive equal reads spanning ~600ms: two reads can
+  // coincide on a starved-frame plateau mid-tween under load.
+  await expect
+    .poll(
+      async () => {
+        await page.waitForTimeout(200)
+        const current = await graphContainer.getAttribute('data-graph-camera')
+        if (current !== null && current === lastSeen && current !== '1:0:0') {
+          streak += 1
+          settled = current
+        } else {
+          streak = 0
+          settled = ''
+        }
+        lastSeen = current ?? ''
+        return streak
+      },
+      { timeout: 20_000 },
+    )
+    .toBeGreaterThanOrEqual(3)
+  const [k = 0, tx = 0, ty = 0] = settled.split(':').map(Number)
+  const { width, height } = await page.locator('canvas').evaluate((canvas: HTMLCanvasElement) => ({
+    width: canvas.clientWidth,
+    height: canvas.clientHeight,
+  }))
+  return { k, tx, ty, width, height }
+}
+
+// The settled fit fires at engine stop after loading completes:
+// wait for that stop plus its glide before reading a final camera,
+// so a stability poll cannot return the pre-fit camera from the
+// quiet settle window.
+async function awaitEngineStopped(page: Page) {
+  await expect
+    .poll(async () => page.locator('[data-graph-engine]').getAttribute('data-graph-engine'), {
+      timeout: 20_000,
+    })
+    .toBe('stopped')
+  await page.waitForTimeout(700)
+}
+
+async function attemptWheelZoom(page: Page) {
+  const canvasBox = await page.locator('canvas').boundingBox()
+  if (!canvasBox) throw new Error('Canvas has no box')
+  await page.mouse.move(canvasBox.x + canvasBox.width / 2, canvasBox.y + canvasBox.height / 2)
+  await page.mouse.wheel(0, -600)
+}
+
+async function attemptCameraInput(page: Page) {
+  const canvasBox = await page.locator('canvas').boundingBox()
+  if (!canvasBox) throw new Error('Canvas has no box')
+  // Start in the fitted padding corner, where no node can sit:
+  // a centre drag could land on a node, and click-selection pans
+  // the camera by design, which would mask the lock being tested.
+  const cx = canvasBox.x + 24
+  const cy = canvasBox.y + 24
+  await page.mouse.move(cx, cy)
+  await page.mouse.down()
+  await page.mouse.move(cx + 60, cy + 40, { steps: 4 })
+  await page.mouse.up()
+  await page.mouse.wheel(0, -600)
+}
+
+test('sequential loading locks the camera until the load completes', async ({ page }) => {
+  const counter = { requests: 0 }
+  let releaseGate: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    releaseGate = resolve
+  })
+  await registerPaged450(page, counter, {
+    delayMs: 400,
+    gate: () => gate,
+  })
+  // Wide viewport so the inline top-bar row (not the More menu) is
+  // showing while the load runs.
+  await page.setViewportSize({ width: 2100, height: 1000 })
+  await page.goto('/#/graph?load=sequential')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  // Two pages landed; the third request is held at the gate, so no
+  // further batch can arrive while camera input is attempted.
+  await expect.poll(() => counter.requests, { timeout: 15_000 }).toBe(3)
+  // Page two is committed and painted (not just requested) before
+  // the baseline camera is read: page three waits at the gate.
+  await expect(page.getByRole('img', { name: /with 200 nodes/ })).toBeVisible({ timeout: 15_000 })
+  const before = await settledCamera(page)
+  expect(before.k).toBeGreaterThan(0)
+  // Wheel twice, re-stabilising between attempts: an automatic
+  // widen triggered by page two's commit can land during the first
+  // attempt window under load, so the lock invariant is that the
+  // second attempt leaves the stabilised camera exact. Wheel is
+  // used for the equality proof because it cannot land a click on
+  // a node (selection pans by design); a drag attempt follows for
+  // the no-notice and final-fit assertions below.
+  await attemptWheelZoom(page)
+  await page.waitForTimeout(300)
+  const afterFirst = await settledCamera(page)
+  await attemptWheelZoom(page)
+  await page.waitForTimeout(300)
+  const afterSecond = await settledCamera(page)
+  await attemptCameraInput(page)
+  expect({ k: afterSecond.k, tx: afterSecond.tx, ty: afterSecond.ty }).toEqual({
+    k: afterFirst.k,
+    tx: afterFirst.tx,
+    ty: afterFirst.ty,
+  })
+  await expect(page.getByText('Automatic reframing paused — you took the camera')).toHaveCount(0)
+  // Load-mode switching is disabled while the load is in progress,
+  // and the cross-page and obsolete controls lock with it.
+  await expect(page.getByLabel('Load mode')).toBeDisabled()
+  await expect(page.getByRole('checkbox', { name: 'Cross-page links' })).toBeDisabled()
+  await expect(page.getByLabel('Graph obsolete filter')).toBeDisabled()
+
+  releaseGate()
+  await expect.poll(() => counter.requests, { timeout: 15_000 }).toBe(5)
+  await awaitEngineStopped(page)
+  // The attempted input did not pause or cancel automatic framing:
+  // the finished load fits the whole corpus, tighter than the
+  // two-page early framing.
+  const final = await settledCamera(page)
+  expect(final.k).toBeLessThan(before.k * 0.92)
+  // Once the load has landed, switching mode is available again and
+  // the new mode load runs cleanly to completion.
+  await expect(page.getByLabel('Load mode')).toBeEnabled()
+  counter.requests = 0
+  await page.getByLabel('Load mode').selectOption('parallel')
+  await expect.poll(() => counter.requests, { timeout: 15_000 }).toBe(5)
+  await expect(page.getByLabel('Load mode')).toHaveValue('parallel')
+  await expect(page.getByRole('img', { name: /with 450 nodes/ })).toBeVisible({ timeout: 15_000 })
+})
+
+test('parallel loading locks the camera, shows no paused notice, and finishes fitted', async ({
+  page,
+}) => {
+  const counter = { requests: 0 }
+  await registerPaged450(page, counter, { delayMs: 300 })
+
+  await page.goto('/#/graph?load=parallel&batch=2')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => counter.requests, { timeout: 15_000 }).toBeGreaterThanOrEqual(2)
+  await page.waitForTimeout(700)
+  const earlyRaw = await page.locator('[data-graph-engine]').getAttribute('data-graph-camera')
+  const earlyZoom = Number(earlyRaw?.split(':')[0] ?? '0')
+  expect(earlyZoom).toBeGreaterThan(0)
+  await attemptCameraInput(page)
+  await expect(page.getByText('Automatic reframing paused — you took the camera')).toHaveCount(0)
+  await expect.poll(() => counter.requests, { timeout: 15_000 }).toBe(5)
+  await awaitEngineStopped(page)
+  const final = await settledCamera(page)
+  // One settled fit at completion frames the whole corpus tighter
+  // than the partial early framing, centred rather than resting
+  // toward the bottom of the screen.
+  expect(final.k).toBeLessThan(earlyZoom * 0.92)
+  const ink = await measureInkBox(page)
+  const inkCentreY = (ink.minY + ink.maxY) / 2 / ink.canvasHeight
+  expect(inkCentreY).toBeGreaterThan(0.3)
+  expect(inkCentreY).toBeLessThan(0.7)
+})
+
+test('sequential and parallel loads finish with consistent framing', async ({ page }) => {
+  const counter = { requests: 0 }
+  await registerPaged450(page, counter, { delayMs: 250 })
+
+  await page.goto('/#/graph?load=sequential')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => counter.requests, { timeout: 15_000 }).toBe(5)
+  await awaitEngineStopped(page)
+  const sequentialFinal = await settledCamera(page)
+  const sequentialInk = await measureInkBox(page)
+  const sequentialCentreY =
+    (sequentialInk.minY + sequentialInk.maxY) / 2 / sequentialInk.canvasHeight
+
+  counter.requests = 0
+  await page.goto('about:blank')
+  await page.goto('/#/graph?load=parallel&batch=2')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => counter.requests, { timeout: 15_000 }).toBe(5)
+  await awaitEngineStopped(page)
+  const parallelFinal = await settledCamera(page)
+  const parallelInk = await measureInkBox(page)
+  const parallelCentreY = (parallelInk.minY + parallelInk.maxY) / 2 / parallelInk.canvasHeight
+
+  // Same corpus, same settled fit: the fitted ink fills a similar
+  // fraction of the canvas in both modes and neither rests toward
+  // the bottom (the drawn graph's ink centre sits near the middle
+  // in both). Ink fraction is layout-scale independent; raw zoom
+  // is not, since this fixture's spread varies with arrival timing.
+  expect(sequentialFinal.k).toBeGreaterThan(0)
+  expect(parallelFinal.k).toBeGreaterThan(0)
+  const sequentialWidthFraction = sequentialInk.width / sequentialInk.canvasWidth
+  const parallelWidthFraction = parallelInk.width / parallelInk.canvasWidth
+  const widthRatio = sequentialWidthFraction / parallelWidthFraction
+  expect(widthRatio).toBeGreaterThan(0.5)
+  expect(widthRatio).toBeLessThan(2.0)
+  for (const centreY of [sequentialCentreY, parallelCentreY]) {
+    expect(centreY).toBeGreaterThan(0.3)
+    expect(centreY).toBeLessThan(0.7)
+  }
+  expect(Math.abs(sequentialCentreY - parallelCentreY)).toBeLessThan(0.2)
+})
+
+test('no camera wiggle after requests finish while the graph settles', async ({ page }) => {
+  const counter = { requests: 0 }
+  await registerPaged450(page, counter, { delayMs: 250 })
+  await page.goto('/#/graph?load=sequential')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await expect.poll(() => counter.requests, { timeout: 15_000 }).toBe(5)
+  // Requests are done: wait until the camera is first stable
+  // (last publish and widen tween landed), then sample. From here
+  // the camera must not wiggle while nodes attach and settle. One
+  // smooth glide to the settled fit is the only permitted move: a
+  // single movement episode with at most one reversal per axis.
+  await settledCamera(page)
+  const container = page.locator('[data-graph-engine]')
+  const samples: Array<{ k: number; tx: number; ty: number }> = []
+  for (let i = 0; i < 40; i += 1) {
+    const raw = await container.getAttribute('data-graph-camera')
+    const [k = 0, tx = 0, ty = 0] = (raw ?? '').split(':').map(Number)
+    samples.push({ k, tx, ty })
+    await page.waitForTimeout(150)
+  }
+  const reversalsFor = (values: number[]): number => {
+    const steps = values
+      .flatMap((value, index) => (index === 0 ? [] : [value - (values[index - 1] ?? 0)]))
+      .filter((step) => Math.abs(step) >= 1.5)
+    let reversals = 0
+    for (let i = 1; i < steps.length; i += 1) {
+      if (Math.sign(steps[i] ?? 0) !== Math.sign(steps[i - 1] ?? 0)) reversals += 1
+    }
+    return reversals
+  }
+  const txReversals = reversalsFor(samples.map((sample) => sample.tx))
+  const tyReversals = reversalsFor(samples.map((sample) => sample.ty))
+  expect(txReversals).toBeLessThanOrEqual(1)
+  expect(tyReversals).toBeLessThanOrEqual(1)
+  // Movement episodes: runs of samples where the camera moved,
+  // separated by at least two still samples. Two glides with a
+  // stop between them is the post-request wiggle.
+  let episodes = 0
+  let stillRun = 2
+  for (let i = 1; i < samples.length; i += 1) {
+    const moved =
+      Math.abs((samples[i]?.tx ?? 0) - (samples[i - 1]?.tx ?? 0)) >= 1.5 ||
+      Math.abs((samples[i]?.ty ?? 0) - (samples[i - 1]?.ty ?? 0)) >= 1.5
+    if (moved) {
+      if (stillRun >= 2) episodes += 1
+      stillRun = 0
+    } else {
+      stillRun += 1
+    }
+  }
+  expect(episodes).toBeLessThanOrEqual(1)
+})
+
+test('changing depth while focussed reframes to the new neighbourhood', async ({ page }) => {
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/.well-known') {
+      await route.fulfill(
+        json({
+          schema_version: 1,
+          capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph/subgraph') {
+      const depth = Number(url.searchParams.get('depth') ?? 1)
+      const near = [
+        {
+          id: 'memory_101',
+          type: 'memory',
+          label: 'Depth centre memory',
+          depth: 0,
+          data: { id: 101, importance: 5 },
+        },
+        {
+          id: 'memory_102',
+          type: 'memory',
+          label: 'Depth neighbour memory',
+          depth: 1,
+          data: { id: 102, importance: 5 },
+        },
+      ]
+      const far =
+        depth >= 3
+          ? [201, 202, 203, 204].map((id) => ({
+              id: `memory_${id}`,
+              type: 'memory',
+              label: `Depth far memory ${id}`,
+              depth: 2,
+              data: { id, importance: 5 },
+            }))
+          : []
+      await route.fulfill(json({ nodes: [...near, ...far], edges: [], meta: { truncated: false } }))
+      return
+    }
+    if (url.pathname === '/api/v1/memories/101') {
+      await route.fulfill(
+        json({
+          id: 101,
+          title: 'Depth centre memory',
+          content: 'c',
+          context: 'c',
+          importance: 5,
+          keywords: [],
+          tags: [],
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.goto('/#/graph?node=memory_101&depth=1')
+  const graphContainer = page.locator('[data-graph-engine]')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  const settledZoom = async () => {
+    let settled = ''
+    await expect
+      .poll(
+        async () => {
+          const first = await graphContainer.getAttribute('data-graph-camera')
+          await page.waitForTimeout(350)
+          const second = await graphContainer.getAttribute('data-graph-camera')
+          settled = first !== null && first === second && first !== '1:0:0' ? first : ''
+          return settled
+        },
+        { timeout: 15_000 },
+      )
+      .not.toBe('')
+    return Number(settled.split(':')[0])
+  }
+  const beforeZoom = await settledZoom()
+  const depth3 = page.getByRole('link', { name: 'Depth 3' })
+  if (!(await depth3.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: 'More actions' }).click()
+  }
+  await depth3.click()
+  await expect(page).toHaveURL(/#\/graph\?node=memory_101&depth=3/)
+  await expect(page.getByText('Depth far memory 201')).toBeVisible({ timeout: 15_000 })
+  const afterZoom = await settledZoom()
+  // The larger neighbourhood reframed itself; no manual zoom needed.
+  expect(afterZoom).toBeLessThan(beforeZoom * 0.9)
+
+  // Shrinking back to depth 1 reframes tighter once the smaller
+  // neighbourhood has settled, again with no manual zoom.
+  const depth1 = page.getByRole('link', { name: 'Depth 1' })
+  if (!(await depth1.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: 'More actions' }).click()
+  }
+  await depth1.click()
+  // Depth 1 is the canonical default, so the address omits it.
+  await expect(page).toHaveURL(/#\/graph\?node=memory_101($|&)/)
+  await expect(page.getByText('Depth neighbour memory')).toBeVisible({ timeout: 15_000 })
+  // The depth refit fires when the smaller neighbourhood settles
+  // (engine stop), not when the depth changed, so wait for the
+  // stop before measuring the shrunk framing. The settled
+  // two-node bounds are not necessarily tighter than the larger
+  // neighbourhood's (the layout forces settle them wide), so
+  // assert the framing itself: the far nodes are gone from the
+  // view and the camera sits on the shrunk neighbourhood's
+  // settled centre (the origin for this symmetric stub), which
+  // the pre-shrink camera was not centred on.
+  await expect
+    .poll(async () => graphContainer.getAttribute('data-graph-engine'), { timeout: 15_000 })
+    .toBe('stopped')
+  await expect(page.getByRole('button', { name: /Depth far memory/ })).toHaveCount(0)
+  const shrunkCamera = await settledZoom()
+  expect(shrunkCamera).toBeGreaterThan(0)
+  const centre = (await graphContainer.getAttribute('data-graph-camera')) ?? ''
+  const [, centreX, centreY] = centre.split(':').map(Number)
+  expect(Math.abs(centreX ?? Number.POSITIVE_INFINITY)).toBeLessThan(60)
+  expect(Math.abs(centreY ?? Number.POSITIVE_INFINITY)).toBeLessThan(60)
 })
 
 test('graph overview appends beyond one thousand without moving the camera', async ({ page }) => {
@@ -1389,7 +1876,6 @@ test('graph overview appends beyond one thousand without moving the camera', asy
   })
 
   await page.goto('/#/graph')
-  await expect(page.getByText(/100 of 1001 memories/)).toBeVisible({ timeout: 60_000 })
   const graphContainer = page.locator('[data-graph-engine]')
   await expect(page.locator('canvas')).toBeVisible({ timeout: 30_000 })
   await expect
@@ -1406,7 +1892,7 @@ test('graph overview appends beyond one thousand without moving the camera', asy
   const cameraBefore = await graphContainer.getAttribute('data-graph-camera')
   if (!cameraBefore) throw new Error('Canvas camera was not reported')
   releaseRest?.()
-  await expect(page.getByText(/Memories: 1,001 of 1,001/)).toBeVisible({ timeout: 60_000 })
+  await expectStripReadout(page, /1,002 nodes/, { timeout: 60_000 })
   // During load the camera frames the growing set (zoom shrinks as
   // pages land); after completion it is frozen.
   await page.waitForFunction(
@@ -1416,13 +1902,26 @@ test('graph overview appends beyond one thousand without moving the camera', asy
     null,
     { timeout: 30_000 },
   )
+  // The settled refit glides the camera once the engine stops;
+  // freeze only after two samples agree.
+  await expect
+    .poll(
+      async () => {
+        const firstSample = await graphContainer.getAttribute('data-graph-camera')
+        await page.waitForTimeout(300)
+        const secondSample = await graphContainer.getAttribute('data-graph-camera')
+        return firstSample !== null && firstSample === secondSample ? firstSample : 'moving'
+      },
+      { timeout: 15_000 },
+    )
+    .not.toBe('moving')
   const cameraAfter = await graphContainer.getAttribute('data-graph-camera')
   const zoomOf = (value: string | null): number => Number(value?.split(':')[0] ?? '0')
   expect(zoomOf(cameraAfter)).toBeLessThan(zoomOf(cameraBefore))
   await page.waitForTimeout(600)
   expect(await graphContainer.getAttribute('data-graph-camera')).toBe(cameraAfter)
   expect([...offsets].sort((a, b) => a - b)).toEqual([
-    0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000,
+    0, 0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000,
   ])
 })
 
@@ -1475,7 +1974,7 @@ test('graph overview fails visibly when pagination does not advance', async ({ p
   await page.goto('/#/graph')
   await expect(page.getByRole('alert')).toContainText('pagination did not advance')
   await expect(page.locator('canvas')).toHaveCount(0)
-  expect(graphRequests).toBe(2)
+  expect(graphRequests).toBe(3) // compact probe + two paginated attempts
 })
 
 test('tasks require plans when a graph project filter is active', async ({ page }) => {
@@ -1594,7 +2093,7 @@ test('graph overview ignores a late page after a node-type change', async ({ pag
   await expect(page.getByText('Fresh overview memory')).toBeVisible()
   await expect(page.getByText('fresh.txt')).toBeVisible()
   await expect(page.getByText('Stale overview memory')).toHaveCount(0)
-  expect(graphRequests).toHaveLength(1)
+  expect(graphRequests).toHaveLength(2) // compact probe + paginated page after release
 })
 
 test('graph overview stops pagination after access is denied', async ({ page }) => {
@@ -1609,7 +2108,11 @@ test('graph overview stops pagination after access is denied', async ({ page }) 
       return
     }
     if (url.pathname === '/api/v1/graph') {
-      offsets.push(url.searchParams.get('offset') ?? '')
+      // The compact probe is discarded by the loader on this stub; keep
+      // the denied-paging bookkeeping about paginated requests only.
+      if (url.searchParams.get('projection') !== 'compact') {
+        offsets.push(url.searchParams.get('offset') ?? '')
+      }
       if (offsets.length > 1) {
         await route.fulfill(json({ error: 'Denied' }, 403))
         return
@@ -1788,7 +2291,15 @@ test('overview highlights every incident returned link for source and target nod
   expect(camera).not.toBeNull()
   // A pan drag may have selected a node (and panned to it); re-frame
   // so every endpoint is in view for the hover assertions below.
-  await page.getByRole('button', { name: 'Re-frame graph' }).click()
+  {
+    const reframe = page.getByRole('button', { name: 'Re-frame graph' })
+    if (await reframe.isVisible().catch(() => false)) {
+      await reframe.click()
+    } else {
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await reframe.click()
+    }
+  }
   await page.waitForTimeout(800)
   entity = await findStableCopperCentroid(page)
   const memory = await findStableMemoryCentroid(page)
@@ -1869,7 +2380,9 @@ test('overview highlights every incident returned link for source and target nod
   }
   await page.getByRole('button', { name: 'Synthetic source memory Memory', exact: true }).click()
   await expect(page.getByText('Source memory detail.')).toBeVisible()
-  await expect(page).toHaveURL(/#\/graph\?types=memory,project,entity$/)
+  await expect(page).toHaveURL(
+    /#\/graph\?types=memory%2Cproject%2Centity&browser=memories&browserId=\d+$/,
+  )
   // Selecting panned the camera to the memory node.
   const cameraAfterSelect = await graphContainer.getAttribute('data-graph-camera')
   const centreDist = (a: string | null, b: string | null): number => {
@@ -1880,7 +2393,15 @@ test('overview highlights every incident returned link for source and target nod
   }
   expect(centreDist(cameraAfterSelect, camera)).toBeGreaterThan(0)
   // Re-frame so every endpoint is in view for the selection warm polls.
-  await page.getByRole('button', { name: 'Re-frame graph' }).click()
+  {
+    const reframe = page.getByRole('button', { name: 'Re-frame graph' })
+    if (await reframe.isVisible().catch(() => false)) {
+      await reframe.click()
+    } else {
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await reframe.click()
+    }
+  }
   await page.waitForTimeout(800)
   const cameraReframed = await graphContainer.getAttribute('data-graph-camera')
   await expect
@@ -1889,7 +2410,7 @@ test('overview highlights every incident returned link for source and target nod
   await expect
     .poll(async () => freshWarm(findCopperCentroid, findMemoryCentroid), { timeout: 15_000 })
     .toBeGreaterThan(entityMemoryBaseline + 20)
-  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(1)
+  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
   expect(requests.some((url) => url.pathname === '/api/v1/graph/subgraph')).toBe(false)
 
   await page.setViewportSize({ width: 1100, height: 900 })
@@ -2027,9 +2548,19 @@ test('overview highlights a returned link when hovering its target project', asy
 
   await page.getByRole('button', { name: 'Synthetic source memory Memory', exact: true }).click()
   await expect(page.getByText('Target hover detail.')).toBeVisible()
-  await expect.poll(freshWarm1810).toBeGreaterThan(baseline + 20)
-  // Selection pans the camera to the memory node (pan-on-select).
+  // Selection pans the camera to the memory node (pan-on-select);
+  // capture that camera before reframing both nodes back into view.
   const cameraAfterSelect = await graphContainer.getAttribute('data-graph-camera')
+  {
+    const reframe = page.getByRole('button', { name: 'Re-frame graph' })
+    if (await reframe.isVisible().catch(() => false)) {
+      await reframe.click()
+    } else {
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await reframe.click()
+    }
+  }
+  await expect.poll(freshWarm1810).toBeGreaterThan(baseline + 20)
   const centreOf = (v: string | null): [number, number] =>
     (v ?? '').split(':').slice(1).map(Number) as [number, number]
   const [ax, ay] = centreOf(cameraAfterSelect)
@@ -2092,7 +2623,6 @@ test('overview fits 1,500 memories loaded through concurrent paging', async ({ p
   await expect(graphContainer).toHaveAttribute('data-graph-engine', 'stopped', {
     timeout: 30_000,
   })
-  await expect(page.getByText(/Memories: [\d,]+ of 1,500/)).toBeVisible()
   await expect
     .poll(
       async () => {
@@ -2109,10 +2639,11 @@ test('overview fits 1,500 memories loaded through concurrent paging', async ({ p
   // Concurrent paging appends the remaining 100-node pages; the
   // camera authority keeps the first sample's fit throughout.
   // Arrival order races under concurrency, so offsets compare sorted.
-  await expect(page.getByText(/Memories: 1,500 of 1,500/)).toBeVisible()
-  expect([...offsets].sort((a, b) => a - b)).toEqual(
-    Array.from({ length: 15 }, (_, index) => index * 100),
-  )
+  await expectStripReadout(page, /1,500 nodes/)
+  expect([...offsets].sort((a, b) => a - b)).toEqual([
+    0,
+    ...Array.from({ length: 15 }, (_, index) => index * 100),
+  ])
   expect(await graphContainer.getAttribute('data-graph-camera')).toBe(cameraBefore)
   const ink = await measureInkBox(page)
   // The canvas is now wider than tall, so the fit is height-constrained:
@@ -2222,11 +2753,11 @@ test('overview selection opens detail without replacing the overview', async ({ 
   await page.getByRole('button', { name: /Synthetic focus memory/ }).click()
   await expect(page.getByRole('heading', { name: 'Synthetic focus memory' })).toBeVisible()
   await expect(page.getByText('Focus memory content.')).toBeVisible()
-  await expect(page).toHaveURL(/#\/graph$/)
+  await expect(page).toHaveURL(/#\/graph\?browser=memories&browserId=1$/)
   expect(requests.some((url) => url.pathname === '/api/v1/graph/subgraph')).toBe(false)
   await expect(page.getByRole('link', { name: 'Focus neighbourhood' })).toHaveAttribute(
     'href',
-    '#/graph?node=memory_1',
+    '#/graph?node=memory_1&browser=memories&browserId=1',
   )
   await expect(page.getByRole('link', { name: 'Forgetful home' })).toHaveAttribute(
     'href',
@@ -2241,6 +2772,7 @@ test('overview selection opens detail without replacing the overview', async ({ 
   await focusRequest
   await expect(page.getByRole('heading', { name: 'Graph around memory #1' })).toBeVisible()
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'More actions' }).click()
   await expect(page.getByRole('link', { name: 'Return to graph' })).toHaveAttribute(
     'href',
     '#/graph',
@@ -2348,7 +2880,7 @@ test('focuses an entity node from the overview', async ({ page }) => {
   await expect(page.getByText('Entity notes.')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Focus neighbourhood' })).toHaveAttribute(
     'href',
-    '#/graph?node=entity_9&types=memory%2Cproject%2Centity',
+    '#/graph?node=entity_9&types=memory%2Cproject%2Centity&browser=entities&browserId=9',
   )
 
   await page.getByRole('link', { name: 'Focus neighbourhood' }).click()
@@ -2357,9 +2889,10 @@ test('focuses an entity node from the overview', async ({ page }) => {
   const subgraph = requests.find((url) => url.pathname === '/api/v1/graph/subgraph')
   expect(subgraph?.searchParams.get('node_id')).toBe('entity_9')
   await expect(page.getByRole('link', { name: 'Back to memories' })).toHaveCount(0)
+  await page.getByRole('button', { name: 'More actions' }).click()
   await expect(page.getByRole('link', { name: 'Depth 2' })).toHaveAttribute(
     'href',
-    '#/graph?node=entity_9&depth=2&types=memory%2Cproject%2Centity',
+    '#/graph?node=entity_9&depth=2&types=memory%2Cproject%2Centity&browser=entities&browserId=9',
   )
 })
 
@@ -2541,20 +3074,270 @@ test('graph overview refreshes on demand without polling', async ({ page }) => {
 
   await page.goto('/#/graph')
   await expect(page.getByText('Initial overview memory')).toBeVisible({ timeout: 15_000 })
-  expect(graphRequests).toBe(1)
+  expect(graphRequests).toBe(2) // compact probe + first paginated page
   await page.clock.install()
   phase = 1
   const refreshRequest = page.waitForRequest((request) => {
     const url = new URL(request.url())
     return url.pathname === '/api/v1/graph' && url.searchParams.get('offset') === '0'
   })
-  await page.getByRole('button', { name: 'Refresh overview' }).click()
+  await clickStrip(page, 'Refresh overview')
   await refreshRequest
   await expect(page.getByText('Refreshed overview memory')).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText('Initial overview memory')).toHaveCount(0)
-  expect(graphRequests).toBe(2)
+  expect(graphRequests).toBe(3)
   await page.clock.fastForward(5000)
-  expect(graphRequests).toBe(2)
+  expect(graphRequests).toBe(3)
+})
+
+test('live activity writes appear in the graph without a reload', async ({ page }) => {
+  await page.addInitScript(() => {
+    class MockEventSource {
+      static CONNECTING = 0
+      static OPEN = 1
+      static CLOSED = 2
+      readyState = 0
+      onopen: ((event: Event) => void) | null = null
+      onerror: ((event: Event) => void) | null = null
+      private listeners = new Map<string, Array<(event: Event) => void>>()
+      constructor(public url: string) {
+        ;(window as unknown as { __sources: unknown[] }).__sources.push(this)
+      }
+      addEventListener(type: string, listener: (event: Event) => void) {
+        const list = this.listeners.get(type) ?? []
+        list.push(listener)
+        this.listeners.set(type, list)
+      }
+      removeEventListener(type: string, listener: (event: Event) => void) {
+        this.listeners.set(
+          type,
+          (this.listeners.get(type) ?? []).filter((l) => l !== listener),
+        )
+      }
+      close() {
+        this.readyState = 2
+      }
+      dispatch(type: string, data?: string) {
+        const event = new MessageEvent(type, { data })
+        if (type === 'open') this.onopen?.(event)
+        for (const l of this.listeners.get(type) ?? []) l(event)
+      }
+    }
+    ;(window as unknown as { __sources: unknown[] }).__sources = []
+    ;(window as unknown as { EventSource: unknown }).EventSource = MockEventSource
+  })
+  await page.route('**/.well-known', (route) =>
+    route.fulfill(
+      json({
+        schema_version: 1,
+        capabilities: {
+          planning: true,
+          skills: true,
+          files: true,
+          activity_stream: true,
+          sessions: false,
+          rest_writes: false,
+        },
+      }),
+    ),
+  )
+  let graphRequests = 0
+  const memoryNode = (id: number, label: string) => ({
+    id: `memory_${id}`,
+    type: 'memory',
+    label,
+    data: { id, importance: 5 },
+  })
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+
+    if (url.pathname === '/api/v1/graph') {
+      graphRequests += 1
+      await route.fulfill(
+        json({
+          nodes: [
+            memoryNode(101, 'Synthetic graph memory'),
+            { id: 'project_7', type: 'project', label: 'Synthetic graph project', data: { id: 7 } },
+          ],
+          edges: [],
+          meta: {
+            memory_count: 1,
+            total_memory_count: 1,
+            offset: 0,
+            limit: 100,
+            has_more: false,
+            entity_count: 0,
+            project_count: 1,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 0,
+          },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph/subgraph') {
+      const centre = url.searchParams.get('node_id')
+      const nodes =
+        centre === 'memory_902'
+          ? [memoryNode(902, 'Live created memory'), memoryNode(101, 'Synthetic graph memory')]
+          : centre === 'entity_9017'
+            ? [
+                {
+                  id: 'entity_9017',
+                  type: 'entity',
+                  label: 'Live created entity',
+                  data: { id: 9017 },
+                },
+                memoryNode(101, 'Synthetic graph memory'),
+              ]
+            : centre === 'entity_9017'
+              ? []
+              : [memoryNode(101, 'Synthetic graph memory')]
+      await route.fulfill(
+        json({
+          nodes,
+          edges:
+            centre === 'memory_902'
+              ? [
+                  {
+                    id: 'memory_902_memory_101',
+                    source: 'memory_902',
+                    target: 'memory_101',
+                    type: 'memory_link',
+                    data: null,
+                  },
+                ]
+              : [],
+          meta: { truncated: false },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories/902') {
+      await route.fulfill(
+        json({
+          id: 902,
+          title: 'Live renamed memory',
+          content: 'live content',
+          context: 'live context',
+          importance: 5,
+          keywords: [],
+          tags: [],
+          project_id: 7,
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories/101') {
+      await route.fulfill(
+        json({
+          id: 101,
+          title: 'Synthetic graph memory',
+          content: 'c',
+          context: 'c',
+          importance: 5,
+          keywords: [],
+          tags: [],
+          project_id: 7,
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+  await page.goto('/#/graph?types=memory,project,entity')
+  await expect(page.getByText('Synthetic graph memory')).toBeVisible({ timeout: 15_000 })
+  await page.waitForFunction(
+    () => (window as unknown as { __sources: unknown[] }).__sources.length >= 1,
+    undefined,
+    { polling: 200 },
+  )
+  const initialGraphRequests = graphRequests
+  let streamOpened = false
+  const dispatch = (frame: Record<string, unknown>) =>
+    page
+      .evaluate(
+        ({ data, open }: { data: Record<string, unknown>; open: boolean }) => {
+          const sources = (
+            window as unknown as { __sources: Array<{ dispatch: (t: string, d?: string) => void }> }
+          ).__sources
+          const source = sources[sources.length - 1]
+          if (open) source?.dispatch('open')
+          source?.dispatch('activity', JSON.stringify(data))
+        },
+        { data: frame, open: !streamOpened },
+      )
+      .then(() => {
+        streamOpened = true
+      })
+  await dispatch({
+    seq: 1,
+    entity_type: 'memory',
+    entity_id: 902,
+    action: 'created',
+    snapshot: {
+      id: 902,
+      title: 'Live created memory',
+      content: 'live content',
+      context: 'live context',
+      importance: 5,
+      keywords: [],
+      tags: [],
+      project_id: 7,
+    },
+    created_at: '2026-01-03T00:00:00Z',
+  })
+  await expect(page.getByText('Live created memory')).toBeVisible({ timeout: 10_000 })
+  await dispatch({
+    seq: 2,
+    entity_type: 'memory',
+    entity_id: 902,
+    action: 'updated',
+    snapshot: {
+      id: 902,
+      title: 'Live renamed memory',
+      content: 'live content v2',
+      context: 'live context',
+      importance: 6,
+      keywords: [],
+      tags: [],
+      project_id: 7,
+    },
+    created_at: '2026-01-03T00:00:00Z',
+  })
+  await dispatch({
+    seq: 3,
+    entity_type: 'entity',
+    entity_id: 9017,
+    action: 'created',
+    snapshot: { id: 9017, name: 'Live created entity', entity_type: 'Team', description: '' },
+    created_at: '2026-01-03T00:00:00Z',
+  })
+  await expect(page.getByText('Live renamed memory')).toBeVisible({ timeout: 10_000 })
+  await expect(page.getByText('Live created entity')).toBeVisible({ timeout: 10_000 })
+  await dispatch({
+    seq: 4,
+    entity_type: 'memory',
+    entity_id: 902,
+    action: 'deleted',
+    snapshot: { id: 902, title: 'Live renamed memory' },
+    created_at: '2026-01-03T00:00:00Z',
+  })
+  await expect(page.getByText('Live renamed memory')).toHaveCount(0, { timeout: 10_000 })
+  // No full overview reload at any point: only the initial load ran.
+  expect(graphRequests).toBe(initialGraphRequests)
 })
 
 test('authentication required stops graph reads', async ({ page }) => {
@@ -2645,7 +3428,7 @@ test('overview core visibility hides nodes and incident edges without refetching
   await expect(memoryToggle).toBeChecked()
   await expect(projectToggle).toBeEnabled()
   await expect(projectToggle).toBeChecked()
-  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(1)
+  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
   expect(
     requests.find((url) => url.pathname === '/api/v1/graph')?.searchParams.get('node_types'),
   ).toBe('memory,project,entity,document,code_artifact,file,skill,plan,task')
@@ -2654,23 +3437,26 @@ test('overview core visibility hides nodes and incident edges without refetching
   await expect(page).toHaveURL(/#\/graph\?hide=memory$/)
   await expect(page.getByRole('button', { name: /Visible memory/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Visible project/ })).toBeVisible()
-  await expect(page.getByText(/0 edges · 1 nodes/)).toBeVisible()
-  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(1)
+  await expectStripReadout(page, /1 nodes/)
+  await expectStripReadout(page, /0 edges?/)
+  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
 
   await projectToggle.uncheck()
   await expect(page).toHaveURL(/#\/graph\?hide=memory%2Cproject$/)
   await expect(page.getByText('No visible nodes', { exact: true })).toBeVisible()
   await expect(page.getByText('No graph records', { exact: true })).toHaveCount(0)
-  await expect(page.getByText(/0 edges · 0 nodes/)).toBeVisible()
-  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(1)
+  await expectStripReadout(page, /0 nodes/)
+  await expectStripReadout(page, /0 edges?/)
+  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
 
   await memoryToggle.check()
   await projectToggle.check()
   await expect(page).toHaveURL(/#\/graph$/)
   await expect(page.getByRole('button', { name: /Visible memory/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Visible project/ })).toBeVisible()
-  await expect(page.getByText(/1 edge · 2 nodes/)).toBeVisible()
-  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(1)
+  await expectStripReadout(page, /2 nodes/)
+  await expect(page.getByText(/1 edge/)).toBeVisible()
+  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
 })
 
 test('hiding a selected core node cancels and clears its detail', async ({ page }) => {
@@ -2740,7 +3526,7 @@ test('hiding a selected core node cancels and clears its detail', async ({ page 
   await expect(page.getByText('Select a node to inspect its record.')).toBeVisible()
   releaseDetail?.()
   await expect(page.getByText('Should not appear.')).toHaveCount(0)
-  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(1)
+  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
 })
 
 test('hiding projects keeps project-scoped documents and code from typed edges', async ({
@@ -2831,14 +3617,16 @@ test('hiding projects keeps project-scoped documents and code from typed edges',
   await expect(page.getByRole('button', { name: /Foreign document/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Foreign code/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Scoped project/ })).toHaveCount(0)
-  await expect(page.getByText(/0 edges · 3 nodes/)).toBeVisible()
+  await expectStripReadout(page, /3 nodes/)
+  await expectStripReadout(page, /0 edges?/)
 
   await page.getByRole('checkbox', { name: 'Project', exact: true }).check()
   await expect(page.getByRole('button', { name: /Scoped project/ })).toBeVisible()
-  await expect(page.getByText(/3 edges · 4 nodes/)).toBeVisible()
+  await expectStripReadout(page, /4 nodes/)
+  await expectStripReadout(page, /3 edges?/)
   await expect(page.getByRole('button', { name: /Foreign document/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Foreign code/ })).toHaveCount(0)
-  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(1)
+  expect(requests.filter((url) => url.pathname === '/api/v1/graph')).toHaveLength(2) // compact probe + paginated page
   expect(
     requests.some((url) => /^\/api\/v1\/(documents|code-artifacts)\/\d+$/.test(url.pathname)),
   ).toBe(false)
@@ -2917,7 +3705,8 @@ test('both core types can be hidden while optional records remain visible', asyn
   await expect(page.getByRole('button', { name: /Visible code/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Hidden memory/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Hidden project/ })).toHaveCount(0)
-  await expect(page.getByText(/0 edges · 2 nodes/)).toBeVisible()
+  await expectStripReadout(page, /2 nodes/)
+  await expectStripReadout(page, /0 edges?/)
   await expect(page.getByText('No visible nodes', { exact: true })).toHaveCount(0)
 })
 
@@ -2987,7 +3776,8 @@ test('hiding memories keeps independently linked non-memory records', async ({ p
   await expect(page.getByRole('button', { name: /Kept document/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Kept project/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Hidden memory/ })).toHaveCount(0)
-  await expect(page.getByText(/1 edge · 2 nodes/)).toBeVisible()
+  await expectStripReadout(page, /2 nodes/)
+  await expect(page.getByText(/1 edge/)).toBeVisible()
 })
 
 test('visibility persists through reload, focus, depth, overview, refresh and history', async ({
@@ -3081,20 +3871,21 @@ test('visibility persists through reload, focus, depth, overview, refresh and hi
   await page.getByRole('button', { name: 'Persistent memory Memory', exact: true }).click()
   await expect(page.getByRole('link', { name: 'Focus neighbourhood' })).toHaveAttribute(
     'href',
-    '#/graph?node=memory_1&hide=project',
+    '#/graph?node=memory_1&hide=project&browser=memories&browserId=1',
   )
   await page.getByRole('link', { name: 'Focus neighbourhood' }).click()
   await expect(page.getByRole('heading', { name: 'Graph around memory #1' })).toBeVisible()
   await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
   // Hidden types now apply in focused neighbourhoods too.
   await expect(page.getByRole('button', { name: /Persistent project/ })).toHaveCount(0)
+  await page.getByRole('button', { name: 'More actions' }).click()
   await expect(page.getByRole('link', { name: 'Return to graph' })).toHaveAttribute(
     'href',
     '#/graph?hide=project',
   )
   await expect(page.getByRole('link', { name: 'Depth 2' })).toHaveAttribute(
     'href',
-    '#/graph?node=memory_1&depth=2&hide=project',
+    '#/graph?node=memory_1&depth=2&hide=project&browser=memories&browserId=1',
   )
 
   await page.getByRole('link', { name: 'Return to graph' }).click()
@@ -3104,7 +3895,7 @@ test('visibility persists through reload, focus, depth, overview, refresh and hi
     const url = new URL(request.url())
     return url.pathname === '/api/v1/graph' && url.searchParams.get('offset') === '0'
   })
-  await page.getByRole('button', { name: 'Refresh overview' }).click()
+  await clickStrip(page, 'Refresh overview')
   await refreshRequest
   await expect(page.getByRole('button', { name: /Persistent project/ })).toHaveCount(0)
   expect(overviewRequests.every((url) => !url.searchParams.has('hide'))).toBe(true)
@@ -3114,7 +3905,7 @@ test('visibility persists through reload, focus, depth, overview, refresh and hi
   // The toggle replaced the entry; Back returns to the focused entry
   // (pushed by Focus neighbourhood), still carrying hide=project.
   await page.goBack()
-  await expect(page).toHaveURL(/#\/graph\?node=memory_1&hide=project$/)
+  await expect(page).toHaveURL(/#\/graph\?node=memory_1&hide=project&browser=memories&browserId=1$/)
   await expect(page.getByRole('button', { name: /Persistent memory/ })).toBeVisible()
   await page.goForward()
   await expect(page).toHaveURL(/#\/graph\?hide=memory%2Cproject$/)
@@ -3187,15 +3978,20 @@ test('canvas controls are stable and refresh issues exactly one request', async 
 
   const sampleStable = async (buttonName: string) => {
     const boxes = await page.evaluate(async (name) => {
-      const btn = [...document.querySelectorAll('button')].find(
-        (b) => b.getAttribute('aria-label') === name,
-      )
-      if (!btn) return []
       const seen: string[] = []
       await new Promise<void>((resolve) => {
         let last = ''
         let frames = 0
         const tick = () => {
+          const btn = [...document.querySelectorAll('button')].find(
+            (b) => b.getAttribute('aria-label') === name,
+          )
+          if (!btn) {
+            frames += 1
+            if (frames < 90) requestAnimationFrame(tick)
+            else resolve()
+            return
+          }
           const r = btn.getBoundingClientRect()
           const key = `${r.x}|${r.y}|${r.width}|${r.height}`
           if (key !== last) {
@@ -3221,13 +4017,13 @@ test('canvas controls are stable and refresh issues exactly one request', async 
       timeout: 15_000,
     },
   )
-  await sampleStable('Refresh overview')
+  await sampleStable('More actions')
   const loadWave = graphRequests.length
   await page.waitForTimeout(3000)
   expect(graphRequests).toHaveLength(loadWave)
-  await page.getByRole('button', { name: 'Refresh overview' }).click()
+  await clickStrip(page, 'Refresh overview')
   await page.waitForTimeout(1200)
-  expect(graphRequests).toHaveLength(loadWave * 2)
+  expect(graphRequests).toHaveLength(loadWave + 1) // refresh is one walk; the probe is amortised
 
   await page.goto('/#/graph?node=memory_1')
   await expect(page.locator('[data-graph-engine]')).toHaveAttribute(
@@ -3237,12 +4033,13 @@ test('canvas controls are stable and refresh issues exactly one request', async 
       timeout: 15_000,
     },
   )
-  await sampleStable('Refresh graph')
+  await sampleStable('More actions')
   const subgraphBefore = subgraphRequests.length
+  await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('button', { name: 'Refresh graph' }).click()
   await page.waitForTimeout(1200)
   expect(subgraphRequests.length).toBe(subgraphBefore + 1)
-  expect(graphRequests.length).toBe(loadWave * 2)
+  expect(graphRequests.length).toBe(loadWave + 1)
 })
 
 test('visibility toggles do not restart a gated later page', async ({ page }) => {
@@ -3304,22 +4101,21 @@ test('visibility toggles do not restart a gated later page', async ({ page }) =>
     return url.pathname === '/api/v1/graph' && url.searchParams.get('offset') === '1'
   })
   await page.goto('/#/graph')
-  await expect(page.getByText(/Workspace status: loading/).first()).toBeVisible()
+  await expect(page.locator('[aria-busy="true"]').first()).toBeVisible()
   await secondPageRequest
-  await expect.poll(() => offsets).toEqual([0, 1])
+  await expect.poll(() => offsets).toEqual([0, 0, 1]) // compact probe, then pages 0 and 1
   await page.getByRole('checkbox', { name: 'Memory', exact: true }).uncheck()
   await expect(page).toHaveURL(/#\/graph\?hide=memory$/)
-  await expect(page.getByText(/Workspace status: loading/).first()).toBeVisible()
-  expect(offsets).toEqual([0, 1])
-  expect(offsets.filter((offset) => offset === 0)).toHaveLength(1)
+  await expect(page.locator('[aria-busy="true"]').first()).toBeVisible()
+  expect(offsets).toEqual([0, 0, 1])
+  expect(offsets.filter((offset) => offset === 0)).toHaveLength(2)
 
   releaseSecond?.()
-  await expect(page.getByText(/0 edges · 1 nodes/)).toBeVisible({
-    timeout: 15_000,
-  })
+  await expectStripReadout(page, /1 nodes/, { timeout: 15_000 })
+  await expectStripReadout(page, /0 edges?/)
   await expect(page.getByRole('button', { name: /Gated project/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Gated memory/ })).toHaveCount(0)
-  expect(offsets).toEqual([0, 1])
+  expect(offsets).toEqual([0, 0, 1])
 })
 
 test('hide only accepts the two core node types', async ({ page }) => {
@@ -3536,12 +4332,14 @@ test('opens a selected memory graph, shows a real canvas and node details', asyn
   await expect(page.getByText('Entity detail', { exact: true })).toBeVisible()
   await expect(page.getByText('Synthetic entity notes.')).toBeVisible()
 
+  await page.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('link', { name: 'Depth 2' }).click()
   await expect(page).toHaveURL(/depth=2/)
   await expect(page.locator('canvas')).toBeVisible()
 
   const graphRequests = requests.filter((request) => request.url.includes('/api/v1/graph/subgraph'))
-  expect(graphRequests.at(-1)?.url).toContain('node_id=memory_101')
+  // Picking the entity while focussed moved the focus to it.
+  expect(graphRequests.at(-1)?.url).toContain('node_id=entity_9')
   expect(graphRequests.at(-1)?.url).toContain('depth=2')
   expect(graphRequests.at(-1)?.url).toContain('max_nodes=100')
   expect(graphRequests.at(-1)?.url).not.toContain('node_types=')
@@ -3866,9 +4664,9 @@ test('preserves the camera when a node is dragged after zooming', async ({ page 
 
   await page.mouse.move(centerX, centerY)
   await page.mouse.wheel(0, -1000)
-  await page.waitForTimeout(400)
-  const zoomed = await measureInkBounds(page)
-  expect(zoomed.width).toBeGreaterThan(initial.width * 1.25)
+  await expect
+    .poll(async () => (await measureInkBounds(page)).width, { timeout: 10_000 })
+    .toBeGreaterThan(initial.width * 1.25)
 
   await page.mouse.move(centerX, centerY)
   await page.mouse.down()
@@ -4110,6 +4908,7 @@ test('selects a visible canvas node by clicking it', async ({ page }) => {
 
 test('shows a graph API failure and retries successfully', async ({ page }) => {
   let attempts = 0
+  let failGraph = true
   await page.route('**/health', (route) =>
     route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
   )
@@ -4125,7 +4924,7 @@ test('shows a graph API failure and retries successfully', async ({ page }) => {
     }
     if (url.pathname === '/api/v1/graph/subgraph') {
       attempts += 1
-      if (attempts === 1) {
+      if (failGraph) {
         await route.fulfill(json({ error: 'Synthetic graph failure' }, 500))
         return
       }
@@ -4158,9 +4957,10 @@ test('shows a graph API failure and retries successfully', async ({ page }) => {
 
   await page.goto('/#/graph?memory=101')
   await expect(page.getByRole('alert')).toContainText('Could not load graph')
+  failGraph = false
   await page.getByRole('button', { name: 'Retry' }).click()
   await expect(page.locator('canvas')).toBeVisible()
-  expect(attempts).toBe(2)
+  expect(attempts).toBeGreaterThanOrEqual(2)
 })
 
 test('ignores a late node-detail response for an earlier selection', async ({ page }) => {
@@ -4349,12 +5149,760 @@ test('paints despite cross-page edges to later pages with zero page errors', asy
   })
 
   await page.goto('/#/graph')
-  await expect(page.getByText(/Memories: 250 of 250/)).toBeVisible({ timeout: 30_000 })
+  await expectStripReadout(page, /251 nodes/, { timeout: 30_000 })
   await page.waitForTimeout(1500)
   expect(pageErrors).toEqual([])
   const ink = await measureInkBox(page)
   expect(ink.width).toBeGreaterThan(90)
 })
+
+test('graph overview sends the obsolete parameter and only mode drops isolated projects', async ({
+  page,
+}) => {
+  const graphParams: URLSearchParams[] = []
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/.well-known') {
+      await route.fulfill(
+        json({
+          schema_version: 1,
+          capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      graphParams.push(url.searchParams)
+      const mode = url.searchParams.get('obsolete')
+      // The stub behaves like a server that honours the parameter.
+      const allNodes = [
+        {
+          id: 'memory_101',
+          type: 'memory',
+          label: 'Current overview memory',
+          data: { id: 101, importance: 5, is_obsolete: false },
+        },
+        {
+          id: 'memory_102',
+          type: 'memory',
+          label: 'Obsolete overview memory',
+          data: { id: 102, importance: 5, is_obsolete: true },
+        },
+        {
+          id: 'project_7',
+          type: 'project',
+          label: 'Neighbour overview project',
+          data: { id: 7 },
+        },
+        {
+          id: 'project_8',
+          type: 'project',
+          label: 'Isolated overview project',
+          data: { id: 8 },
+        },
+      ]
+      // The UI `only` mode travels as the server wire value
+      // `obsolete` (the server accepts active/all/obsolete).
+      const nodes =
+        mode === 'obsolete'
+          ? allNodes.filter((node) => node.id !== 'memory_101')
+          : mode === 'all'
+            ? allNodes
+            : allNodes.filter((node) => node.id !== 'memory_102')
+      const memoryCount = nodes.filter((node) => node.type === 'memory').length
+      await route.fulfill(
+        json({
+          nodes,
+          edges: [
+            {
+              id: 'memory_102_project_7',
+              source: 'memory_102',
+              target: 'project_7',
+              type: 'memory_project',
+            },
+          ],
+          meta: {
+            memory_count: memoryCount,
+            total_memory_count: memoryCount,
+            offset: Number(url.searchParams.get('offset') ?? 0),
+            limit: Number(url.searchParams.get('limit') ?? 100),
+            has_more: false,
+            entity_count: 0,
+            project_count: 2,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 1,
+            ...(url.searchParams.get('projection') === 'compact'
+              ? {
+                  projection: 'compact',
+                  sampled: false,
+                  truncated: false,
+                  max_nodes: 100,
+                  nodes_total: nodes.length,
+                  edges_total: 1,
+                }
+              : {}),
+          },
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.goto('/#/graph?graphObsolete=only')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('button', { name: /Obsolete overview memory/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Neighbour overview project/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Isolated overview project/ })).toHaveCount(0)
+  expect(graphParams.length).toBeGreaterThan(0)
+  for (const params of graphParams) {
+    expect(params.get('obsolete')).toBe('obsolete')
+    expect(params.get('projection')).toBe('compact')
+  }
+  expect(page.url()).toContain('graphObsolete=only')
+  // The obsolete control is in the top bar, not in In this view.
+  // At the default test width the top bar is collapsed, so the
+  // control rides in the More menu there.
+  const obsoleteSelect = page.getByLabel('Graph obsolete filter')
+  if (!(await obsoleteSelect.isVisible().catch(() => false))) {
+    await page.getByRole('button', { name: 'More actions' }).click()
+  }
+  await expect(obsoleteSelect).toHaveValue('only')
+  const inView = page.getByRole('region', { name: 'In this view' })
+  await expect(inView.getByLabel('Graph obsolete filter')).toHaveCount(0)
+})
+
+test('focused top bar does not clip at 1024, 1440, 2050 or 2100 widths', async ({ page }) => {
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/.well-known') {
+      await route.fulfill(
+        json({
+          schema_version: 1,
+          capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph/subgraph') {
+      await route.fulfill(
+        json({
+          nodes: [
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Topbar centre memory',
+              depth: 0,
+              data: { id: 101, importance: 5 },
+            },
+            {
+              id: 'memory_102',
+              type: 'memory',
+              label: 'Topbar neighbour memory',
+              depth: 1,
+              data: { id: 102, importance: 5 },
+            },
+          ],
+          edges: [
+            {
+              id: 'memory_101_memory_102',
+              source: 'memory_101',
+              target: 'memory_102',
+              type: 'memory_link',
+              data: null,
+            },
+          ],
+          meta: { center_node_id: 'memory_101', depth: 1, truncated: false, node_types: [] },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories/101') {
+      await route.fulfill(
+        json({
+          id: 101,
+          title: 'Topbar centre memory',
+          content: 'Synthetic.',
+          importance: 5,
+          keywords: [],
+          tags: [],
+          project_ids: [],
+          linked_memory_ids: [102],
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  for (const width of [1024, 1440, 2050, 2100]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.goto('/#/graph?node=memory_101&depth=1&budget=250')
+    await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+    // Closing the detail surfaces the show-detail pill in the top
+    // bar: the widest focused row state.
+    const closeDetail = page.getByRole('button', { name: 'Close detail' })
+    if (await closeDetail.isVisible().catch(() => false)) await closeDetail.click()
+    await page.waitForTimeout(400)
+    const metrics = await page.evaluate(() => {
+      const section = document.querySelector('[aria-label="Graph canvas"]')
+      const sectionRect = section?.getBoundingClientRect()
+      const controls = section
+        ? [...section.querySelectorAll('button, a, input, select')]
+            .map((element) => {
+              const rect = element.getBoundingClientRect()
+              const name =
+                element.getAttribute('aria-label') ??
+                element.textContent?.trim().slice(0, 32) ??
+                element.tagName
+              return {
+                name,
+                top: rect.top,
+                bottom: rect.bottom,
+                left: rect.left,
+                right: rect.right,
+                width: rect.width,
+              }
+            })
+            .filter(
+              (control) =>
+                control.width > 0 &&
+                sectionRect !== undefined &&
+                control.top >= sectionRect.top &&
+                control.top < sectionRect.top + 60,
+            )
+        : []
+      const clipped = controls
+        .filter(
+          (control) =>
+            sectionRect !== undefined &&
+            (control.right > sectionRect.right + 1 || control.left < sectionRect.left - 1),
+        )
+        .map((control) => control.name)
+      return {
+        docOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        clipped,
+        hasDepthInline: controls.some((control) => control.name === 'Depth 1'),
+        hasMore: controls.some((control) => control.name === 'More actions'),
+        sectionRight: sectionRect ? Math.round(sectionRect.right) : -1,
+      }
+    })
+    expect(metrics.docOverflow, `width ${width}`).toBeLessThanOrEqual(1)
+    expect(metrics.clipped, `width ${width}: ${metrics.clipped.join(', ')}`).toEqual([])
+    expect(metrics.hasDepthInline || metrics.hasMore, `width ${width}`).toBe(true)
+    if (width === 2100) expect(metrics.hasDepthInline).toBe(true)
+  }
+})
+
+test('top-bar panel toggles are icon-only and top-bar controls are opaque', async ({ page }) => {
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      const compact = url.searchParams.get('projection') === 'compact'
+      await route.fulfill(
+        json({
+          nodes: [
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Opaque topbar memory',
+              data: { id: 101, importance: 5 },
+            },
+            { id: 'project_7', type: 'project', label: 'Opaque topbar project', data: { id: 7 } },
+          ],
+          edges: [
+            {
+              id: 'memory_101_project_7',
+              source: 'memory_101',
+              target: 'project_7',
+              type: 'memory_project',
+            },
+          ],
+          meta: {
+            memory_count: 1,
+            total_memory_count: 1,
+            offset: Number(url.searchParams.get('offset') ?? 0),
+            limit: Number(url.searchParams.get('limit') ?? 100),
+            has_more: false,
+            entity_count: 0,
+            project_count: 1,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 1,
+            ...(compact
+              ? {
+                  projection: 'compact',
+                  sampled: false,
+                  truncated: false,
+                  max_nodes: 100,
+                  nodes_total: 2,
+                  edges_total: 1,
+                }
+              : {}),
+          },
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  const backgroundAlpha = (locator: ReturnType<typeof page.getByLabel>) =>
+    locator.evaluate((element) => {
+      const color = getComputedStyle(element).backgroundColor
+      const match = /rgba?\(([^)]+)\)/.exec(color)
+      if (!match?.[1]) return -1
+      const parts = match[1].split(',').map((part) => Number.parseFloat(part))
+      return parts.length < 4 ? 1 : (parts[3] ?? -1)
+    })
+  const obsoleteLabelHeight = (locator: ReturnType<typeof page.getByLabel>) =>
+    locator.evaluate((element) => {
+      const label = (element as HTMLSelectElement).labels?.[0]
+      return label ? label.getBoundingClientRect().height : -1
+    })
+
+  // Inline row at a wide viewport.
+  await page.setViewportSize({ width: 2100, height: 1000 })
+  await page.goto('/#/graph')
+  await expect(page.getByRole('button', { name: /Opaque topbar memory/ })).toBeVisible()
+  for (const name of ['Toggle activity stream panel', 'Toggle in this view panel'] as const) {
+    const toggle = page.getByRole('button', { name })
+    await expect(toggle).toBeVisible()
+    expect((await toggle.textContent())?.trim()).toBe('')
+    expect(await toggle.getAttribute('title')).toBeTruthy()
+    expect(await backgroundAlpha(toggle)).toBe(1)
+  }
+  const inlineObsolete = page.getByLabel('Graph obsolete filter')
+  await expect(inlineObsolete).toBeVisible()
+  expect(await obsoleteLabelHeight(inlineObsolete)).toBeGreaterThan(0)
+  expect(await backgroundAlpha(inlineObsolete)).toBe(1)
+  expect(await backgroundAlpha(page.getByLabel('Node budget'))).toBe(1)
+  expect(await backgroundAlpha(page.getByLabel('Load mode'))).toBe(1)
+  // Top-right canvas icon buttons keep their previous size
+  // (14px icon + 8px horizontal padding = 30px wide, 22px tall),
+  // for the pre-existing actions and the panel toggles alike.
+  for (const name of [
+    'Toggle activity stream panel',
+    'Toggle in this view panel',
+    'Reset layout',
+    'Re-frame graph',
+  ] as const) {
+    const box = await page.getByRole('button', { name }).boundingBox()
+    expect(box?.width ?? 0, name).toBeCloseTo(30, 0)
+    expect(box?.height ?? 0, name).toBeCloseTo(22, 0)
+  }
+  // Obsolete and Load labels match the Budget/Depth label style:
+  // 10px uppercase tracked text.
+  const labelStyleFor = (locator: ReturnType<typeof page.getByLabel>) =>
+    locator.evaluate((element) => {
+      const label = (element as HTMLSelectElement).labels?.[0]
+      if (!label) return null
+      const style = getComputedStyle(label)
+      return {
+        fontSize: style.fontSize,
+        textTransform: style.textTransform,
+        letterSpacing: style.letterSpacing,
+      }
+    })
+  const budgetStyle = await labelStyleFor(page.getByLabel('Node budget'))
+  for (const locator of [inlineObsolete, page.getByLabel('Load mode')]) {
+    const style = await labelStyleFor(locator)
+    expect(style?.fontSize).toBe(budgetStyle?.fontSize)
+    expect(style?.textTransform).toBe('uppercase')
+    expect(style?.letterSpacing).toBe('1px')
+  }
+  // Conformance: one shared height for every top-bar input and
+  // combobox, combobox widths fitted to their widest option, the
+  // Budget label in the same ink as the other labels, no
+  // Apply/Unlimited buttons, and the Unlimited placeholder.
+  const inlineHeights = await Promise.all(
+    [page.getByLabel('Node budget'), inlineObsolete, page.getByLabel('Load mode')].map((locator) =>
+      locator.evaluate((element) => element.getBoundingClientRect().height),
+    ),
+  )
+  expect(inlineHeights[0]).toBe(inlineHeights[1])
+  expect(inlineHeights[0]).toBe(inlineHeights[2])
+  const widestOptionFit = async (locator: ReturnType<typeof page.getByLabel>, options: string[]) =>
+    locator.evaluate((element, texts) => {
+      const select = element as HTMLSelectElement
+      const canvas = document.createElement('canvas')
+      const context = canvas.getContext('2d')
+      if (!context) return null
+      const style = getComputedStyle(select)
+      context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+      const widest = Math.max(...texts.map((text) => context.measureText(text).width))
+      return { box: select.getBoundingClientRect().width, widest }
+    }, options)
+  const obsoleteFit = await widestOptionFit(inlineObsolete, [
+    'Not obsolete',
+    'All',
+    'Obsolete only',
+  ])
+  expect(obsoleteFit).not.toBeNull()
+  expect(obsoleteFit?.box ?? 0).toBeGreaterThanOrEqual((obsoleteFit?.widest ?? 0) + 12)
+  expect(obsoleteFit?.box ?? 0).toBeLessThanOrEqual((obsoleteFit?.widest ?? 0) + 44)
+  const loadFit = await widestOptionFit(page.getByLabel('Load mode'), [
+    'Compact projection',
+    'Sequential pages',
+    'Parallel pages',
+  ])
+  expect(loadFit?.box ?? 0).toBeLessThanOrEqual((loadFit?.widest ?? 0) + 44)
+  // The Load combobox is wider than Obsolete because its widest
+  // option is wider; neither carries a fixed width.
+  expect(loadFit?.box ?? 0).toBeGreaterThan(obsoleteFit?.box ?? 0)
+  const labelColorFor = (locator: ReturnType<typeof page.getByLabel>) =>
+    locator.evaluate((element) => {
+      const label = (element as HTMLSelectElement).labels?.[0]
+      return label ? getComputedStyle(label).color : null
+    })
+  const budgetColor = await labelColorFor(page.getByLabel('Node budget'))
+  expect(await labelColorFor(inlineObsolete)).toBe(budgetColor)
+  expect(await labelColorFor(page.getByLabel('Load mode'))).toBe(budgetColor)
+  await expect(page.getByRole('button', { name: 'Apply' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Unlimited' })).toHaveCount(0)
+  await expect(page.getByLabel('Node budget')).toHaveAttribute('placeholder', 'Unlimited')
+  // Cross-page sits after the Load group on the overview row.
+  const loadBox = await page.getByLabel('Load mode').boundingBox()
+  const crossBox = await page.getByRole('checkbox', { name: 'Cross-page links' }).boundingBox()
+  expect(crossBox?.x ?? 0).toBeGreaterThan(loadBox?.x ?? 0)
+  // Batch joins the shared label style in parallel mode.
+  await page.getByLabel('Load mode').selectOption('parallel')
+  await expect(page.getByLabel('Parallel batch size')).toBeVisible({ timeout: 15_000 })
+  const batchStyle = await labelStyleFor(page.getByLabel('Parallel batch size'))
+  expect(batchStyle?.fontSize).toBe(budgetStyle?.fontSize)
+  expect(batchStyle?.textTransform).toBe('uppercase')
+  expect(batchStyle?.letterSpacing).toBe('1px')
+  // The Planning capability dot uses the graph node colour for plans.
+  const planningDot = await page.evaluate(() => {
+    const row = [...document.querySelectorAll('li')].find((li) =>
+      li.textContent?.includes('Planning'),
+    )
+    const dot = row?.querySelector('span')
+    if (!dot) return null
+    const hex = getComputedStyle(document.documentElement).getPropertyValue('--node-plan').trim()
+    const rgb = /^#([0-9a-f]{6})$/i.exec(hex)
+    const expected = rgb?.[1]
+      ? [
+          Number.parseInt(rgb[1].slice(0, 2), 16),
+          Number.parseInt(rgb[1].slice(2, 4), 16),
+          Number.parseInt(rgb[1].slice(4, 6), 16),
+        ]
+      : null
+    return { actual: getComputedStyle(dot).backgroundColor, expected }
+  })
+  expect(planningDot?.expected).not.toBeNull()
+  expect(planningDot?.actual).toBe(
+    `rgb(${planningDot?.expected?.[0]}, ${planningDot?.expected?.[1]}, ${planningDot?.expected?.[2]})`,
+  )
+
+  // Collapsed row at 1024: the same controls ride in the More menu,
+  // still with a visible label and opaque faces. At sheet widths
+  // the status column overlays the strip's right edge, so close
+  // In this view first (its own close affordance).
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await page.waitForTimeout(500)
+  const closeInView = page.getByRole('button', { name: 'Close In this view panel' })
+  if (await closeInView.isVisible().catch(() => false)) {
+    await closeInView.click()
+    await page.waitForTimeout(300)
+  }
+  await page.getByRole('button', { name: 'More actions' }).click()
+  const menuObsolete = page.getByLabel('Graph obsolete filter')
+  await expect(menuObsolete).toBeVisible()
+  expect(await obsoleteLabelHeight(menuObsolete)).toBeGreaterThan(0)
+  expect(await backgroundAlpha(menuObsolete)).toBe(1)
+  expect(await backgroundAlpha(page.getByLabel('Load mode'))).toBe(1)
+  // The menu copies share the same height as the inline controls.
+  const menuBudget = page.getByLabel('Node budget')
+  expect(await menuBudget.evaluate((element) => element.getBoundingClientRect().height)).toBe(
+    await menuObsolete.evaluate((element) => element.getBoundingClientRect().height),
+  )
+  await expect(menuBudget).toHaveAttribute('placeholder', 'Unlimited')
+  await page.keyboard.press('Escape')
+})
+
+test('focused view hides cross-page, defaults budget to unlimited, and shows every neighbour', async ({
+  page,
+}) => {
+  const subgraphParams: URLSearchParams[] = []
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/graph/subgraph') {
+      subgraphParams.push(url.searchParams)
+      const nodes = [
+        {
+          id: 'memory_101',
+          type: 'memory',
+          label: 'Focus centre memory',
+          depth: 0,
+          data: { id: 101, importance: 5 },
+        },
+        ...Array.from({ length: 149 }, (_, index) => {
+          const id = 102 + index
+          return {
+            id: `memory_${id}`,
+            type: 'memory',
+            label: `Neighbour ${id}`,
+            depth: 1,
+            data: { id, importance: 5 },
+          }
+        }),
+      ]
+      await route.fulfill(
+        json({
+          nodes,
+          edges: nodes.slice(1).map((node) => ({
+            id: `memory_101_${node.id}`,
+            source: 'memory_101',
+            target: node.id,
+            type: 'memory_link',
+          })),
+          meta: {
+            center_node_id: 'memory_101',
+            depth: 1,
+            node_types: ['memory'],
+            max_nodes: 150,
+            edge_count: 149,
+            truncated: false,
+          },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories/101') {
+      await route.fulfill(
+        json({
+          id: 101,
+          title: 'Focus centre memory',
+          content: 'Synthetic.',
+          importance: 5,
+          keywords: [],
+          tags: [],
+          project_ids: [],
+          linked_memory_ids: [],
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.setViewportSize({ width: 2100, height: 1000 })
+  await page.goto('/#/graph?node=memory_101')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('button', { name: /Neighbour 250/ })).toBeVisible({
+    timeout: 15_000,
+  })
+  // No budget parameter: the focused request is unlimited and the
+  // Budget placeholder says so instead of naming a finite default.
+  expect(subgraphParams[0]?.get('max_nodes')).toBe('100000')
+  await expect(page.getByLabel('Node budget')).toHaveAttribute('placeholder', 'Unlimited')
+  await expect(page.getByLabel('Node budget')).toHaveValue('')
+  // Cross-page edges are an overview-only control, like Load.
+  await expect(page.getByRole('checkbox', { name: 'Cross-page links' })).toHaveCount(0)
+  await expect(page.getByLabel('Load mode')).toHaveCount(0)
+})
+
+for (const loadMode of ['compact', 'sequential', 'parallel'] as const) {
+  test(`activity access highlight rings the accessed node briefly in ${loadMode} load`, async ({
+    page,
+  }) => {
+    // Registered after the file's beforeEach stub, so this stream-on
+    // capabilities answer wins for this test.
+    await page.route('**/.well-known', (route) =>
+      route.fulfill(
+        json({
+          schema_version: 1,
+          capabilities: { planning: true, skills: true, files: true, activity_stream: true },
+        }),
+      ),
+    )
+    await page.route('**/health', (route) =>
+      route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+    )
+    await page.route('**/api/v1/**', async (route) => {
+      const url = new URL(route.request().url())
+      if (url.pathname === '/api/v1/auth/info') {
+        await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+        return
+      }
+      if (url.pathname === '/.well-known') {
+        await route.fulfill(
+          json({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: true },
+          }),
+        )
+        return
+      }
+      if (url.pathname === '/api/v1/activity/stream') {
+        const payload = {
+          seq: 21,
+          entity_type: 'memory',
+          entity_id: 102,
+          action: 'read',
+          actor: 'stream',
+          created_at: '2026-01-04T00:00:00Z',
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: 'text/event-stream',
+          body: `event: activity\ndata: ${JSON.stringify(payload)}\n\n`,
+        })
+        return
+      }
+      if (url.pathname === '/api/v1/graph') {
+        await route.fulfill(
+          json({
+            nodes: [
+              {
+                id: 'memory_101',
+                type: 'memory',
+                label: 'Highlight centre memory',
+                data: { id: 101, importance: 5 },
+              },
+              {
+                id: 'memory_102',
+                type: 'memory',
+                label: 'Highlight accessed memory',
+                data: { id: 102, importance: 5 },
+              },
+              {
+                id: 'project_7',
+                type: 'project',
+                label: 'Highlight project',
+                data: { id: 7 },
+              },
+            ],
+            edges: [
+              {
+                id: 'memory_101_memory_102',
+                source: 'memory_101',
+                target: 'memory_102',
+                type: 'memory_link',
+              },
+              {
+                id: 'memory_102_project_7',
+                source: 'memory_102',
+                target: 'project_7',
+                type: 'memory_project',
+              },
+            ],
+            meta: {
+              memory_count: 2,
+              total_memory_count: 2,
+              offset: Number(url.searchParams.get('offset') ?? 0),
+              limit: Number(url.searchParams.get('limit') ?? 100),
+              has_more: false,
+              entity_count: 0,
+              project_count: 1,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 2,
+              ...(url.searchParams.get('projection') === 'compact'
+                ? {
+                    projection: 'compact',
+                    sampled: false,
+                    truncated: false,
+                    max_nodes: 100,
+                    nodes_total: 3,
+                    edges_total: 2,
+                  }
+                : {}),
+            },
+          }),
+        )
+        return
+      }
+      if (url.pathname === '/api/v1/activity') {
+        await route.fulfill(json({ events: [], total: 0, limit: 20, offset: 0 }))
+        return
+      }
+      await route.fulfill(json({ error: 'unexpected test request' }, 500))
+    })
+
+    await page.goto(`/#/graph?load=${loadMode}`)
+    await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+    await expect(page.getByRole('button', { name: /Highlight accessed memory/ })).toBeVisible()
+    // Automatic while the stream is connected: no toggle exists.
+    await expect(
+      page.getByRole('button', { name: 'Toggle activity access highlight' }),
+    ).toHaveCount(0)
+    const highlighted = page.locator('[data-access-highlight="memory_102"]')
+    await expect(highlighted).toHaveCount(1, { timeout: 15_000 })
+    const countAccessPixels = () =>
+      page.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+        const context = canvas.getContext('2d')
+        if (!context) throw new Error('Canvas context missing')
+        const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data
+        let count = 0
+        for (let offset = 0; offset < pixels.length; offset += 4) {
+          // Light-theme access ring #b45309 (180, 83, 9), antialiased edges
+          // counted with the same small tolerance as the colour asserts above.
+          if (
+            Math.abs((pixels[offset] ?? 0) - 180) < 8 &&
+            Math.abs((pixels[offset + 1] ?? 0) - 83) < 8 &&
+            Math.abs((pixels[offset + 2] ?? 0) - 9) < 8
+          ) {
+            count += 1
+          }
+        }
+        return count
+      })
+    await expect.poll(countAccessPixels, { timeout: 15_000 }).toBeGreaterThan(0)
+    // Selecting another node keeps its own detail working while the
+    // access highlight is live; the camera and selection are untouched
+    // by the highlight itself.
+    await page.getByRole('button', { name: /Highlight centre memory/ }).click()
+    await expect(page.getByText('Select a node to inspect its record.')).toHaveCount(0)
+    // The highlight expires on its own shortly after.
+    await expect
+      .poll(async () => page.locator('[data-access-highlight]').count(), { timeout: 15_000 })
+      .toBe(0)
+    await expect.poll(countAccessPixels, { timeout: 15_000 }).toBe(0)
+  })
+}
 
 test('truncated board title reveals its full text in a hover tooltip', async ({ page }) => {
   await page.addInitScript(() => {

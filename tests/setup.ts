@@ -1,4 +1,5 @@
 import { clearGraphDataCaches } from '../src/screens/graph/data'
+import { resetCompactSupportProbe } from '../src/screens/graph/load'
 import '@testing-library/jest-dom/vitest'
 import { configure } from '@testing-library/dom'
 import { cleanup } from '@testing-library/react'
@@ -12,6 +13,7 @@ configure({ asyncUtilTimeout: 5000 })
 
 beforeEach(async () => {
   clearGraphDataCaches()
+  resetCompactSupportProbe()
   // Dynamic: a static shell import here would load the real
   // useIdTitles hook before per-file vi.mock factories register.
   await import('../src/screens/graph/shell').then((m) => m.resetBareIdProbeCache())

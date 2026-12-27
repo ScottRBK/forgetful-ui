@@ -1,8 +1,8 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
-import { BoardTitle } from '../../src/screens/graph/clusters'
+import { BoardTitle, GraphControlCluster } from '../../src/screens/graph/clusters'
 import { fitActivityPageSize } from '../../src/screens/graph/columns'
 import { installEventSourceMock } from '../helpers/eventSourceMock'
 import {
@@ -33,7 +33,13 @@ beforeEach(() => {
 })
 
 vi.mock('../../src/components/GraphCanvas', () => ({
-  default: () => <div data-testid="graph-canvas" />,
+  default: (props: { onUserInteracted?: () => void }) => (
+    <div
+      data-testid="graph-canvas"
+      onPointerDown={() => props.onUserInteracted?.()}
+      onWheel={() => props.onUserInteracted?.()}
+    />
+  ),
 }))
 
 describe('board title truncation', () => {
@@ -506,7 +512,37 @@ describe('status strip honesty', () => {
   it('shows loading instead of zero counts before the first load lands', async () => {
     const gate = deferred<Response>()
     window.history.replaceState(null, '', '/#/graph')
-    installFetchStub([...commonRoutes(), { match: '/api/v1/graph', handler: () => gate.promise }])
+    installFetchStub([
+      ...commonRoutes(),
+      {
+        match: '/api/v1/graph',
+        handler: async () => {
+          await gate.promise
+          return jsonResponse({
+            nodes: [
+              { id: 'memory_1', type: 'memory', label: 'Memory 1', data: { id: 1, importance: 5 } },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          })
+        },
+      },
+    ])
     render(<App />)
     // No zero counts while loading: no node total beside the budget
     // and no workspace status line at all.
@@ -1897,6 +1933,23 @@ describe('capability status in the rail', () => {
     ).not.toBeInTheDocument()
   })
 
+  it('has no sidebar live-updates control and never presents one as a capability', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    await screen.findByRole('region', { name: 'In this view' })
+    await within(rail()).findByText('Capabilities')
+    // The rail carries discovery facts only: no Connection section,
+    // no Live updates row or toggle anywhere in it. The client
+    // connection control is the graph canvas Connected button.
+    expect(within(rail()).queryByText('Connection')).toBeNull()
+    expect(within(rail()).queryByText(/Live updates/)).toBeNull()
+    expect(within(rail()).queryByRole('button', { name: /live updates/i })).toBeNull()
+    const serverCapabilities = within(rail()).getByRole('list', { name: 'Server capabilities' })
+    expect(within(serverCapabilities).queryByText('Live updates')).toBeNull()
+    expect(within(serverCapabilities).getByText('Activity stream')).toBeInTheDocument()
+  })
+
   it('lists every gated feature on a healthy instance in the rail', async () => {
     window.history.replaceState(null, '', '/#/graph')
     installFetchStub(shellRoutes(false, false, true))
@@ -1909,6 +1962,16 @@ describe('capability status in the rail', () => {
     expect(rowText('Files')).toContain('On')
     expect(rowText('Activity stream')).toContain('On')
     expect(rowText('Write mode')).toBeTruthy()
+    // Enabled dots use the graph node colour scheme for planning,
+    // skills and files, and green for the activity stream.
+    const dotFor = (label: string) =>
+      [...rail().querySelectorAll('li')]
+        .find((li) => li.textContent?.includes(label))
+        ?.querySelector('span') as HTMLElement
+    expect(dotFor('Planning').style.backgroundColor).toBe('var(--node-plan)')
+    expect(dotFor('Skills').style.backgroundColor).toBe('var(--node-skill)')
+    expect(dotFor('Files').style.backgroundColor).toBe('var(--node-file)')
+    expect(dotFor('Activity stream').className).toContain('bg-green-500')
   })
 })
 
@@ -1958,6 +2021,240 @@ describe('rail pin control', () => {
 })
 
 describe('live updates switch, focus detail affordance and panel chrome', () => {
+  it('pauses and resumes the stream from the graph Connected button only', async () => {
+    const eventSource = installEventSourceMock()
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    await screen.findByRole('button', { name: /Memory 1/ })
+    await waitFor(() => expect(eventSource.instances.length).toBeGreaterThan(0))
+    const connected = eventSource.last()
+    if (!connected) throw new Error('Expected an activity stream to be opened')
+    await act(async () => {
+      connected.dispatch('open')
+    })
+    await user.click(screen.getByRole('button', { name: /Pause live stream/ }))
+    await waitFor(() => expect(connected.closed).toBe(true))
+    expect(screen.getByRole('button', { name: /Paused\. Resume live stream/ })).toBeInTheDocument()
+    // Client connection state only: no address parameter is written
+    // and nothing in the rail changes with it.
+    expect(window.location.hash).not.toContain('live=')
+    await user.click(screen.getByRole('button', { name: /Resume live stream/ }))
+    await waitFor(() => expect(eventSource.instances.length).toBeGreaterThan(1))
+    expect(eventSource.last()?.closed).toBe(false)
+    expect(screen.queryByRole('button', { name: /live updates/i })).toBeNull()
+  })
+
+  it('carries the panel toggles as icon-only top-bar buttons with tooltips, and labels the obsolete combobox visibly', async () => {
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    const streamToggle = screen.getByRole('button', { name: 'Toggle activity stream panel' })
+    const inViewToggle = screen.getByRole('button', { name: 'Toggle in this view panel' })
+    // Icon-only in the top bar: no visible text, an accessible name
+    // (asserted by the role query) and a tooltip for sighted users.
+    for (const toggle of [streamToggle, inViewToggle]) {
+      expect(toggle.textContent?.trim()).toBe('')
+      expect(toggle.getAttribute('title')).toBeTruthy()
+      expect(toggle.closest('section[aria-label="Graph canvas"]')).not.toBeNull()
+    }
+    expect(streamToggle).toHaveAttribute('aria-pressed')
+    expect(inViewToggle).toHaveAttribute('aria-pressed')
+    const obsoleteSelect = screen.getByLabelText('Graph obsolete filter') as HTMLSelectElement
+    const obsoleteLabel = obsoleteSelect.labels?.[0]
+    expect(obsoleteLabel?.textContent).toContain('Obsolete')
+    expect(obsoleteLabel?.className).not.toContain('sr-only')
+    // Obsolete and Load labels share the Budget/Depth label style:
+    // small uppercase tracked text, not body-size sentence case.
+    const loadSelect = screen.getByLabelText('Load mode') as HTMLSelectElement
+    const loadLabel = loadSelect.labels?.[0]
+    for (const label of [obsoleteLabel, loadLabel]) {
+      expect(label?.className).toContain('text-[10px]')
+      expect(label?.className).toContain('uppercase')
+      expect(label?.className).toContain('tracking-[0.1em]')
+      expect(label?.className).not.toContain('text-[11px]')
+    }
+    // The Budget label wears the same ink colour as the other
+    // top-bar labels, and Batch (parallel mode) joins the style.
+    const budgetInput = screen.getByLabelText('Node budget') as HTMLInputElement
+    expect(budgetInput.labels?.[0]?.className).toContain('text-ink-soft')
+    expect(budgetInput.labels?.[0]?.className).not.toContain('text-muted-dark')
+    expect(budgetInput.placeholder).toBe('Unlimited')
+    // Comboboxes size to their widest option (field-sizing) with a
+    // floor wide enough for the longest option, so nothing clips.
+    for (const select of [obsoleteSelect, loadSelect]) {
+      expect(select.className).toContain('field-sizing')
+      expect(select.className).toContain('min-w-[8.75rem]')
+      expect(select.className).not.toMatch(/(^| )w-\[/)
+    }
+  })
+
+  it('closes type browsers with the shared icon close button', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    await screen.findByRole('button', { name: /Memory 1/ })
+    await user.click(screen.getByRole('button', { name: 'Toggle Memories panel' }))
+    const close = await screen.findByRole('button', { name: 'Close Memories panel' })
+    // Same stylized icon affordance as the detail and status
+    // surfaces: an icon in a bordered square, no visible text.
+    expect(close.textContent?.trim()).toBe('')
+    expect(close.querySelector('svg')).not.toBeNull()
+    await user.click(close)
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: 'Close Memories panel' })).toBeNull(),
+    )
+  })
+
+  it('orders cross-page after the load controls on the overview and hides it when focused', async () => {
+    installFetchStub(shellRoutes(false, false, true))
+    const view = render(<App />)
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    const loadSelect = screen.getByLabelText('Load mode')
+    const crossPage = screen.getByRole('checkbox', { name: 'Cross-page links' })
+    // Overview order: ... Load/batch group, then Cross-page last.
+    expect(
+      crossPage.compareDocumentPosition(loadSelect) & Node.DOCUMENT_POSITION_PRECEDING,
+    ).not.toBe(0)
+    view.unmount()
+    window.history.replaceState(null, '', '/#/graph?node=memory_101')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    await screen.findByRole('heading', { name: /Graph around/ })
+    expect(screen.queryByRole('checkbox', { name: 'Cross-page links' })).toBeNull()
+    expect(screen.queryByLabelText('Load mode')).toBeNull()
+    expect((screen.getByLabelText('Node budget') as HTMLInputElement).placeholder).toBe('Unlimited')
+  })
+
+  it('styles the Batch label like the other top-bar labels', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    await screen.findByRole('button', { name: /Memory 1/ })
+    await user.selectOptions(screen.getByLabelText('Load mode'), 'parallel')
+    await waitFor(() => expect(window.location.hash).toContain('load=parallel'))
+    const batchInput = screen.getByLabelText('Parallel batch size') as HTMLInputElement
+    const batchLabel = batchInput.labels?.[0]
+    expect(batchLabel?.textContent).toContain('Batch')
+    expect(batchLabel?.className).toContain('text-[10px]')
+    expect(batchLabel?.className).toContain('uppercase')
+    expect(batchLabel?.className).toContain('tracking-[0.1em]')
+  })
+
+  it('never shows a reframing-paused notice for camera input during loading', async () => {
+    window.history.replaceState(null, '', '/#/graph?load=sequential')
+    installFetchStub([
+      {
+        match: '/api/v1/graph',
+        handler: async (request: StubRequest) => {
+          await new Promise((resolve) => setTimeout(resolve, 250))
+          const offset = Number(request.url.searchParams.get('offset') ?? 0)
+          return jsonResponse({
+            nodes: [
+              {
+                id: 'memory_101',
+                type: 'memory',
+                label: 'Loading camera memory',
+                data: { id: 101, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          })
+        },
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    const canvas = await screen.findByTestId('graph-canvas')
+    // Camera input is locked while the sequential load runs: an
+    // attempted pan/zoom neither pauses automatic reframing (there
+    // is no such state or notice) nor leaves a message behind once
+    // the load lands.
+    fireEvent.pointerDown(canvas)
+    fireEvent.wheel(canvas)
+    expect(await screen.findByRole('button', { name: /Loading camera memory/ })).toBeInTheDocument()
+    expect(screen.queryByText(/Automatic reframing paused/)).toBeNull()
+    expect(screen.queryByText(/you took the camera/)).toBeNull()
+  })
+
+  it('disables load-mode switching while a load is in progress, then allows it', async () => {
+    window.history.replaceState(null, '', '/#/graph?load=sequential')
+    installFetchStub([
+      {
+        match: '/api/v1/graph',
+        handler: async (request: StubRequest) => {
+          await new Promise((resolve) => setTimeout(resolve, 400))
+          const offset = Number(request.url.searchParams.get('offset') ?? 0)
+          return jsonResponse({
+            nodes: [
+              {
+                id: 'memory_101',
+                type: 'memory',
+                label: 'Mode switch memory',
+                data: { id: 101, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          })
+        },
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    const user = userEvent.setup()
+    const loadMode = await screen.findByLabelText('Load mode')
+    // While the sequential load runs the mode cannot be switched:
+    // the combobox is disabled rather than letting two loads race.
+    // The cross-page and obsolete controls lock with it, so no
+    // graph parameter can change under the active load either.
+    const crossPage = screen.getByRole('checkbox', { name: 'Cross-page links' })
+    const obsoleteFilter = screen.getByLabelText('Graph obsolete filter')
+    await waitFor(() => expect(loadMode).toBeDisabled())
+    await waitFor(() => expect(crossPage).toBeDisabled())
+    await waitFor(() => expect(obsoleteFilter).toBeDisabled())
+    expect(await screen.findByRole('button', { name: /Mode switch memory/ })).toBeInTheDocument()
+    await waitFor(() => expect(loadMode).not.toBeDisabled())
+    await waitFor(() => expect(crossPage).not.toBeDisabled())
+    await waitFor(() => expect(obsoleteFilter).not.toBeDisabled())
+    await user.selectOptions(loadMode, 'parallel')
+    await waitFor(() => expect(window.location.hash).toContain('load=parallel'))
+    expect(loadMode).toHaveValue('parallel')
+  })
+
   it('shows the stream as paused while live updates are off', async () => {
     window.history.replaceState(null, '', '/#/graph?live=0')
     installFetchStub(shellRoutes(false, false, true))
@@ -2119,4 +2416,580 @@ describe('stage-2 chrome behaviours', () => {
     )
     expect(screen.getByText('No activity events')).toBeInTheDocument()
   }, 15000)
+})
+
+describe('slash search and bulk type toggles', () => {
+  it('slash opens graph search and focuses its input', async () => {
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    await user.keyboard('/')
+    await waitFor(() => expect(window.location.hash).toContain('browser=search'))
+    const input = await screen.findByLabelText('Search selected node types')
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('disable-all node types empties the graph honestly, enable-all restores', async () => {
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
+    expect(screen.getByText(/2 nodes/)).toBeInTheDocument()
+    // Bulk clearing is the labelled Disable all button; there is no
+    // separate None checkbox in either filter group.
+    expect(screen.queryByRole('checkbox', { name: /^none$/i })).toBeNull()
+    expect(screen.queryByRole('checkbox', { name: /none/i })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Disable all node types' }))
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: /Memory 1/ })).not.toBeInTheDocument(),
+    )
+    expect(await screen.findByText('No visible nodes')).toBeInTheDocument()
+    await user.click(screen.getByRole('checkbox', { name: 'Enable all node types' }))
+    expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
+  })
+
+  it('disable-all connection groups writes every group to the address', async () => {
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: /Memory 1/ })).toBeInTheDocument()
+    expect(screen.queryByRole('checkbox', { name: /none/i })).toBeNull()
+    await user.click(screen.getByRole('button', { name: 'Disable all connection groups' }))
+    await waitFor(() => expect(window.location.hash).toContain('hideEdges='))
+    const params = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+    expect(params.get('hideEdges')?.split(',')).toHaveLength(6)
+    await user.click(screen.getByRole('checkbox', { name: 'Enable all connection groups' }))
+    await waitFor(() => expect(window.location.hash).not.toContain('hideEdges='))
+  })
+})
+
+describe('graph obsolete filter', () => {
+  // Answers compact probes with a compact meta (the default load
+  // mode): with obsolete filtering active there is no fallback to
+  // the paginated walk, so these routes must serve the mode the
+  // request actually asked for.
+  const obsoleteOverviewRoutes = () => [
+    {
+      match: '/api/v1/graph',
+      handler: (request: StubRequest) =>
+        jsonResponse({
+          nodes: [
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Current graph memory',
+              data: { id: 101, importance: 5 },
+            },
+            {
+              id: 'memory_102',
+              type: 'memory',
+              label: 'Obsolete graph memory',
+              data: { id: 102, importance: 5, is_obsolete: true },
+            },
+            {
+              id: 'project_7',
+              type: 'project',
+              label: 'Synthetic project',
+              data: { id: 7 },
+            },
+            {
+              id: 'project_8',
+              type: 'project',
+              label: 'Isolated obsolete project',
+              data: { id: 8 },
+            },
+          ],
+          edges: [
+            {
+              id: 'memory_102_project_7',
+              source: 'memory_102',
+              target: 'project_7',
+              type: 'memory_project',
+              data: null,
+            },
+          ],
+          meta: {
+            memory_count: 2,
+            total_memory_count: 2,
+            offset: 0,
+            limit: 100,
+            has_more: false,
+            entity_count: 0,
+            project_count: 2,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 1,
+            ...(request.url.searchParams.get('projection') === 'compact'
+              ? {
+                  projection: 'compact',
+                  sampled: false,
+                  truncated: false,
+                  max_nodes: 100,
+                  nodes_total: 4,
+                  edges_total: 1,
+                }
+              : {}),
+          },
+        }),
+    },
+    ...shellRoutes(false, false, true),
+  ]
+
+  const graphRequests = (fetcher: ReturnType<typeof installFetchStub>) =>
+    fetcher.requests.filter((request) => request.url.pathname === '/api/v1/graph')
+
+  it('defaults to not obsolete on the graph', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    const fetcher = installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Current graph memory/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Obsolete graph memory/ })).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Graph obsolete filter')).toHaveValue('')
+    // The default request carries no obsolete parameter at all.
+    await waitFor(() => expect(graphRequests(fetcher).length).toBeGreaterThan(0))
+    for (const request of graphRequests(fetcher)) {
+      expect(request.url.searchParams.get('obsolete')).toBeNull()
+    }
+  })
+
+  it('graphObsolete=all shows obsolete memories', async () => {
+    window.history.replaceState(null, '', '/#/graph?graphObsolete=all')
+    const fetcher = installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Obsolete graph memory/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Current graph memory/ })).toBeInTheDocument()
+    await waitFor(() => expect(graphRequests(fetcher).length).toBeGreaterThan(0))
+    for (const request of graphRequests(fetcher)) {
+      expect(request.url.searchParams.get('obsolete')).toBe('all')
+    }
+  })
+
+  it('graphObsolete=only shows only obsolete memories', async () => {
+    window.history.replaceState(null, '', '/#/graph?graphObsolete=only')
+    const fetcher = installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Obsolete graph memory/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Current graph memory/ })).not.toBeInTheDocument()
+    await waitFor(() => expect(graphRequests(fetcher).length).toBeGreaterThan(0))
+    for (const request of graphRequests(fetcher)) {
+      // UI mode `only` travels as the server-supported wire value
+      // `obsolete`; the address keeps the user's `only` mode.
+      expect(request.url.searchParams.get('obsolete')).toBe('obsolete')
+    }
+    expect(screen.getByLabelText('Graph obsolete filter')).toHaveValue('only')
+  })
+
+  it('compact load with obsolete-only sends obsolete=obsolete and stays compact', async () => {
+    window.history.replaceState(null, '', '/#/graph?graphObsolete=only')
+    // A server that validates the obsolete enum: the wire value
+    // `only` is refused on every graph request, compact or paged.
+    const fetcher = installFetchStub([
+      {
+        match: '/api/v1/graph',
+        handler: (request: StubRequest) => {
+          if (request.url.searchParams.get('obsolete') === 'only') {
+            return jsonResponse({ error: 'obsolete must be one of active, all, obsolete' }, 422)
+          }
+          return jsonResponse({
+            nodes: [
+              {
+                id: 'memory_102',
+                type: 'memory',
+                label: 'Compact obsolete memory',
+                data: { id: 102, importance: 5, is_obsolete: true },
+              },
+              { id: 'project_7', type: 'project', label: 'Synthetic project', data: { id: 7 } },
+            ],
+            edges: [
+              {
+                id: 'memory_102_project_7',
+                source: 'memory_102',
+                target: 'project_7',
+                type: 'memory_project',
+                data: null,
+              },
+            ],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset: 0,
+              limit: 1,
+              has_more: false,
+              entity_count: 0,
+              project_count: 1,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 1,
+              projection: 'compact',
+              sampled: false,
+              truncated: false,
+              max_nodes: 100,
+              nodes_total: 2,
+              edges_total: 1,
+              totals: { memory: 1, project: 1 },
+            },
+          })
+        },
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    expect(
+      await screen.findByRole('button', { name: /Compact obsolete memory/ }),
+    ).toBeInTheDocument()
+    const requests = graphRequests(fetcher)
+    expect(requests.length).toBeGreaterThan(0)
+    for (const request of requests) {
+      expect(request.url.searchParams.get('obsolete')).toBe('obsolete')
+      expect(request.url.searchParams.get('projection')).toBe('compact')
+    }
+    expect(window.location.hash).toContain('graphObsolete=only')
+    expect(screen.getByLabelText('Load mode')).toHaveValue('compact')
+  })
+
+  it('sequential load with obsolete-only sends obsolete=obsolete and stays paginated', async () => {
+    window.history.replaceState(null, '', '/#/graph?load=sequential&graphObsolete=only')
+    const fetcher = installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Obsolete graph memory/ })).toBeInTheDocument()
+    const requests = graphRequests(fetcher)
+    expect(requests.length).toBeGreaterThan(0)
+    for (const request of requests) {
+      expect(request.url.searchParams.get('obsolete')).toBe('obsolete')
+      expect(request.url.searchParams.get('projection')).toBeNull()
+    }
+    expect(window.location.hash).toContain('graphObsolete=only')
+    expect(window.location.hash).toContain('load=sequential')
+    expect(screen.getByLabelText('Load mode')).toHaveValue('sequential')
+  })
+
+  it('compact load with obsolete filtering active never falls back to the paginated walk', async () => {
+    window.history.replaceState(null, '', '/#/graph?graphObsolete=only')
+    const fetcher = installFetchStub([
+      {
+        match: '/api/v1/graph',
+        handler: (request: StubRequest) => {
+          if (request.url.searchParams.get('projection') === 'compact') {
+            return jsonResponse({ error: 'compact projection unavailable' }, 400)
+          }
+          const offset = Number(request.url.searchParams.get('offset') ?? 0)
+          return jsonResponse({
+            nodes: [
+              {
+                id: 'memory_101',
+                type: 'memory',
+                label: 'Walk fallback memory',
+                data: { id: 101, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
+          })
+        },
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    // The selected compact mode is preserved: the failure surfaces
+    // instead of silently loading with the paginated walk.
+    expect(await screen.findByText(/Could not finish loading overview/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Walk fallback memory/ })).not.toBeInTheDocument()
+    const requests = graphRequests(fetcher)
+    expect(requests.length).toBeGreaterThan(0)
+    for (const request of requests) {
+      expect(request.url.searchParams.get('projection')).toBe('compact')
+      expect(request.url.searchParams.get('obsolete')).toBe('obsolete')
+    }
+    expect(window.location.hash).toContain('graphObsolete=only')
+  })
+
+  it('graphObsolete=only keeps neighbours of obsolete memories, not isolated projects', async () => {
+    window.history.replaceState(null, '', '/#/graph?graphObsolete=only')
+    installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Obsolete graph memory/ })).toBeInTheDocument()
+    // project_7 neighbours the obsolete memory, so it is kept.
+    expect(screen.getByRole('button', { name: /Synthetic project/ })).toBeInTheDocument()
+    // project_8 neighbours nothing kept, so only mode drops it even
+    // though the project type itself is enabled.
+    expect(
+      screen.queryByRole('button', { name: /Isolated obsolete project/ }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('the obsolete control lives in the top bar, not In this view', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Current graph memory/ })).toBeInTheDocument()
+    expect(screen.getByLabelText('Graph obsolete filter')).toBeInTheDocument()
+    const inView = screen.getByRole('region', { name: 'In this view' })
+    expect(within(inView).queryByLabelText('Graph obsolete filter')).toBeNull()
+  })
+
+  it('the graph select writes graphObsolete and never the browser flag', async () => {
+    window.history.replaceState(null, '', '/#/graph')
+    installFetchStub(obsoleteOverviewRoutes())
+    render(<App />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('button', { name: /Current graph memory/ })).toBeInTheDocument()
+    await user.selectOptions(screen.getByLabelText('Graph obsolete filter'), 'only')
+    await waitFor(() => expect(window.location.hash).toContain('graphObsolete=only'))
+    expect(window.location.hash).not.toContain('&obsolete=only')
+    expect(await screen.findByRole('button', { name: /Obsolete graph memory/ })).toBeInTheDocument()
+  })
+
+  const focusedObsoleteRoutes = (): RouteStub[] => [
+    {
+      match: '/api/v1/graph/subgraph',
+      handler: () =>
+        jsonResponse({
+          nodes: [
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Focused centre memory',
+              depth: 0,
+              data: { id: 101, importance: 5, is_obsolete: false },
+            },
+            {
+              id: 'memory_102',
+              type: 'memory',
+              label: 'Obsolete neighbour memory',
+              depth: 1,
+              data: { id: 102, importance: 5, is_obsolete: true },
+            },
+            {
+              id: 'memory_103',
+              type: 'memory',
+              label: 'Live neighbour memory',
+              depth: 1,
+              data: { id: 103, importance: 5, is_obsolete: false },
+            },
+            {
+              id: 'project_7',
+              type: 'project',
+              label: 'Neighbour project',
+              depth: 1,
+              data: { id: 7 },
+            },
+            {
+              id: 'project_8',
+              type: 'project',
+              label: 'Isolated focused project',
+              depth: 1,
+              data: { id: 8 },
+            },
+          ],
+          edges: [
+            {
+              id: 'memory_101_memory_102',
+              source: 'memory_101',
+              target: 'memory_102',
+              type: 'memory_link',
+              data: null,
+            },
+            {
+              id: 'memory_102_memory_103',
+              source: 'memory_102',
+              target: 'memory_103',
+              type: 'memory_link',
+              data: null,
+            },
+            {
+              id: 'memory_102_project_7',
+              source: 'memory_102',
+              target: 'project_7',
+              type: 'memory_project',
+              data: null,
+            },
+          ],
+          meta: {
+            center_node_id: 'memory_101',
+            depth: 1,
+            node_types: ['memory', 'project'],
+            max_nodes: 100,
+            edge_count: 3,
+            truncated: false,
+          },
+        }),
+    },
+    {
+      match: '/api/v1/memories/101',
+      handler: () => jsonResponse(memory(101, { title: 'Focused centre memory' })),
+    },
+    ...shellRoutes(false, false, true),
+  ]
+
+  it('focused subgraph sends obsolete=obsolete, keeps the centre and kept neighbours', async () => {
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&graphObsolete=only')
+    const fetcher = installFetchStub(focusedObsoleteRoutes())
+    render(<App />)
+    expect(
+      await screen.findByRole('button', { name: /Obsolete neighbour memory/ }),
+    ).toBeInTheDocument()
+    // The centre stays (it is the focussed record) and the live
+    // memory joined to the obsolete neighbour is a kept neighbour.
+    expect(screen.getByRole('button', { name: /Live neighbour memory/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Neighbour project/ })).toBeInTheDocument()
+    expect(
+      screen.queryByRole('button', { name: /Isolated focused project/ }),
+    ).not.toBeInTheDocument()
+    const subgraphRequests = fetcher.requests.filter(
+      (request) => request.url.pathname === '/api/v1/graph/subgraph',
+    )
+    expect(subgraphRequests.length).toBeGreaterThan(0)
+    for (const request of subgraphRequests) {
+      expect(request.url.searchParams.get('obsolete')).toBe('obsolete')
+    }
+  })
+
+  it('focused subgraph sends obsolete=all and shows obsolete neighbours', async () => {
+    window.history.replaceState(null, '', '/#/graph?node=memory_101&graphObsolete=all')
+    const fetcher = installFetchStub(focusedObsoleteRoutes())
+    render(<App />)
+    expect(
+      await screen.findByRole('button', { name: /Obsolete neighbour memory/ }),
+    ).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Live neighbour memory/ })).toBeInTheDocument()
+    const subgraphRequests = fetcher.requests.filter(
+      (request) => request.url.pathname === '/api/v1/graph/subgraph',
+    )
+    expect(subgraphRequests.length).toBeGreaterThan(0)
+    for (const request of subgraphRequests) {
+      expect(request.url.searchParams.get('obsolete')).toBe('all')
+    }
+  })
+})
+
+describe('right column split', () => {
+  it('resizes activity and in-view with the keyboard separator and persists it', async () => {
+    window.history.replaceState(null, '', '/#/graph?stream=1')
+    installFetchStub(shellRoutes(false, false, true))
+    render(<App />)
+    const user = userEvent.setup()
+    const separator = await screen.findByRole('separator', {
+      name: 'Resize activity and in-view panels',
+    })
+    expect(separator).toHaveAttribute('aria-valuenow', '50')
+    separator.focus()
+    await user.keyboard('{ArrowUp}{ArrowUp}{ArrowUp}')
+    expect(separator).toHaveAttribute('aria-valuenow', '44')
+    const saved = JSON.parse(window.localStorage.getItem('forgetful-ui.graph-layout') ?? '{}') as {
+      streamPct?: number
+    }
+    expect(saved.streamPct).toBe(44)
+    await user.keyboard('{End}')
+    expect(separator).toHaveAttribute('aria-valuenow', '85')
+    // No per-split reset button: the canvas reset control restores
+    // every split (activity and stacked board) to its default.
+    expect(screen.queryByRole('button', { name: 'Reset panel split' })).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Reset layout' }))
+    // Defaults also close the stream panel, so the separator leaves
+    // the document; the persisted split values are the proof.
+    expect(
+      screen.queryByRole('separator', { name: 'Resize activity and in-view panels' }),
+    ).not.toBeInTheDocument()
+    const reset = JSON.parse(window.localStorage.getItem('forgetful-ui.graph-layout') ?? '{}') as {
+      streamPct?: number
+      boardSplitPct?: number
+    }
+    expect(reset.streamPct).toBe(50)
+    expect(reset.boardSplitPct).toBe(50)
+  })
+
+  it('caps relationship type chips with a more chip', async () => {
+    const { RelationshipTypes } = await import('../../src/screens/graph/panels')
+    const subtypes = Array.from({ length: 20 }, (_, i) => `rel-${i}`)
+    render(<RelationshipTypes subtypes={subtypes} />)
+    expect(screen.getByText('rel-0')).toBeInTheDocument()
+    expect(screen.getByText('rel-11')).toBeInTheDocument()
+    expect(screen.queryByText('rel-12')).not.toBeInTheDocument()
+    expect(screen.getByText('+8 more')).toBeInTheDocument()
+  })
+})
+
+describe('browser pagination preserves filters', () => {
+  it('documents page links keep the search query', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=documents&q=acme')
+    installFetchStub([
+      {
+        match: '/api/v1/documents',
+        handler: (request) => {
+          const offset = Number(request.url.searchParams.get('offset') ?? 0)
+          const limit = Number(request.url.searchParams.get('limit') ?? 20)
+          const all = Array.from({ length: 45 }, (_, i) => ({
+            id: 200 + i,
+            title: `Acme document ${i}`,
+            document_type: 'note',
+            description: '',
+            tags: [],
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          }))
+          return jsonResponse({
+            documents: all.slice(offset, offset + limit),
+            total: 45,
+            limit,
+            offset,
+          })
+        },
+      },
+      ...shellRoutes(false, false, true),
+    ])
+    render(<App />)
+    const user = userEvent.setup()
+    expect(await screen.findByRole('link', { name: /Acme document 0/ })).toBeInTheDocument()
+    await user.click(screen.getByRole('link', { name: 'Page 2' }))
+    await waitFor(() => expect(window.location.hash).toContain('page=2'))
+    expect(window.location.hash).toContain('q=acme')
+    expect(await screen.findByRole('link', { name: /Acme document 20/ })).toBeInTheDocument()
+  })
+})
+
+describe('top-bar control widths', () => {
+  it('budget input is wide enough for the full Unlimited placeholder and the obsolete combobox fits its longest option', () => {
+    render(
+      <GraphControlCluster
+        mode="overview"
+        budget={null}
+        invalidBudgetParam={null}
+        crossPageEdges={true}
+        onBudgetChange={() => undefined}
+        onCrossPageEdgesChange={() => undefined}
+        graphObsolete={null}
+        onGraphObsoleteChange={() => undefined}
+      />,
+    )
+    const budget = screen.getByLabelText('Node budget')
+    expect(budget).toHaveAttribute('placeholder', 'Unlimited')
+    expect(budget.className).toContain('w-[5.25rem]')
+    const obsolete = screen.getByLabelText('Graph obsolete filter')
+    expect(obsolete.className).toContain('min-w-[8.75rem]')
+    expect(obsolete.querySelector('option[value="only"]')?.textContent).toBe('Obsolete only')
+  })
 })

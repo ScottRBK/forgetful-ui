@@ -87,7 +87,7 @@ describe('legacy search address', () => {
   })
 
   it('keeps graph search sq separate from the memories browser q', async () => {
-    window.history.replaceState(null, '', '/#/graph?browser=memories&q=alpha&load=sequential')
+    window.history.replaceState(null, '', '/#/graph?browser=memories&q=alpha')
     installFetchStub([
       ...connectionRoutes,
       {
@@ -130,10 +130,7 @@ describe('legacy search address', () => {
     render(<App />)
     const user = userEvent.setup()
     await screen.findByRole('region', { name: 'Graph canvas' })
-    // Shell adaptation at this layer: open the panel from the top-bar
-    // search tool (the / shortcut retargets to graph search in the
-    // loader layer above).
-    await user.click(screen.getByRole('button', { name: 'Open search' }))
+    await user.keyboard('/')
     const search = await screen.findByLabelText('Search selected node types')
     await user.type(search, 'beta')
     await user.keyboard('{Enter}')

@@ -167,7 +167,7 @@ test('graph entity detail opens in the inspector with a graph cross-link', async
   expect(requests.every((method) => method === 'GET')).toBe(true)
 })
 
-test('Escape closes graph node detail and / focuses memory search', async ({ page }) => {
+test('Escape closes graph node detail and / focuses graph search', async ({ page }) => {
   await installReadOnlyApi(page)
 
   await page.goto('/#/graph?node=memory_101')
@@ -181,5 +181,5 @@ test('Escape closes graph node detail and / focuses memory search', async ({ pag
   await expect(page.getByLabel('Search memories')).toBeVisible()
   await page.locator('body').click()
   await page.keyboard.press('/')
-  await expect(page.getByLabel('Search memories')).toBeFocused()
+  await expect(page.getByLabel('Search selected node types')).toBeFocused()
 })
