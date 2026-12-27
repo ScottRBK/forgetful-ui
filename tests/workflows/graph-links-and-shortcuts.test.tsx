@@ -1,11 +1,17 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import type { GraphNodeRecord } from '../../src/api/types'
 import { graphNodeHref } from '../../src/lib/graphNodeLinks'
-import { installFetchStub, jsonResponse, pagedResponse } from '../helpers/fetchStub'
-import { memory, subgraph } from '../helpers/synthetic'
+import {
+  deferred,
+  installFetchStub,
+  jsonResponse,
+  pagedResponse,
+  type StubRequest,
+} from '../helpers/fetchStub'
+import { memory, project, subgraph } from '../helpers/synthetic'
 
 vi.mock('../../src/components/GraphCanvas', () => ({
   default: function GraphCanvasMock() {
@@ -410,5 +416,233 @@ describe('Search keyboard shortcut', () => {
     await user.type(search, 'alpha/beta')
 
     expect(search).toHaveValue('alpha/beta')
+  })
+})
+
+function appBaseStubs() {
+  return [
+    { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+    {
+      match: '/api/v1/auth/info',
+      handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+    },
+    {
+      match: '/.well-known',
+      handler: () =>
+        jsonResponse({
+          schema_version: 1,
+          capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+        }),
+    },
+    {
+      match: '/api/v1/projects',
+      handler: (request: StubRequest) =>
+        pagedResponse([project(5, 'Filtered project five')], request, 'projects'),
+    },
+  ]
+}
+
+describe('ScottRBK graph shortcuts regression guards', () => {
+  it('Escape on project detail returns to the filtered list', async () => {
+    window.history.replaceState(null, '', '/#/projects/5?status=active&page=2')
+    installFetchStub([
+      ...appBaseStubs(),
+      {
+        match: /\/api\/v1\/projects\/5$/,
+        handler: () =>
+          jsonResponse({
+            id: 5,
+            name: 'Filtered project five',
+            description: 'Synthetic project detail for Escape.',
+            status: 'active',
+            project_type: 'development',
+            memory_count: 3,
+          }),
+      },
+    ])
+
+    render(<App />)
+    await screen.findByText('Synthetic project detail for Escape.')
+
+    const user = userEvent.setup()
+    await user.keyboard('{Escape}')
+
+    const listQuery = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
+    expect(window.location.hash.startsWith('#/projects?')).toBe(true)
+    expect(listQuery.get('status')).toBe('active')
+    expect(listQuery.get('page')).toBe('2')
+    expect(screen.queryByText('Synthetic project detail for Escape.')).not.toBeInTheDocument()
+  })
+
+  it('Escape does nothing when defaultPrevented or repeat is set', async () => {
+    window.history.replaceState(null, '', '/#/graph?node=memory_101')
+    focusedGraphStubs()
+
+    render(<App />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: /Synthetic entity/ }))
+    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+
+    const prevented = createEvent.keyDown(window, { key: 'Escape', bubbles: true })
+    prevented.preventDefault()
+    fireEvent(window, prevented)
+    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+
+    fireEvent.keyDown(window, { key: 'Escape', repeat: true })
+    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+  })
+
+  it('keeps the graph inspector empty when Escape clears selection before refresh completes', async () => {
+    window.history.replaceState(null, '', '/#/graph?node=memory_101')
+    const subgraphDeferred = deferred<Response>()
+    let subgraphLoadCount = 0
+    installFetchStub([
+      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/.well-known',
+        handler: () =>
+          jsonResponse({
+            schema_version: 1,
+            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
+          }),
+      },
+      {
+        match: '/api/v1/projects',
+        handler: (request) => pagedResponse([], request, 'projects'),
+      },
+      {
+        match: '/api/v1/memories/101',
+        handler: () => jsonResponse(memory(101, { title: 'Synthetic graph memory' })),
+      },
+      {
+        match: '/api/v1/memories',
+        handler: () =>
+          jsonResponse({
+            memories: [memory(101, { title: 'Synthetic graph memory' })],
+            total: 1,
+            limit: 20,
+            offset: 0,
+          }),
+      },
+      {
+        match: '/api/v1/graph/subgraph',
+        handler: () => {
+          subgraphLoadCount += 1
+          if (subgraphLoadCount === 2) return subgraphDeferred.promise
+          return jsonResponse(subgraph())
+        },
+      },
+      {
+        match: '/api/v1/entities/9',
+        handler: () =>
+          jsonResponse({
+            id: 9,
+            name: 'Synthetic entity',
+            entity_type: 'System',
+            notes: 'Synthetic notes.',
+          }),
+      },
+    ])
+
+    render(<App />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: /Synthetic entity/ }))
+    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Refresh graph' }))
+    await user.keyboard('{Escape}')
+
+    subgraphDeferred.resolve(jsonResponse(subgraph()))
+    await waitFor(() => {
+      expect(screen.getByText('Select a node to inspect its record.')).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('link', { name: 'Open in Entities' })).not.toBeInTheDocument()
+  })
+
+  it('does not steal focus when another control is focused before two animation frames after /', async () => {
+    window.history.replaceState(null, '', '/#/memories')
+    installFetchStub([
+      ...appBaseStubs(),
+      {
+        match: '/api/v1/memories',
+        handler: () =>
+          jsonResponse({
+            memories: [memory(101)],
+            total: 1,
+            limit: 20,
+            offset: 0,
+          }),
+      },
+    ])
+
+    const rafQueue: FrameRequestCallback[] = []
+    const rafSpy = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+
+    try {
+      render(<App />)
+      const dashboard = await screen.findByRole('link', { name: 'Dashboard' })
+      const timeline = screen.getByRole('link', { name: 'Timeline' })
+      const search = screen.getByLabelText('Search memories')
+      dashboard.focus()
+      fireEvent.keyDown(window, { key: '/', bubbles: true })
+      expect(search).not.toHaveFocus()
+      timeline.focus()
+
+      while (rafQueue.length > 0) {
+        const callback = rafQueue.shift()
+        callback?.(0)
+      }
+
+      expect(timeline).toHaveFocus()
+      expect(screen.getByLabelText('Search memories')).not.toHaveFocus()
+    } finally {
+      rafSpy.mockRestore()
+    }
+  })
+
+  it('does not focus search when /health fails and shortcuts are offline', async () => {
+    window.history.replaceState(null, '', '/#/memories')
+    installFetchStub([
+      {
+        match: '/health',
+        handler: () => new Response('unavailable', { status: 503 }),
+      },
+      {
+        match: '/api/v1/auth/info',
+        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
+      },
+      {
+        match: '/api/v1/projects',
+        handler: (request) => pagedResponse([], request, 'projects'),
+      },
+      {
+        match: '/api/v1/memories',
+        handler: () =>
+          jsonResponse({
+            memories: [memory(101)],
+            total: 1,
+            limit: 20,
+            offset: 0,
+          }),
+      },
+    ])
+
+    render(<App />)
+    await screen.findByText('Backend unreachable')
+
+    const hashBefore = window.location.hash
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }),
+    )
+
+    expect(window.location.hash).toBe(hashBefore)
+    expect(screen.getByLabelText('Search memories')).not.toHaveFocus()
   })
 })

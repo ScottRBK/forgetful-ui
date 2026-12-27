@@ -148,6 +148,16 @@ use the unprefixed `/api/v1` path.
   Narrow screens keep a full-width detail view with Back to list; resizing makes no API requests.
   The selected task panel on a Plan board or Dependencies view has the same resize controls, with
   Back to board (board view) or Back to dependencies (dependency view).
+- **Keyboard shortcuts** (when the backend health check is OK): press `/` outside an editable
+  field to focus the primary search (Memories list search, or navigate back from a memory detail
+  view with list filters preserved). `Escape` closes an open resource detail pane back to its list
+  (including Projects, Documents, Code, Files, Skills, Entities, and Plans task detail) with URL
+  filters intact, clears graph node selection in the inspector, and does not run when another
+  handler already called `preventDefault` or when the key event is a repeat. Shortcuts are disabled
+  while the UI shows the backend as unreachable.
+- On the Graph screen, selecting a node shows an inspector with **Open in …** links to the matching
+  resource screen (Memories, Entities, Projects, Plans, Documents, Code, Files, or Skills) when the
+  node type maps to one.
 - Linked memories in a memory detail, and a skill's linked memories, files, code artifacts
   and documents, render as titles when the connected server offers the batched resolve
   endpoints (one request per record type for a whole visible set, at most 100 ids per

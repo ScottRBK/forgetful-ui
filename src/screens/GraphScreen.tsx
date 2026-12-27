@@ -13,7 +13,6 @@ import { AlertIcon, ArrowLeftIcon, RefreshIcon } from '../components/Icons'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
 import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
 import { asString, asStringList, nodeNumber } from '../lib/format'
-import { graphNodeHref } from '../lib/graphNodeLinks'
 import {
   EDGE_GROUP_ORDER,
   EDGE_GROUP_STYLES,
@@ -24,6 +23,7 @@ import {
   entityRelationshipSubtypes,
   normalizeHiddenEdgeGroups,
 } from '../lib/graphEdges'
+import { graphNodeHref } from '../lib/graphNodeLinks'
 import {
   CORE_GRAPH_NODE_TYPES,
   GRAPH_NODE_TYPES,
