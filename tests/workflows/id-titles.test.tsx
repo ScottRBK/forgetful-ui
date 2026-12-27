@@ -371,10 +371,12 @@ describe('id title resolve contract', () => {
       expect(chip.classList.contains('chip')).toBe(true)
       expect(chip).not.toHaveAttribute('href')
     }
+    await waitFor(() => {
+      expect(resolveRequests(fetcher.requests)).toHaveLength(1)
+    })
     expect(screen.queryByText('102, 103')).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(screen.queryByText(/Loading memory detail/)).not.toBeInTheDocument()
-    expect(resolveRequests(fetcher.requests)).toHaveLength(1)
     expect(consoleError).not.toHaveBeenCalled()
   })
 
