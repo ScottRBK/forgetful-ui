@@ -12,6 +12,7 @@ import {
   TaskConflictError,
   type TaskCreateInput,
   type TaskWriteInput,
+  type TaskWriteResult,
   transitionTask,
   updateTask,
 } from '../api/client'
@@ -806,7 +807,7 @@ export function TaskCreateForm({
   onWriteRefused,
 }: {
   planId: number
-  onCreated: () => void
+  onCreated: (result: TaskWriteResult) => void
   onWriteRefused: () => void
 }) {
   const [values, setValues] = useState<TaskValues>(() => emptyValues())
@@ -838,8 +839,8 @@ export function TaskCreateForm({
     }
     setState({ status: 'creating' })
     try {
-      await createTask(buildCreateBody(values, planId))
-      onCreated()
+      const result = await createTask(buildCreateBody(values, planId))
+      onCreated(result)
     } catch (error) {
       if (isWritesDisabledError(error)) onWriteRefused()
       setState({
