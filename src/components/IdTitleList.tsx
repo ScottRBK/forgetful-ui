@@ -57,11 +57,17 @@ export default function IdTitleList({
                 title={title}
                 className="chip inline-block break-words bg-teal-soft text-teal-ink hover:underline"
               >
-                {title}
+                {title}{' '}
+                <span aria-hidden="true" className="opacity-70">
+                  #{id}
+                </span>
               </a>
             ) : (
               <span title={title} className="chip inline-block break-words bg-canvas text-muted">
-                {title}
+                {title}{' '}
+                <span aria-hidden="true" className="opacity-70">
+                  #{id}
+                </span>
               </span>
             )}
           </li>
