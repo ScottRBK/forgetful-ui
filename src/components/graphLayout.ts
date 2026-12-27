@@ -287,6 +287,21 @@ export function frozenDragPullFactors(
 }
 
 /**
+ * The drag vector since the drag started: current dragged-node
+ * position minus its position at drag start. (force-graph's
+ * onNodeDrag `translate` argument is only the incremental step
+ * since the previous event, NOT an absolute position — deriving
+ * the vector from the node's own x/y is what makes pulled
+ * neighbours track the cursor instead of jumping by a constant.)
+ */
+export function frozenDragDelta(
+  current: { x: number; y: number },
+  dragStart: { x: number; y: number },
+): { x: number; y: number } {
+  return { x: current.x - dragStart.x, y: current.y - dragStart.y }
+}
+
+/**
  * Positions after a frozen drag: each pulled neighbour moves by
  * the drag delta scaled by its depth factor, from its base
  * position. Nodes without a base position are skipped.

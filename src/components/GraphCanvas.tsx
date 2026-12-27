@@ -10,6 +10,7 @@ import {
   computeLayoutPositions,
   debunchPushes,
   fitZoomForBounds,
+  frozenDragDelta,
   frozenDragPullFactors,
   frozenDragPullPositions,
   graphBounds,
@@ -1257,10 +1258,22 @@ export default function GraphCanvas({
               }
             }
             const drag = dragPullRef.current
-            const pulled = frozenDragPullPositions(drag.base, drag.factors, {
-              x: translate.x - drag.draggedBase.x,
-              y: translate.y - drag.draggedBase.y,
-            })
+            // `translate` here is only the incremental step since
+            // the last drag event, not an absolute position; the
+            // drag vector comes from the node's own coordinates
+            // against its drag-start base, so pulled neighbours
+            // track the cursor (and reverse with it).
+            const pulled = frozenDragPullPositions(
+              drag.base,
+              drag.factors,
+              frozenDragDelta(
+                {
+                  x: typeof node.x === 'number' ? node.x : translate.x,
+                  y: typeof node.y === 'number' ? node.y : translate.y,
+                },
+                drag.draggedBase,
+              ),
+            )
             for (const [neighbourId, pos] of pulled) {
               const neighbour = storeRef.current.nodeById.get(neighbourId)
               if (!neighbour) continue

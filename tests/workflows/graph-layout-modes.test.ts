@@ -4,6 +4,7 @@ import {
   crossLinkCounts,
   debunchDesiredSeparation,
   debunchPushes,
+  frozenDragDelta,
   frozenDragPullFactors,
   frozenDragPullPositions,
   type LayoutLinkInput,
@@ -92,6 +93,46 @@ describe('frozen-drag gravitational pull', () => {
     expect(factors.has('n5')).toBe(false)
     expect(factors.has('n6')).toBe(false)
     expect(factors.has('n1')).toBe(false)
+  })
+
+  it('neighbour displacement tracks the drag vector (not a constant offset) and falls off with depth', () => {
+    const base = new Map(
+      ['n1', 'n2', 'n3', 'n4', 'n5'].map((id, i) => [id, { x: i * 100, y: i * 40 }]),
+    )
+    const factors = frozenDragPullFactors('n1', chain)
+    // Drag east+south, then partway back west+north: pulled
+    // neighbours follow the cumulative vector from the drag base,
+    // reversing with it — never a fixed offset.
+    const east = frozenDragPullPositions(base, factors, frozenDragDelta({ x: 150, y: 60 }, { x: 0, y: 0 }))
+    const backWest = frozenDragPullPositions(base, factors, frozenDragDelta({ x: 110, y: 30 }, { x: 0, y: 0 }))
+    const disp = (m: Map<string, { x: number; y: number }>, id: string) => {
+      const to = m.get(id) as { x: number; y: number }
+      const from = base.get(id) as { x: number; y: number }
+      return { x: to.x - from.x, y: to.y - from.y }
+    }
+    for (const [id, delta] of [
+      ['n2', { x: 150, y: 60 }],
+      ['n3', { x: 150, y: 60 }],
+    ] as const) {
+      const d = disp(east, id)
+      // Same direction as the drag (positive dot product).
+      expect(d.x * delta.x + d.y * delta.y).toBeGreaterThan(0)
+    }
+    const d1 = disp(east, 'n2')
+    const d2 = disp(east, 'n3')
+    const d3 = disp(east, 'n4')
+    const mag = (d: { x: number; y: number }) => Math.hypot(d.x, d.y)
+    expect(mag(d1)).toBeGreaterThan(mag(d2))
+    expect(mag(d2)).toBeGreaterThan(mag(d3))
+    // Dragging back west moves neighbours back west of the
+    // east-dragged spot, by the delta difference per depth.
+    expect(disp(backWest, 'n2').x).toBeLessThan(d1.x)
+    expect(disp(backWest, 'n2')).toEqual({ x: 77, y: 21 })
+    // A purely westward drag displaces westward (negative x) —
+    // regression shape: never a constant southwest jump.
+    const west = frozenDragPullPositions(base, factors, frozenDragDelta({ x: -80, y: 0 }, { x: 0, y: 0 }))
+    expect(disp(west, 'n2').x).toBe(-56)
+    expect(disp(west, 'n2').y).toBe(0)
   })
 
   it('displaces pulled neighbours by the drag delta scaled per depth', () => {
