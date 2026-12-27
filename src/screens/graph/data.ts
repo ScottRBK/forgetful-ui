@@ -9,7 +9,10 @@ import type {
 import type { CapabilityState } from '../../hooks/useCapabilities'
 import {
   EDGE_GROUP_ORDER,
-type EdgeGroupId, edgeGroupFor, normalizeHiddenEdgeGroups } from '../../lib/graphEdges'
+  type EdgeGroupId,
+  edgeGroupFor,
+  normalizeHiddenEdgeGroups,
+} from '../../lib/graphEdges'
 import {
   CORE_GRAPH_NODE_TYPES,
   GRAPH_NODE_TYPES,

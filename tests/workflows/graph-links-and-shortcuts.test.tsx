@@ -734,7 +734,9 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     // Shell adaptation: detail routes are graph routes; Escape clears the
     // addressed id and keeps the list filters in the graph URL.
     expect(window.location.hash.startsWith('#/graph?')).toBe(true)
-    expect(new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('browserId')).toBeNull()
+    expect(
+      new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('browserId'),
+    ).toBeNull()
     expect(listQuery.get('q')).toBe('acme')
     expect(listQuery.get('page')).toBe('2')
   })

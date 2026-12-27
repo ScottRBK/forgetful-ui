@@ -175,7 +175,7 @@ export function NodesInViewPanel({
   hiddenEdgeCount?: number
 }) {
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="flex min-h-24 flex-1 flex-col">
       <ul className="min-h-0 flex-1 overflow-y-auto p-1.5" aria-label="Nodes in this graph">
         {nodes.map((node) => {
           const selected = node.id === selectedId
@@ -235,20 +235,64 @@ export function EdgeGroupSwatch({ group }: { group: EdgeGroupStyle }) {
 export function EdgeGroupFilter({
   hidden,
   onToggle,
+  onSetAllGroups,
   counts,
+  displayTotal,
 }: {
   hidden: readonly EdgeGroupId[]
   onToggle: (group: EdgeGroupId, visible: boolean) => void
+  onSetAllGroups?: (checked: boolean) => void
   counts?: ReadonlyMap<EdgeGroupId, number>
+  displayTotal?: number | null
 }) {
+  const totalEdges = displayTotal ?? null
+  const allOn = hidden.length === 0
+  const allOff = hidden.length === EDGE_GROUP_ORDER.length
   return (
-    <fieldset
-      className="mt-2 min-w-0"
-      title="Unchecked groups are hidden from this view and kept in the address bar."
-    >
-      <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
-        Connection groups
-      </legend>
+    <fieldset className="mt-2 min-w-0">
+      <legend className="sr-only">Connection groups</legend>
+      <div className="flex items-center justify-between gap-2">
+        <span
+          aria-hidden="true"
+          className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark"
+        >
+          Connection groups
+        </span>
+        {totalEdges !== null && (
+          <span className="text-[10px] text-muted-dark">
+            {totalEdges} {totalEdges === 1 ? 'edge' : 'edges'}
+          </span>
+        )}
+      </div>
+      <p className="mt-1 text-[10px] leading-relaxed text-muted-dark">
+        Unchecked groups are hidden from this view and kept in the address bar.
+      </p>
+      {onSetAllGroups && (
+        <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-soft">
+          <label className="inline-flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              className="accent-teal"
+              checked={allOn}
+              ref={(el) => {
+                if (el) el.indeterminate = !allOn && !allOff
+              }}
+              onChange={() => onSetAllGroups(true)}
+              aria-label="Enable all connection groups"
+            />
+            All
+          </label>
+          <button
+            type="button"
+            className="text-[11px] font-medium text-teal hover:underline"
+            onClick={() => onSetAllGroups(false)}
+            aria-label="Disable all connection groups"
+            disabled={allOff}
+          >
+            Disable all
+          </button>
+        </div>
+      )}
       <div className="mt-1 grid gap-y-1.5">
         {EDGE_GROUP_ORDER.map((id) => {
           const group = EDGE_GROUP_STYLES[id]
@@ -273,19 +317,33 @@ export function EdgeGroupFilter({
   )
 }
 
+const RELATIONSHIP_CHIP_LIMIT = 12
+
 export function RelationshipTypes({ subtypes }: { subtypes: readonly string[] }) {
   if (subtypes.length === 0) return null
+  // Cap the chip wall so a long tail of relationship types cannot
+  // squeeze the node list out of the shared right column.
+  const visible = subtypes.slice(0, RELATIONSHIP_CHIP_LIMIT)
+  const hiddenCount = subtypes.length - visible.length
   return (
     <div className="mt-2">
       <p className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
         Entity relationship types
       </p>
       <ul className="mt-1 flex flex-wrap gap-1" aria-label="Entity relationship types">
-        {subtypes.map((subtype) => (
+        {visible.map((subtype) => (
           <li key={subtype} className="chip bg-teal-soft text-teal-ink">
             {subtype}
           </li>
         ))}
+        {hiddenCount > 0 && (
+          <li
+            className="chip bg-teal-soft text-teal-ink"
+            title={subtypes.slice(RELATIONSHIP_CHIP_LIMIT).join(', ')}
+          >
+            +{hiddenCount} more
+          </li>
+        )}
       </ul>
     </div>
   )
@@ -334,6 +392,7 @@ export function BrowserPanel({
     route.importanceMax,
     route.q,
     route.mode,
+    route.obsolete,
     route.updatedFrom,
     route.updatedTo,
     route.projectStatus,

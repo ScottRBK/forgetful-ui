@@ -35,7 +35,6 @@ import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import { useWriteMode } from '../../hooks/useWriteMode'
 import { asStringList, nodeNumber } from '../../lib/format'
 import { graphNodeHref } from '../../lib/graphNodeLinks'
-import { nodeColorFor } from '../../lib/graphStyle'
 import {
   DETAIL_SKELETON,
   detailFields,

@@ -1,6 +1,6 @@
 import { type RefObject, useEffect, useRef, useState } from 'react'
 import type { GraphNodeRecord, GraphNodeType } from '../../api/types'
-import { ArrowLeftIcon } from '../../components/Icons'
+import { ArrowLeftIcon, ResetIcon } from '../../components/Icons'
 import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
 import { asNumber, nodeNumber } from '../../lib/format'
@@ -25,13 +25,16 @@ import {
   RelationshipTypes,
 } from './panels'
 import type { useMergedGraph, useNodeDetail } from './patching'
-import type { GraphLayoutState } from './state'
 import {
   type ActivityStreamValue,
+  clampStreamPct,
   columnWidthFloor,
+  type GraphLayoutState,
   graphRouteHref,
   maxColumnWidth,
   type RecordCreatedHandler,
+  STREAM_PCT_MAX,
+  STREAM_PCT_MIN,
   useMobileLayout,
 } from './state'
 
@@ -435,14 +438,20 @@ export function LeftColumn({
               })()}
             </>
           ) : effectiveNode !== null || focusFallbackNode !== null ? (
-            <NodeInspectorPanel
-              selectedNode={effectiveNode ?? focusFallbackNode}
-              detailState={detail.state}
-              onRetryDetail={refreshGraphData}
-              selectedFocusHref={focusHrefFor(effectiveNode ?? focusFallbackNode!)}
-              writesAdvertised={writesAdvertised}
-              capabilities={capabilities}
-            />
+            (() => {
+              const inspectorNode = effectiveNode ?? focusFallbackNode
+              if (inspectorNode === null) return null
+              return (
+                <NodeInspectorPanel
+                  selectedNode={inspectorNode}
+                  detailState={detail.state}
+                  onRetryDetail={refreshGraphData}
+                  selectedFocusHref={focusHrefFor(inspectorNode)}
+                  writesAdvertised={writesAdvertised}
+                  capabilities={capabilities}
+                />
+              )
+            })()
           ) : (
             <p className="p-4 text-[12px] text-muted-dark">Select a record to see its detail.</p>
           )}
@@ -452,6 +461,7 @@ export function LeftColumn({
           <PanelShell
             title={BROWSER_COLLECTION_LABELS[browseCollection]}
             ariaLabel="Browse collections"
+            closeVariant="icon"
             onClose={onCloseBrowseCollection}
             className="min-h-0 flex-1"
           >
@@ -558,6 +568,46 @@ export function RightColumn({
   const isMobile = useMobileLayout()
   const focusedHandlers = focusedNodeTypeHandlers(route)
   const fitRef = useRef<HTMLDivElement | null>(null)
+  const asideRef = useRef<HTMLElement | null>(null)
+  const splitDragRef = useRef(false)
+  const streamOpenNow = streamOpenEffective ?? layout.streamOpen
+  const bothPanelsOpen = streamOpenNow && showInView
+  const streamPct = clampStreamPct(layout.streamPct ?? 50)
+  const setStreamPct = (pct: number) => {
+    const next = clampStreamPct(pct)
+    setLayout((current) => (current.streamPct === next ? current : { ...current, streamPct: next }))
+  }
+  const onSplitterPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return
+    event.preventDefault()
+    splitDragRef.current = true
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+  const onSplitterPointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!splitDragRef.current || event.buttons !== 1) return
+    const rect = asideRef.current?.getBoundingClientRect()
+    if (!rect || rect.height === 0) return
+    setStreamPct(((event.clientY - rect.top) / rect.height) * 100)
+  }
+  const onSplitterPointerEnd = (event: React.PointerEvent<HTMLDivElement>) => {
+    splitDragRef.current = false
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    } catch {
+      // Already released.
+    }
+  }
+  const onSplitterKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = event.shiftKey ? 10 : 2
+    let next: number | null = null
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') next = streamPct + step
+    else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') next = streamPct - step
+    else if (event.key === 'Home') next = STREAM_PCT_MIN
+    else if (event.key === 'End') next = STREAM_PCT_MAX
+    else return
+    event.preventDefault()
+    setStreamPct(next)
+  }
   const [activityPageSize, setActivityPageSize] = useState(20)
   // biome-ignore lint/correctness/useExhaustiveDependencies: the fit element only exists while the stream is open, so opening it must re-run the measure
   useEffect(() => {
@@ -588,64 +638,95 @@ export function RightColumn({
   }, [layout.streamOpen, streamOpenEffective])
   return (
     <aside
+      ref={asideRef}
       id="status-column"
       aria-label="Status panels"
       className={`absolute inset-y-0 z-30 flex min-h-0 shrink-0 flex-col border-line-dark bg-surface min-[1280px]:relative min-[1280px]:inset-y-auto ${mirrored ? 'left-0 border-r min-[1280px]:left-auto' : 'right-0 border-l min-[1280px]:right-auto'}`}
       style={{ width: isMobile ? '100vw' : `min(${layout.rightWidth}px, 88vw)` }}
     >
-      {(streamOpenEffective ?? layout.streamOpen) && (
-        <PanelShell
-          id="activity-stream-panel"
-          title="Activity Stream"
-          ariaLabel="Activity stream"
-          heading
-          closeVariant="icon"
-          className={`min-h-0 flex-1 ${showInView ? 'border-b border-line-dark' : ''}`}
-          bodyClassName="min-h-0 flex-1 overflow-hidden"
-          onClose={() => {
-            if (onCloseStreamPanel) onCloseStreamPanel()
-            else setLayout((current) => ({ ...current, streamOpen: false }))
-            document.getElementById('toggle-stream-panel')?.focus()
-          }}
+      {streamOpenNow && (
+        <div
+          className="flex min-h-0 flex-col"
+          style={bothPanelsOpen ? { flexBasis: `${streamPct}%`, flexShrink: 0 } : { flexGrow: 1 }}
         >
-          <div ref={fitRef} className="h-full min-h-0">
-            <TimelineScreen
-              route={{
-                page: route.streamPage,
-                entityType: route.streamEntity,
-                action: route.streamAction,
-              }}
-              pageSize={activityPageSize}
-              hrefForQuery={(query) =>
-                graphRouteHref(route, {
-                  streamOpen: true,
-                  streamPage: query.page,
-                  streamEntity: query.entityType,
-                  streamAction: query.action,
-                })
-              }
-              onQueryChange={(query) =>
-                navigate(
+          <PanelShell
+            id="activity-stream-panel"
+            title="Activity Stream"
+            ariaLabel="Activity stream"
+            heading
+            closeVariant="icon"
+            className={`min-h-0 flex-1 ${showInView ? 'border-b border-line-dark' : ''}`}
+            bodyClassName="min-h-0 flex-1 overflow-hidden"
+            onClose={() => {
+              if (onCloseStreamPanel) onCloseStreamPanel()
+              else setLayout((current) => ({ ...current, streamOpen: false }))
+              document.getElementById('toggle-stream-panel')?.focus()
+            }}
+          >
+            <div ref={fitRef} className="h-full min-h-0">
+              <TimelineScreen
+                route={{
+                  page: route.streamPage,
+                  entityType: route.streamEntity,
+                  action: route.streamAction,
+                }}
+                pageSize={activityPageSize}
+                hrefForQuery={(query) =>
                   graphRouteHref(route, {
                     streamOpen: true,
                     streamPage: query.page,
                     streamEntity: query.entityType,
                     streamAction: query.action,
-                  }),
-                )
-              }
-              externalStream={{
-                events: stream.events,
-                status: stream.status,
-                paused: stream.paused,
-                subscribeNonce: stream.subscribeNonce,
-                gapNonce: stream.gapNonce,
-                onTogglePaused: stream.togglePaused,
-                onRetry: stream.retry,
-              }}
-            />
+                  })
+                }
+                onQueryChange={(query) =>
+                  navigate(
+                    graphRouteHref(route, {
+                      streamOpen: true,
+                      streamPage: query.page,
+                      streamEntity: query.entityType,
+                      streamAction: query.action,
+                    }),
+                  )
+                }
+                externalStream={{
+                  events: stream.events,
+                  status: stream.status,
+                  paused: stream.paused,
+                  subscribeNonce: stream.subscribeNonce,
+                  gapNonce: stream.gapNonce,
+                  onTogglePaused: stream.togglePaused,
+                  onRetry: stream.retry,
+                }}
+              />
+            </div>
+          </PanelShell>
+        </div>
+      )}
+      {bothPanelsOpen && (
+        <div className="relative shrink-0">
+          <div
+            {...{
+              role: 'separator' as const,
+              'aria-orientation': 'horizontal' as const,
+              'aria-label': 'Resize activity and in-view panels',
+              'aria-valuemin': STREAM_PCT_MIN,
+              'aria-valuemax': STREAM_PCT_MAX,
+              'aria-valuenow': Math.round(streamPct),
+              'aria-valuetext': `${Math.round(streamPct)}% activity`,
+              'aria-controls': 'status-column',
+              tabIndex: 0,
+              onPointerDown: onSplitterPointerDown,
+              onPointerMove: onSplitterPointerMove,
+              onPointerUp: onSplitterPointerEnd,
+              onPointerCancel: onSplitterPointerEnd,
+              onKeyDown: onSplitterKeyDown,
+            }}
+            className="group flex h-3 shrink-0 cursor-row-resize touch-none items-center justify-center focus-visible:outline-2 focus-visible:outline-teal-300"
+          >
+            <span className="h-1 w-10 rounded-full bg-line group-hover:bg-teal-300" />
           </div>
-        </PanelShell>
+        </div>
       )}
       {showInView && (
         <PanelShell
@@ -667,11 +748,21 @@ export function RightColumn({
             onSelect={selectNode}
             hiddenEdgeCount={hiddenEdgeCount}
           />
-          <div className="shrink-0 border-t border-line-dark px-1 pt-1">
+          <div className="min-h-0 shrink overflow-y-auto border-t border-line-dark px-1 pt-1">
             <EdgeGroupFilter
               hidden={route.hiddenEdgeGroups}
               onToggle={isFocused ? focusedToggleEdgeGroup : ov.toggleEdgeGroup}
+              onSetAllGroups={ov.setAllEdgeGroups}
               counts={edgeSummary.counts}
+              displayTotal={
+                isFocused
+                  ? fg.graphState.status === 'ready'
+                    ? fg.visibleEdges.length
+                    : null
+                  : ov.overviewState.status === 'ready'
+                    ? merge.mergedEdges.length
+                    : null
+              }
             />
             <p className="mt-2 text-[10px] leading-relaxed text-muted-dark">
               Memory and Project are shown by default. The project filter applies to memories in the
@@ -686,6 +777,16 @@ export function RightColumn({
               }
               onCoreVisible={isFocused ? focusedHandlers.onCoreVisible : ov.setCoreVisible}
               onToggleType={isFocused ? focusedHandlers.onToggleType : ov.toggleType}
+              onSetAllTypes={ov.setAllTypes}
+              displayTotal={
+                isFocused
+                  ? fg.graphState.status === 'ready'
+                    ? fg.nodes.length
+                    : null
+                  : ov.overviewState.status === 'ready'
+                    ? merge.mergedNodes.length
+                    : null
+              }
               counts={
                 isFocused
                   ? Object.fromEntries(
@@ -694,12 +795,21 @@ export function RightColumn({
                         fg.nodes.filter((n) => n.type === t).length,
                       ]),
                     )
-                  : Object.fromEntries(
-                      [...new Set(merge.mergedNodes.map((n) => n.type))].map((t) => [
-                        t,
-                        merge.mergedNodes.filter((n) => n.type === t).length,
-                      ]),
-                    )
+                  : ov.rawData?.collectionTotals !== null &&
+                      ov.rawData?.collectionTotals !== undefined
+                    ? Object.fromEntries(
+                        ov.effectiveTypes.map((t) => [
+                          t,
+                          ov.rawData?.collectionTotals?.[t] ??
+                            merge.mergedNodes.filter((n) => n.type === t).length,
+                        ]),
+                      )
+                    : Object.fromEntries(
+                        [...new Set(merge.mergedNodes.map((n) => n.type))].map((t) => [
+                          t,
+                          merge.mergedNodes.filter((n) => n.type === t).length,
+                        ]),
+                      )
               }
             />
             {merge.mergedEdges.length === 0 && (

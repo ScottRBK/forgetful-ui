@@ -81,10 +81,34 @@ export function liveRowsAheadOfHistory(
   return live.filter((frame) => !historyKeys.has(activityIdentityKey(frame)))
 }
 
+/**
+ * Label for a collection-wide frame (the schema's placeholder id 0:
+ * graph loads and list reads/queries name a collection, not a
+ * record). The result count comes from the snapshot when the
+ * server sent one; without one the collection list is still named
+ * instead of printing the placeholder `#0`.
+ */
+export function collectionEventSummary(event: TimelineDisplayEvent): string | null {
+  if (event.entity_id !== 0) return null
+  const snapshot = event.snapshot ?? {}
+  const ids = snapshot.result_ids
+  const count =
+    asNumber(snapshot.total_count) ??
+    asNumber(snapshot.result_count) ??
+    asNumber(snapshot.memory_count) ??
+    asNumber(snapshot.node_count) ??
+    asNumber(snapshot.count) ??
+    (Array.isArray(ids) ? ids.length : null)
+  const collection = event.entity_type.replace(/_/g, ' ')
+  return count === null
+    ? `${event.action} ${collection} list`
+    : `${event.action} ${collection} list, ${count} result${count === 1 ? '' : 's'}`
+}
+
 export function eventLink(event: TimelineDisplayEvent): { href: string; label: string } | null {
-  // Collection-wide read/query events name no single record (entity_id 0
-  // with a result count in the snapshot): there is nothing to open.
-  if (event.entity_id === 0 && (event.action === 'queried' || event.action === 'read')) {
+  // Collection-wide frames name no single record (entity_id 0 with
+  // a result count in the snapshot): there is nothing to open.
+  if (event.entity_id === 0) {
     return null
   }
   switch (event.entity_type) {
@@ -163,20 +187,9 @@ const EVENT_TYPE_COLORS: Record<string, string> = {
 
 export function EventRow({ event }: { event: TimelineDisplayEvent }) {
   const link = eventLink(event)
-  // Say what happened for collection-wide read/query events instead of
+  // Say what happened for collection-wide events instead of
   // printing the placeholder id: "queried project list, 87 results".
-  const collectionSummary =
-    event.entity_id === 0 && (event.action === 'queried' || event.action === 'read')
-      ? (() => {
-          const ids = event.snapshot?.result_ids
-          const count =
-            asNumber(event.snapshot?.total_count) ?? (Array.isArray(ids) ? ids.length : null)
-          const collection = event.entity_type.replace(/_/g, ' ')
-          return count === null
-            ? `${event.action} ${collection} list`
-            : `${event.action} ${collection} list, ${count} result${count === 1 ? '' : 's'}`
-        })()
-      : null
+  const collectionSummary = collectionEventSummary(event)
   const title =
     asString(event.snapshot?.title) ??
     asString(event.snapshot?.name) ??
