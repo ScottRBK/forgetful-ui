@@ -103,8 +103,16 @@ describe('frozen-drag gravitational pull', () => {
     // Drag east+south, then partway back west+north: pulled
     // neighbours follow the cumulative vector from the drag base,
     // reversing with it — never a fixed offset.
-    const east = frozenDragPullPositions(base, factors, frozenDragDelta({ x: 150, y: 60 }, { x: 0, y: 0 }))
-    const backWest = frozenDragPullPositions(base, factors, frozenDragDelta({ x: 110, y: 30 }, { x: 0, y: 0 }))
+    const east = frozenDragPullPositions(
+      base,
+      factors,
+      frozenDragDelta({ x: 150, y: 60 }, { x: 0, y: 0 }),
+    )
+    const backWest = frozenDragPullPositions(
+      base,
+      factors,
+      frozenDragDelta({ x: 110, y: 30 }, { x: 0, y: 0 }),
+    )
     const disp = (m: Map<string, { x: number; y: number }>, id: string) => {
       const to = m.get(id) as { x: number; y: number }
       const from = base.get(id) as { x: number; y: number }
@@ -130,7 +138,11 @@ describe('frozen-drag gravitational pull', () => {
     expect(disp(backWest, 'n2')).toEqual({ x: 77, y: 21 })
     // A purely westward drag displaces westward (negative x) —
     // regression shape: never a constant southwest jump.
-    const west = frozenDragPullPositions(base, factors, frozenDragDelta({ x: -80, y: 0 }, { x: 0, y: 0 }))
+    const west = frozenDragPullPositions(
+      base,
+      factors,
+      frozenDragDelta({ x: -80, y: 0 }, { x: 0, y: 0 }),
+    )
     expect(disp(west, 'n2').x).toBe(-56)
     expect(disp(west, 'n2').y).toBe(0)
   })
