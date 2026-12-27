@@ -94,18 +94,30 @@ async function installPlanningRoutes(page: import('@playwright/test').Page) {
       const detail =
         id === 65
           ? {
-              ...task65,
+              id: task65.id,
+              plan_id: task65.plan_id,
+              title: task65.title,
+              state: task65.state,
+              priority: task65.priority,
               dependency_ids: [...task65.dependency_ids].sort((a, b) => a - b),
               criteria: [],
             }
           : id === 66
             ? {
-                ...task66,
+                id: task66.id,
+                plan_id: task66.plan_id,
+                title: task66.title,
+                state: task66.state,
+                priority: task66.priority,
                 dependency_ids: [...task66.dependency_ids].sort((a, b) => a - b),
                 criteria: [],
               }
             : {
-                ...task67,
+                id: task67.id,
+                plan_id: task67.plan_id,
+                title: task67.title,
+                state: task67.state,
+                priority: task67.priority,
                 dependency_ids: [...task67.dependency_ids].sort((a, b) => a - b),
                 criteria: [],
               }

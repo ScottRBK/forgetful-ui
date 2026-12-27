@@ -43,6 +43,7 @@ export const PLAN_DEP_LAYER_GAP = 88
 export const PLAN_DEP_ROW_GAP = 14
 export const PLAN_DEP_PADDING = 24
 export const PLAN_DEP_SKIP_ARC_OFFSET = 44
+export const PLAN_DEP_SKIP_LANE_STAGGER = 12
 export const PLAN_DEP_SELF_LOOP_EXTENT = 40
 
 function findStronglyConnectedComponents(
@@ -143,7 +144,7 @@ export function buildPlanDependencyGraph(tasks: TaskSummaryRecord[]): PlanDepend
 
   const layer = new Map<number, number>()
   for (const task of tasks) {
-    layer.set(task.id, cyclicTaskIdsSet.has(task.id) ? 0 : 0)
+    layer.set(task.id, 0)
   }
 
   const inDegreeWork = new Map(inDegree)
@@ -153,11 +154,9 @@ export function buildPlanDependencyGraph(tasks: TaskSummaryRecord[]): PlanDepend
     .map((task) => task.id)
     .sort((a, b) => a - b)
 
-  const order: number[] = []
   while (currentLayer.length > 0) {
     const nextLayerIds = new Set<number>()
     for (const current of currentLayer) {
-      order.push(current)
       const nextNodes = [...(inPlanAdj.get(current) ?? [])].sort((a, b) => a - b)
       for (const next of nextNodes) {
         if (!cyclicTaskIdsSet.has(next)) {
@@ -176,11 +175,19 @@ export function buildPlanDependencyGraph(tasks: TaskSummaryRecord[]): PlanDepend
     layer.set(taskId, 0)
   }
 
-  for (const edge of edges) {
-    if (edge.kind !== 'in-plan') continue
-    if (cyclicTaskIdsSet.has(edge.to)) continue
-    const fromLayer = cyclicTaskIdsSet.has(edge.from) ? 0 : (layer.get(edge.from) ?? 0)
-    layer.set(edge.to, Math.max(layer.get(edge.to) ?? 0, fromLayer + 1))
+  let layerAssignmentChanged = true
+  while (layerAssignmentChanged) {
+    layerAssignmentChanged = false
+    for (const edge of edges) {
+      if (edge.kind !== 'in-plan') continue
+      if (cyclicTaskIdsSet.has(edge.to)) continue
+      const fromLayer = cyclicTaskIdsSet.has(edge.from) ? 0 : (layer.get(edge.from) ?? 0)
+      const nextLayer = Math.max(layer.get(edge.to) ?? 0, fromLayer + 1)
+      if (nextLayer !== (layer.get(edge.to) ?? 0)) {
+        layer.set(edge.to, nextLayer)
+        layerAssignmentChanged = true
+      }
+    }
   }
 
   const byLayer = new Map<number, number[]>()
@@ -245,9 +252,172 @@ function intermediateNodeYs(
   return ys
 }
 
+function skipEdgeKey(edge: PlanDependencyInPlanEdge): string {
+  return `${edge.from}-${edge.to}`
+}
+
+function buildSkipEdgeLaneMap(
+  layout: PlanDependencyGraphLayout,
+  nodeById: Map<number, PlanDependencyNode>,
+): Map<string, number> {
+  const laneByEdge = new Map<string, number>()
+  const aboveEdges: PlanDependencyInPlanEdge[] = []
+  const belowEdges: PlanDependencyInPlanEdge[] = []
+
+  let globalMinY = Number.POSITIVE_INFINITY
+  let globalMaxY = Number.NEGATIVE_INFINITY
+  for (const node of layout.nodes) {
+    const { y } = nodePosition(node)
+    globalMinY = Math.min(globalMinY, y)
+    globalMaxY = Math.max(globalMaxY, y + PLAN_DEP_NODE_HEIGHT)
+  }
+  if (!Number.isFinite(globalMinY)) {
+    globalMinY = PLAN_DEP_PADDING
+    globalMaxY = PLAN_DEP_PADDING + PLAN_DEP_NODE_HEIGHT
+  }
+
+  for (const edge of layout.edges) {
+    if (edge.kind !== 'in-plan') continue
+    if (edge.from === edge.to) continue
+    const fromNode = nodeById.get(edge.from)
+    const toNode = nodeById.get(edge.to)
+    if (!fromNode || !toNode) continue
+    if (toNode.layer - fromNode.layer <= 1) continue
+
+    const intermediateYs = intermediateNodeYs(layout, fromNode.layer, toNode.layer)
+    const fromPos = nodePosition(fromNode)
+    const toPos = nodePosition(toNode)
+    const y1 = fromPos.y + PLAN_DEP_NODE_HEIGHT / 2
+    const y2 = toPos.y + PLAN_DEP_NODE_HEIGHT / 2
+    const minMid = intermediateYs.length > 0 ? Math.min(...intermediateYs) : Math.min(y1, y2)
+    const maxMid = intermediateYs.length > 0 ? Math.max(...intermediateYs) : Math.max(y1, y2)
+    const aboveRoom = minMid - globalMinY
+    const belowRoom = globalMaxY - maxMid
+    if (aboveRoom >= belowRoom) {
+      aboveEdges.push(edge)
+    } else {
+      belowEdges.push(edge)
+    }
+  }
+
+  const sortSkipEdges = (a: PlanDependencyInPlanEdge, b: PlanDependencyInPlanEdge) => {
+    const aFrom = nodeById.get(a.from)
+    const bFrom = nodeById.get(b.from)
+    const aY = aFrom ? nodePosition(aFrom).y : 0
+    const bY = bFrom ? nodePosition(bFrom).y : 0
+    if (aY !== bY) return aY - bY
+    return a.from - b.from || a.to - b.to
+  }
+
+  aboveEdges.sort(sortSkipEdges)
+  belowEdges.sort(sortSkipEdges)
+
+  const assignLanes = (edges: PlanDependencyInPlanEdge[], direction: 'above' | 'below') => {
+    edges.forEach((edge, index) => {
+      const fromNode = nodeById.get(edge.from)
+      const toNode = nodeById.get(edge.to)
+      if (!fromNode || !toNode) return
+      const intermediateYs = intermediateNodeYs(layout, fromNode.layer, toNode.layer)
+      const fromPos = nodePosition(fromNode)
+      const toPos = nodePosition(toNode)
+      const y1 = fromPos.y + PLAN_DEP_NODE_HEIGHT / 2
+      const y2 = toPos.y + PLAN_DEP_NODE_HEIGHT / 2
+      const minMid = intermediateYs.length > 0 ? Math.min(...intermediateYs) : Math.min(y1, y2)
+      const maxMid = intermediateYs.length > 0 ? Math.max(...intermediateYs) : Math.max(y1, y2)
+      const stagger = index * PLAN_DEP_SKIP_LANE_STAGGER
+      const laneY =
+        direction === 'above'
+          ? minMid - PLAN_DEP_SKIP_ARC_OFFSET - stagger
+          : maxMid + PLAN_DEP_SKIP_ARC_OFFSET + stagger
+      laneByEdge.set(skipEdgeKey(edge), laneY)
+    })
+  }
+
+  assignLanes(aboveEdges, 'above')
+  assignLanes(belowEdges, 'below')
+  return laneByEdge
+}
+
+/** Conservative margin so cubic segments stay inside the padded viewBox (no path sampling). */
+const PLAN_DEP_CURVE_MARGIN = 3
+
+function includePathPoint(
+  includeCoord: (x: number, y: number) => void,
+  x: number,
+  y: number,
+): void {
+  includeCoord(x, y)
+}
+
+function includeInPlanEdgeAnalyticalBounds(
+  layout: PlanDependencyGraphLayout,
+  edge: PlanDependencyInPlanEdge,
+  nodeById: Map<number, PlanDependencyNode>,
+  includeCoord: (x: number, y: number) => void,
+): void {
+  const fromNode = nodeById.get(edge.from)
+  const toNode = nodeById.get(edge.to)
+  if (!fromNode || !toNode) return
+
+  const from = nodePosition(fromNode)
+  const to = nodePosition(toNode)
+  const x1 = from.x + PLAN_DEP_NODE_WIDTH
+  const y1 = from.y + PLAN_DEP_NODE_HEIGHT / 2
+  const x2 = to.x
+  const y2 = to.y + PLAN_DEP_NODE_HEIGHT / 2
+
+  if (edge.from === edge.to) {
+    const loopX = from.x + PLAN_DEP_NODE_WIDTH
+    const midY = from.y + PLAN_DEP_NODE_HEIGHT / 2
+    const extent = PLAN_DEP_SELF_LOOP_EXTENT
+    includePathPoint(includeCoord, loopX, midY)
+    includePathPoint(includeCoord, loopX + extent, midY - extent)
+    includePathPoint(includeCoord, loopX + extent, midY + extent)
+    return
+  }
+
+  const layerSpan = toNode.layer - fromNode.layer
+  if (layerSpan > 1) {
+    const laneMap = skipEdgeLaneMap(layout, nodeById)
+    const laneY =
+      laneMap.get(skipEdgeKey(edge)) ?? from.y + PLAN_DEP_NODE_HEIGHT / 2 - PLAN_DEP_SKIP_ARC_OFFSET
+    const gapInset = PLAN_DEP_LAYER_GAP * 0.25
+    const firstGapCenter = x1 + PLAN_DEP_LAYER_GAP / 2
+    const lastGapCenter = x2 - PLAN_DEP_LAYER_GAP / 2
+    includePathPoint(includeCoord, x1, y1)
+    includePathPoint(includeCoord, x1 + gapInset, y1)
+    includePathPoint(includeCoord, firstGapCenter, y1)
+    includePathPoint(includeCoord, firstGapCenter, laneY)
+    includePathPoint(includeCoord, lastGapCenter, laneY)
+    includePathPoint(includeCoord, x2 - gapInset, y2)
+    includePathPoint(includeCoord, x2, y2)
+    return
+  }
+
+  const bend = Math.max(28, (x2 - x1) * 0.45)
+  includePathPoint(includeCoord, x1, y1)
+  includePathPoint(includeCoord, x1 + bend, y1)
+  includePathPoint(includeCoord, x2 - bend, y2)
+  includePathPoint(includeCoord, x2, y2)
+}
+
 export interface PlanDependencyEdgeGeometry {
   d: string
   selfLoop: boolean
+}
+
+const skipEdgeLaneMapCache: WeakMap<PlanDependencyGraphLayout, Map<string, number>> = new WeakMap()
+
+function skipEdgeLaneMap(
+  layout: PlanDependencyGraphLayout,
+  nodeById: Map<number, PlanDependencyNode>,
+): Map<string, number> {
+  let cached = skipEdgeLaneMapCache.get(layout)
+  if (!cached) {
+    cached = buildSkipEdgeLaneMap(layout, nodeById)
+    skipEdgeLaneMapCache.set(layout, cached)
+  }
+  return cached
 }
 
 export function planDependencyEdgeGeometry(
@@ -277,62 +447,24 @@ export function planDependencyEdgeGeometry(
   const layerSpan = toNode.layer - fromNode.layer
 
   if (layerSpan > 1) {
-    const intermediateYs = intermediateNodeYs(layout, fromNode.layer, toNode.layer)
-    const minMid = intermediateYs.length > 0 ? Math.min(...intermediateYs) : Math.min(y1, y2)
-    const maxMid = intermediateYs.length > 0 ? Math.max(...intermediateYs) : Math.max(y1, y2)
-    const aboveRoom = minMid - PLAN_DEP_PADDING
-    const belowRoom =
-      planDependencyGraphBaseDimensions(layout).baseHeight - maxMid - PLAN_DEP_PADDING
-    const routeAbove = aboveRoom >= belowRoom
-    const arcY = routeAbove ? minMid - PLAN_DEP_SKIP_ARC_OFFSET : maxMid + PLAN_DEP_SKIP_ARC_OFFSET
-    const midX = (x1 + x2) / 2
-    const d = `M ${x1} ${y1} C ${midX} ${arcY}, ${midX} ${arcY}, ${x2} ${y2}`
+    const laneMap = skipEdgeLaneMap(layout, nodeById)
+    const laneY =
+      laneMap.get(skipEdgeKey(edge)) ?? from.y + PLAN_DEP_NODE_HEIGHT / 2 - PLAN_DEP_SKIP_ARC_OFFSET
+    const gapInset = PLAN_DEP_LAYER_GAP * 0.25
+    const firstGapCenter = x1 + PLAN_DEP_LAYER_GAP / 2
+    const lastGapCenter = x2 - PLAN_DEP_LAYER_GAP / 2
+    const d = [
+      `M ${x1} ${y1}`,
+      `C ${x1 + gapInset} ${y1}, ${firstGapCenter} ${y1}, ${firstGapCenter} ${laneY}`,
+      `L ${lastGapCenter} ${laneY}`,
+      `C ${lastGapCenter} ${laneY}, ${x2 - gapInset} ${y2}, ${x2} ${y2}`,
+    ].join(' ')
     return { d, selfLoop: false }
   }
 
   const bend = Math.max(28, (x2 - x1) * 0.45)
   const d = `M ${x1} ${y1} C ${x1 + bend} ${y1}, ${x2 - bend} ${y2}, ${x2} ${y2}`
   return { d, selfLoop: false }
-}
-
-function parseCubicExtents(d: string): { minX: number; maxX: number; minY: number; maxY: number } {
-  const numbers = d.match(/-?\d*\.?\d+/g)?.map(Number) ?? []
-  let minX = Number.POSITIVE_INFINITY
-  let maxX = Number.NEGATIVE_INFINITY
-  let minY = Number.POSITIVE_INFINITY
-  let maxY = Number.NEGATIVE_INFINITY
-  for (let i = 0; i < numbers.length; i += 2) {
-    const x = numbers[i]
-    const y = numbers[i + 1]
-    if (x === undefined || y === undefined || Number.isNaN(x) || Number.isNaN(y)) break
-    minX = Math.min(minX, x)
-    maxX = Math.max(maxX, x)
-    minY = Math.min(minY, y)
-    maxY = Math.max(maxY, y)
-  }
-  if (!Number.isFinite(minX)) minX = 0
-  if (!Number.isFinite(maxX)) maxX = 0
-  if (!Number.isFinite(minY)) minY = 0
-  if (!Number.isFinite(maxY)) maxY = 0
-  return { minX, maxX, minY, maxY }
-}
-
-function planDependencyGraphBaseDimensions(layout: PlanDependencyGraphLayout): {
-  baseWidth: number
-  baseHeight: number
-} {
-  if (layout.nodes.length === 0) {
-    return { baseWidth: 320, baseHeight: 120 }
-  }
-  const baseWidth =
-    PLAN_DEP_PADDING * 2 +
-    Math.max(1, layout.layerCount) * PLAN_DEP_NODE_WIDTH +
-    Math.max(0, layout.layerCount - 1) * PLAN_DEP_LAYER_GAP
-  const baseHeight =
-    PLAN_DEP_PADDING * 2 +
-    layout.maxNodesInLayer * PLAN_DEP_NODE_HEIGHT +
-    Math.max(0, layout.maxNodesInLayer - 1) * PLAN_DEP_ROW_GAP
-  return { baseWidth, baseHeight }
 }
 
 export interface PlanDependencyGraphDimensions {
@@ -372,15 +504,26 @@ export function planDependencyGraphDimensions(
     }
   }
 
+  const includeCoord = (x: number, y: number) => {
+    const pad = PLAN_DEP_CURVE_MARGIN
+    minX = Math.min(minX, x - pad)
+    minY = Math.min(minY, y - pad)
+    maxX = Math.max(maxX, x + pad)
+    maxY = Math.max(maxY, y + pad)
+  }
+
+  const laneMap = skipEdgeLaneMap(layout, nodeById)
+  for (const laneY of laneMap.values()) {
+    includeCoord(PLAN_DEP_PADDING, laneY)
+    const maxLayer = Math.max(0, layout.layerCount - 1)
+    const maxXCoord =
+      PLAN_DEP_PADDING + maxLayer * (PLAN_DEP_NODE_WIDTH + PLAN_DEP_LAYER_GAP) + PLAN_DEP_NODE_WIDTH
+    includeCoord(maxXCoord, laneY)
+  }
+
   for (const edge of layout.edges) {
     if (edge.kind !== 'in-plan') continue
-    const geom = planDependencyEdgeGeometry(layout, edge, nodeById)
-    if (!geom) continue
-    const extents = parseCubicExtents(geom.d)
-    minX = Math.min(minX, extents.minX)
-    minY = Math.min(minY, extents.minY)
-    maxX = Math.max(maxX, extents.maxX)
-    maxY = Math.max(maxY, extents.maxY)
+    includeInPlanEdgeAnalyticalBounds(layout, edge, nodeById, includeCoord)
   }
 
   if (!Number.isFinite(minX)) {

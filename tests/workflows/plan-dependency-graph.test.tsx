@@ -12,11 +12,13 @@ import {
   PLAN_DEP_NODE_HEIGHT,
   PLAN_DEP_NODE_WIDTH,
   type PlanDependencyGraphLayout,
+  type PlanDependencyNode,
   planDependencyEdgeGeometry,
   planDependencyGraphDimensions,
 } from '../../src/lib/planDependencyGraph'
 import { navigate, parseRoute, plansHref } from '../../src/router'
 import { installFetchStub, jsonResponse } from '../helpers/fetchStub'
+import { sampleSvgPathPoints } from '../helpers/svgPathSample'
 import { project } from '../helpers/synthetic'
 
 function taskSummary(id: number, overrides: Partial<TaskSummaryRecord> = {}): TaskSummaryRecord {
@@ -39,16 +41,92 @@ function sortedDeps(task: TaskSummaryRecord): number[] {
   return [...(task.dependency_ids ?? [])].sort((a, b) => a - b)
 }
 
-function parsePathCoordinatePairs(d: string): { x: number; y: number }[] {
-  const numbers = d.match(/-?\d*\.?\d+/g)?.map(Number) ?? []
-  const points: { x: number; y: number }[] = []
-  for (let i = 0; i + 1 < numbers.length; i += 2) {
-    const x = numbers[i]
-    const y = numbers[i + 1]
-    if (x === undefined || y === undefined || Number.isNaN(x) || Number.isNaN(y)) continue
-    points.push({ x, y })
+function taskNodeRect(node: PlanDependencyNode): {
+  left: number
+  top: number
+  right: number
+  bottom: number
+  id: number
+} {
+  const { x, y } = nodePosition(node)
+  return {
+    id: node.task.id,
+    left: x,
+    top: y,
+    right: x + PLAN_DEP_NODE_WIDTH,
+    bottom: y + PLAN_DEP_NODE_HEIGHT,
   }
-  return points
+}
+
+function pointInsideRect(
+  x: number,
+  y: number,
+  rect: { left: number; top: number; right: number; bottom: number },
+  margin = 0.5,
+): boolean {
+  return (
+    x > rect.left + margin &&
+    x < rect.right - margin &&
+    y > rect.top + margin &&
+    y < rect.bottom - margin
+  )
+}
+
+function assertSkipEdgesAvoidIntermediateTasks(layout: PlanDependencyGraphLayout): void {
+  const { width, height, viewBoxX, viewBoxY } = planDependencyGraphDimensions(layout)
+  const nodeById = new Map(layout.nodes.map((node) => [node.task.id, node]))
+  const rects = layout.nodes.map(taskNodeRect)
+
+  for (const edge of layout.edges) {
+    if (edge.kind !== 'in-plan') continue
+    const geom = planDependencyEdgeGeometry(layout, edge, nodeById)
+    if (!geom) continue
+    const fromNode = nodeById.get(edge.from)
+    const toNode = nodeById.get(edge.to)
+    const layerSpan =
+      fromNode && toNode && edge.from !== edge.to ? toNode.layer - fromNode.layer : 0
+    if (layerSpan <= 1) continue
+
+    for (const { x, y } of sampleSvgPathPoints(geom.d, 48)) {
+      expect(x - viewBoxX).toBeGreaterThanOrEqual(0)
+      expect(y - viewBoxY).toBeGreaterThanOrEqual(0)
+      expect(x - viewBoxX).toBeLessThanOrEqual(width)
+      expect(y - viewBoxY).toBeLessThanOrEqual(height)
+
+      for (const rect of rects) {
+        if (rect.id === edge.from || rect.id === edge.to) continue
+        expect(
+          pointInsideRect(x, y, rect),
+          `edge ${edge.from}->${edge.to} at (${x},${y}) intersects task ${rect.id}`,
+        ).toBe(false)
+      }
+    }
+  }
+}
+
+function scottTenTaskPlan(): TaskSummaryRecord[] {
+  return [
+    taskSummary(1),
+    taskSummary(2),
+    taskSummary(3),
+    taskSummary(4, { dependency_ids: [1] }),
+    taskSummary(5, { dependency_ids: [2] }),
+    taskSummary(6, { dependency_ids: [3] }),
+    taskSummary(7, { dependency_ids: [4] }),
+    taskSummary(8, { dependency_ids: [1, 5] }),
+    taskSummary(9, { dependency_ids: [3, 6] }),
+    taskSummary(10, { dependency_ids: [2, 7, 8, 9] }),
+  ]
+}
+
+function scottFiveTaskBranchPlan(): TaskSummaryRecord[] {
+  return [
+    taskSummary(1),
+    taskSummary(2, { dependency_ids: [1] }),
+    taskSummary(3, { dependency_ids: [2] }),
+    taskSummary(4, { dependency_ids: [2] }),
+    taskSummary(5, { dependency_ids: [1, 3] }),
+  ]
 }
 
 function expectGraphGeometryWithinDimensions(layout: PlanDependencyGraphLayout): void {
@@ -69,7 +147,7 @@ function expectGraphGeometryWithinDimensions(layout: PlanDependencyGraphLayout):
     if (edge.kind !== 'in-plan') continue
     const geom = planDependencyEdgeGeometry(layout, edge, nodeById)
     if (!geom) continue
-    for (const { x, y } of parsePathCoordinatePairs(geom.d)) {
+    for (const { x, y } of sampleSvgPathPoints(geom.d, 24)) {
       const relX = x - viewBoxX
       const relY = y - viewBoxY
       expect(relX).toBeGreaterThanOrEqual(0)
@@ -123,8 +201,22 @@ describe('buildPlanDependencyGraph', () => {
     expect(graph.hasCycle).toBe(true)
     expect(graph.cyclicTaskIds).toEqual([1, 2])
     expect(
-      graph.nodes.every((node) => graph.cyclicTaskIds.includes(node.task.id) || node.layer > 0),
-    )
+      graph.nodes
+        .filter((node) => graph.cyclicTaskIds.includes(node.task.id))
+        .every((node) => node.layer === 0),
+    ).toBe(true)
+  })
+
+  it('extends column assignment past a cycle to downstream tasks (fixed-point pass)', () => {
+    const tasks = [
+      taskSummary(1, { dependency_ids: [2] }),
+      taskSummary(2, { dependency_ids: [1] }),
+      taskSummary(10, { dependency_ids: [2] }),
+      taskSummary(3, { dependency_ids: [10] }),
+    ]
+    const graph = buildPlanDependencyGraph(tasks)
+    expect(graph.nodes.find((node) => node.task.id === 10)?.layer).toBe(1)
+    expect(graph.nodes.find((node) => node.task.id === 3)?.layer).toBe(2)
   })
 
   it('does not mark downstream tasks as cyclic when they depend on a cycle', () => {
@@ -200,6 +292,14 @@ describe('buildPlanDependencyGraph', () => {
     ]
     expectGraphGeometryWithinDimensions(buildPlanDependencyGraph(tasks))
   })
+
+  it('routes skip-level edges outside intermediate task boxes (Scott 10-task plan)', () => {
+    assertSkipEdgesAvoidIntermediateTasks(buildPlanDependencyGraph(scottTenTaskPlan()))
+  })
+
+  it('routes skip-level edges outside intermediate task boxes (Scott 5-task branch)', () => {
+    assertSkipEdgesAvoidIntermediateTasks(buildPlanDependencyGraph(scottFiveTaskBranchPlan()))
+  })
 })
 
 describe('PlanDependencyGraph rendering', () => {
@@ -233,14 +333,8 @@ describe('PlanDependencyGraph rendering', () => {
     const layout = buildPlanDependencyGraph(tasks)
     const nodeById = new Map(layout.nodes.map((node) => [node.task.id, node]))
     const skip = planDependencyEdgeGeometry(layout, { kind: 'in-plan', from: 1, to: 3 }, nodeById)
-    expect(skip?.d).toBeDefined()
-    if (!skip?.d) return
-    const numbers = skip.d.match(/-?\d*\.?\d+/g)?.map(Number) ?? []
-    const startY = numbers[1] ?? 0
-    const endY = numbers.at(-1) ?? 0
-    const controlY = numbers[5] ?? 0
-    const midY = (startY + endY) / 2
-    expect(Math.abs(controlY - midY)).toBeGreaterThan(8)
+    expect(skip?.d).toMatch(/^M .* L .* C /)
+    assertSkipEdgesAvoidIntermediateTasks(layout)
   })
 
   it('exposes node links with relationship text and aria-current for selection', () => {
@@ -268,7 +362,12 @@ describe('Plans dependency workflow', () => {
   const summaries = [
     taskSummary(65, { title: 'Root task', state: 'done' }),
     taskSummary(66, { title: 'Mid task', state: 'doing', dependency_ids: [65] }),
-    taskSummary(67, { title: 'Leaf task', state: 'todo', dependency_ids: [66] }),
+    taskSummary(67, {
+      title: 'Leaf task',
+      state: 'todo',
+      dependency_ids: [66],
+      blocked: true,
+    }),
   ].map((task) => ({ ...task, dependency_ids: sortedDeps(task) }))
 
   const detailFor = (id: number) => {
@@ -378,7 +477,7 @@ describe('Plans dependency workflow', () => {
     expect(parsed.kind === 'plans' && parsed.view).toBe('deps')
   })
 
-  it('shows external dependency chips as plain text without links', async () => {
+  it('bad-data handling: shows unresolved external dependency ids as plain text without links', async () => {
     const externalSummaries = [taskSummary(90, { title: 'Only task', dependency_ids: [999] })]
     installFetchStub([
       { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
@@ -449,6 +548,6 @@ describe('Plans dependency workflow', () => {
     expect(
       screen.getByText('No in-plan task dependencies (1 external reference)'),
     ).toBeInTheDocument()
-    expect(screen.queryByText('No task dependencies defined yet')).toBeNull()
+    expect(screen.queryByText('No task dependencies defined yet.')).toBeNull()
   })
 })

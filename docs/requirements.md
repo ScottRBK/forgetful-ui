@@ -181,7 +181,12 @@ Memories behaviour and the focused Graph workflow must remain intact.
 - Cards show title, priority, assigned agent, and acceptance-criteria progress from task summaries.
   Load full task details only when selected. Do not fetch every task's full content.
 - Selecting a card opens a resizable right-hand detail panel with Expand/Restore. On narrow
-  screens, show full-width task details with Back to board and restore focus to the selected card.
+  screens, show full-width task details with Back to board (board view) or Back to dependencies
+  (dependency view) and restore focus to the selected card.
+- Board and Dependencies views use `view=board` and `view=deps` on the same plan URL. The
+  Dependencies view shows an in-plan dependency graph with layer layout and external references
+  called out separately. Task detail uses Dependencies and Blocks chips for in-plan relationships;
+  unresolved dependency IDs render as `#id` text without links.
 - Show the task description, acceptance criteria, dependencies, and existing metadata. Reject a
   task detail response that belongs to another plan.
 - Add a manual Refresh control for the current plan, task summaries, and any selected task detail.
