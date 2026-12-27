@@ -2,7 +2,13 @@ import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../../src/App'
-import { installFetchStub, jsonResponse, pagedResponse, type RouteStub } from '../helpers/fetchStub'
+import {
+  echoPageResponse,
+  installFetchStub,
+  jsonResponse,
+  pagedResponse,
+  type RouteStub,
+} from '../helpers/fetchStub'
 import { memory, project } from '../helpers/synthetic'
 
 const connectionRoutes: RouteStub[] = [
@@ -28,13 +34,8 @@ describe('Memory list filters from #214', () => {
       ...connectionRoutes,
       {
         match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [memory(101, { title: 'Synthetic filter row' })],
-            total: 1,
-            limit: 20,
-            offset: 0,
-          }),
+        handler: (request) =>
+          echoPageResponse([memory(101, { title: 'Synthetic filter row' })], request, 'memories'),
       },
     ])
 

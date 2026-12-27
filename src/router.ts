@@ -53,6 +53,11 @@ export interface DashboardRoute {
   kind: 'dashboard'
 }
 
+export interface SearchRoute {
+  kind: 'search'
+  q: string | null
+}
+
 export interface ProjectsRoute {
   page: number
   kind: 'projects'
@@ -110,6 +115,7 @@ export interface EntitiesRoute {
   entityId: number | null
   page: number
   entityType: EntityTypeName | null
+  q: string | null
 }
 
 export interface TimelineRoute {
@@ -127,6 +133,7 @@ export type AppRoute =
   | MemoryRoute
   | GraphRoute
   | DashboardRoute
+  | SearchRoute
   | ProjectsRoute
   | PlansRoute
   | DocumentsRoute
@@ -340,6 +347,12 @@ export function parseRoute(hash: string): AppRoute {
     return { kind: 'dashboard' }
   }
 
+  if (first === 'search' && segments.length === 1) {
+    const params = paramsOf(query)
+    const q = params.get('q')
+    return { kind: 'search', q: q === null || q === '' ? null : q }
+  }
+
   if (first === 'projects' && segments.length <= 2) {
     const params = paramsOf(query)
     return {
@@ -411,11 +424,13 @@ export function parseRoute(hash: string): AppRoute {
 
   if (first === 'entities' && segments.length <= 2) {
     const params = paramsOf(query)
+    const q = params.get('q')
     return {
       kind: 'entities',
       entityId: segments[1] ? optionalPositiveInt(segments[1]) : null,
       page: positiveInt(params.get('page'), 1),
       entityType: parseEntityTypeName(textParam(params, 'type')),
+      q: q === null || q === '' ? null : q,
     }
   }
 
@@ -494,6 +509,10 @@ export function graphHref(params: {
 
 export function dashboardHref(): string {
   return '#/dashboard'
+}
+
+export function searchHref(params: { q?: string | null } = {}): string {
+  return `#/search${queryString({ q: params.q ?? null })}`
 }
 
 export function projectsHref(params: {
@@ -601,12 +620,14 @@ export function entitiesHref(params: {
   entityId?: number | null
   page?: number
   entityType?: EntityTypeName | null
+  q?: string | null
 }): string {
   const entityId = params.entityId ?? null
   const page = params.page ?? 1
   const query = queryString({
-    page: page > 1 ? page : null,
+    q: params.q ?? null,
     type: params.entityType ?? null,
+    page: page > 1 ? page : null,
   })
   return entityId === null ? `#/entities${query}` : `#/entities/${entityId}${query}`
 }

@@ -115,6 +115,22 @@ export function AlertIcon({ className = 'h-4 w-4' }: IconProps) {
   )
 }
 
+export function SearchIcon({ className = 'h-4 w-4' }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.8"
+      className={className}
+      aria-hidden="true"
+    >
+      <circle cx="11" cy="11" r="6.5" />
+      <path d="m16.5 16.5 5.5 5.5" />
+    </svg>
+  )
+}
+
 export function DashboardIcon({ className = 'h-4 w-4' }: IconProps) {
   return (
     <svg
