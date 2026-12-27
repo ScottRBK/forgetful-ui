@@ -1,24 +1,111 @@
 import { describe, expect, it } from 'vitest'
 import {
   computeLayoutPositions,
+  crossLinkCounts,
+  debunchDesiredSeparation,
+  debunchPushes,
+  frozenDragPullFactors,
+  frozenDragPullPositions,
   type LayoutLinkInput,
   type LayoutNodeInput,
   refinePlacementMode,
-  spreadAnchorsForProjects,
 } from '../../src/components/graphLayout'
 
-describe('spread anchors', () => {
-  it('places one deterministic anchor per project on a growing ring', () => {
-    const anchors = spreadAnchorsForProjects(['project_8', 'project_7'], 36)
-    expect([...anchors.keys()]).toEqual(['project_7', 'project_8'])
-    const a = anchors.get('project_7')
-    const b = anchors.get('project_8')
-    if (!a || !b) throw new Error('expected both anchors')
-    const distance = Math.hypot(a.x - b.x, a.y - b.y)
-    expect(distance).toBeGreaterThan(400)
-    // Same inputs, same anchors (sorted, not arrival order).
-    const again = spreadAnchorsForProjects(['project_7', 'project_8', 'project_7'], 36)
-    expect(again.get('project_7')).toEqual(a)
+describe('de-bunching by cross-link coupling', () => {
+  const projectOf = new Map([
+    ['a1', 'project_a'],
+    ['a2', 'project_a'],
+    ['b1', 'project_b'],
+    ['b2', 'project_b'],
+    ['c1', 'project_c'],
+  ])
+  const links: LayoutLinkInput[] = [
+    { source: 'a1', target: 'b1' },
+    { source: 'a2', target: 'b2' },
+    { source: 'a1', target: 'c1' },
+    { source: 'a1', target: 'a2' },
+  ]
+
+  it('counts only cross-project links, keyed by sorted pair', () => {
+    const counts = crossLinkCounts(links, projectOf)
+    expect(counts.get('project_a|project_b')).toBe(2)
+    expect(counts.get('project_a|project_c')).toBe(1)
+    expect(counts.size).toBe(2)
+  })
+
+  it('desired separation grows with shared cross-links', () => {
+    expect(debunchDesiredSeparation(6, 18, 9, 9)).toBeGreaterThan(
+      debunchDesiredSeparation(1, 18, 9, 9),
+    )
+    expect(debunchDesiredSeparation(1, 18, 9, 9)).toBeGreaterThan(
+      debunchDesiredSeparation(0, 18, 9, 9),
+    )
+  })
+
+  it('pushes tightly-coupled projects apart harder than loosely-coupled ones', () => {
+    const scenario = (cross: number) => {
+      const nodes: LayoutNodeInput[] = [
+        { id: 'a1', projectId: 'project_a', x: 0, y: 0 },
+        { id: 'b1', projectId: 'project_b', x: 120, y: 0 },
+      ]
+      const pairLinks: LayoutLinkInput[] = Array.from({ length: cross }, () => ({
+        source: 'a1',
+        target: 'b1',
+      }))
+      const pushes = debunchPushes(nodes, pairLinks, 1)
+      const push = pushes.get('b1')
+      if (!push) throw new Error('expected a push for b1')
+      return Math.hypot(push.vx, push.vy)
+    }
+    expect(scenario(6)).toBeGreaterThan(scenario(1))
+    expect(scenario(1)).toBeGreaterThan(0)
+    // Identical centroids (no direction of their own) still separate
+    // along the deterministic fallback direction.
+    const coincident = debunchPushes(
+      [
+        { id: 'a1', projectId: 'project_a', x: 0, y: 0 },
+        { id: 'b1', projectId: 'project_b', x: 0, y: 0 },
+      ],
+      [{ source: 'a1', target: 'b1' }],
+      1,
+    )
+    expect(
+      Math.hypot(coincident.get('b1')?.vx ?? 0, coincident.get('b1')?.vy ?? 0),
+    ).toBeGreaterThan(0)
+  })
+})
+
+describe('frozen-drag gravitational pull', () => {
+  const chain: LayoutLinkInput[] = [
+    { source: 'n1', target: 'n2' },
+    { source: 'n2', target: 'n3' },
+    { source: 'n3', target: 'n4' },
+    { source: 'n4', target: 'n5' },
+    { source: 'n5', target: 'n6' },
+  ]
+
+  it('reaches neighbours up to 3 links away, falling off with depth', () => {
+    const factors = frozenDragPullFactors('n1', chain)
+    expect(factors.get('n2')).toBe(0.7)
+    expect(factors.get('n3')).toBe(0.45)
+    expect(factors.get('n4')).toBe(0.3)
+    expect(factors.has('n5')).toBe(false)
+    expect(factors.has('n6')).toBe(false)
+    expect(factors.has('n1')).toBe(false)
+  })
+
+  it('displaces pulled neighbours by the drag delta scaled per depth', () => {
+    const positions = new Map(
+      ['n1', 'n2', 'n3', 'n4', 'n5'].map((id, i) => [id, { x: i * 100, y: 0 }]),
+    )
+    const pulled = frozenDragPullPositions(positions, frozenDragPullFactors('n1', chain), {
+      x: 100,
+      y: 50,
+    })
+    expect(pulled.get('n2')).toEqual({ x: 170, y: 35 })
+    expect(pulled.get('n3')).toEqual({ x: 245, y: 22.5 })
+    expect(pulled.get('n4')).toEqual({ x: 330, y: 15 })
+    expect(pulled.has('n5')).toBe(false)
   })
 })
 
@@ -106,6 +193,45 @@ function tangledFixture() {
   return { nodes, links }
 }
 
+function orientation(
+  a: { x: number; y: number },
+  b: { x: number; y: number },
+  c: { x: number; y: number },
+): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)
+}
+
+/** Proper segment crossings between links sharing no endpoint. */
+function countEdgeCrossings(
+  pos: Map<string, { x: number; y: number }>,
+  links: LayoutLinkInput[],
+): number {
+  const drawable = links.filter((l) => pos.has(l.source) && pos.has(l.target))
+  let crossings = 0
+  for (let i = 0; i < drawable.length; i += 1) {
+    for (let j = i + 1; j < drawable.length; j += 1) {
+      const a = drawable[i] as LayoutLinkInput
+      const b = drawable[j] as LayoutLinkInput
+      if (new Set([a.source, a.target]).size < 2) continue
+      if ([a.source, a.target].includes(b.source) || [a.source, a.target].includes(b.target)) {
+        continue
+      }
+      const p1 = pos.get(a.source) as { x: number; y: number }
+      const p2 = pos.get(a.target) as { x: number; y: number }
+      const p3 = pos.get(b.source) as { x: number; y: number }
+      const p4 = pos.get(b.target) as { x: number; y: number }
+      const d1 = orientation(p3, p4, p1)
+      const d2 = orientation(p3, p4, p2)
+      const d3 = orientation(p1, p2, p3)
+      const d4 = orientation(p1, p2, p4)
+      if (d1 > 0 !== d2 > 0 && d3 > 0 !== d4 > 0 && d1 !== 0 && d2 !== 0 && d3 !== 0 && d4 !== 0) {
+        crossings += 1
+      }
+    }
+  }
+  return crossings
+}
+
 function centroidDistance(
   pos: Map<string, { x: number; y: number }>,
   ids: string[],
@@ -153,5 +279,8 @@ describe('spread force on a seeded tangled fixture', () => {
       )
       expect(maxRadius).toBeLessThan(spreadDistance)
     }
+    // De-bunching metric: fanned-out projects cross fewer edges than
+    // the tangled plain layout of the same fixture.
+    expect(countEdgeCrossings(spread, links)).toBeLessThan(countEdgeCrossings(plain, links))
   })
 })

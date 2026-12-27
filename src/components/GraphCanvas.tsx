@@ -8,16 +8,16 @@ import { nodeColorFor } from '../lib/graphStyle'
 import {
   boundsExceedView,
   computeLayoutPositions,
+  debunchPushes,
   fitZoomForBounds,
+  frozenDragPullFactors,
+  frozenDragPullPositions,
   graphBounds,
   type LayoutLinkInput,
   type LayoutNodeInput,
   PROJECT_GRAVITY_STRENGTH,
   PROJECT_RING_STRENGTH,
-  PROJECT_SPREAD_STRENGTH,
   refinePlacementMode,
-  spreadAnchorsForProjects,
-  spreadOffsetForIndex,
 } from './graphLayout'
 import {
   createGraphStore,
@@ -239,6 +239,16 @@ export default function GraphCanvas({
   spreadActiveRef.current = spreadActive
   const prevFrozenRef = useRef(false)
   const prevSpreadRef = useRef(false)
+  // Frozen-drag gravitational pull: base positions captured when
+  // freeze engages (refreshed after spread placement and at each
+  // drag end), plus the active drag's neighbour factors.
+  const frozenSnapshotRef = useRef<Map<string, { x: number; y: number }> | null>(null)
+  const dragPullRef = useRef<{
+    id: string
+    factors: Map<string, number>
+    base: Map<string, { x: number; y: number }>
+    draggedBase: { x: number; y: number }
+  } | null>(null)
   const loadingFitDoneRef = useRef(false)
   const zoomRef = useRef(1)
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -450,7 +460,7 @@ export default function GraphCanvas({
       }
     })()
   }
-  // Spread-by-project while frozen: compute the lobed arrangement
+  // Spread-by-project while frozen: compute the de-bunched arrangement
   // off-thread (everyone free to move to their lobe), then place
   // and pin every node there in one commit. Live spread is the
   // projectSpread force below; this is its frozen twin.
@@ -484,7 +494,18 @@ export default function GraphCanvas({
         changed = true
       }
     }
-    if (changed) setDataVersion((value) => value + 1)
+    if (changed) {
+      setDataVersion((value) => value + 1)
+      if (frozenRef.current) {
+        frozenSnapshotRef.current = new Map(
+          store.nodes.flatMap((node) =>
+            typeof node.x === 'number' && typeof node.y === 'number'
+              ? [[String(node.id), { x: node.x, y: node.y }]]
+              : [],
+          ),
+        )
+      }
+    }
   }, [])
   // Incremental fit: when the placed bounds spill outside the
   // view, glide the camera (zoom out only, centre easing toward
@@ -776,38 +797,42 @@ export default function GraphCanvas({
         },
       ),
     )
-    // Spread-by-project: while active, every node is pulled toward
-    // its project's lobe anchor (plus a deterministic in-lobe
-    // offset); hubs pull strongest. Inactive, this force is a no-op
-    // and the default ring/gravity arrangement holds.
+    // Spread-by-project (de-bunching): while active, project
+    // centroids repel each other with strength proportional to
+    // their shared cross-links, so tightly-coupled projects get
+    // more room and cross-links fan out instead of criss-crossing.
+    // Inactive, this force is a no-op and the default
+    // ring/gravity arrangement holds.
     graph.d3Force(
-      'projectSpread',
+      'projectDebunch',
       Object.assign(
         (alpha: number) => {
           if (!spreadActiveRef.current) return
           const projectOf = projectOfRef.current
-          const anchors = spreadAnchorsForProjects(
-            [...projectOf.values()],
-            storeRef.current.nodes.length,
+          const store = storeRef.current
+          const debunchNodes = store.nodes.flatMap((node) =>
+            typeof node.x === 'number' && typeof node.y === 'number'
+              ? [
+                  {
+                    id: String(node.id),
+                    x: node.x,
+                    y: node.y,
+                    projectId: projectOf.get(String(node.id)),
+                  },
+                ]
+              : [],
           )
-          const counters = new Map<string, number>()
-          for (const node of storeRef.current.nodes) {
-            if (typeof node.x !== 'number' || typeof node.y !== 'number') continue
-            const key = projectOf.get(String(node.id))
-            const anchor = key ? anchors.get(key) : undefined
-            const index = key ? (counters.get(key) ?? 0) : 0
-            if (key) counters.set(key, index + 1)
-            const isHub = key !== undefined && node.type === 'project' && key === String(node.id)
-            const offset = isHub ? { x: 0, y: 0 } : spreadOffsetForIndex(index)
-            const tx = anchor ? anchor.x + offset.x : 0
-            const ty = anchor ? anchor.y + offset.y : 0
-            const strength = isHub
-              ? PROJECT_SPREAD_STRENGTH * 1.8
-              : anchor
-                ? PROJECT_SPREAD_STRENGTH
-                : PROJECT_SPREAD_STRENGTH * 0.3
-            node.vx = (node.vx ?? 0) + (tx - node.x) * strength * alpha
-            node.vy = (node.vy ?? 0) + (ty - node.y) * strength * alpha
+          const debunchLinks = store.links.flatMap((link) => {
+            const source = endpointId(link.source)
+            const target = endpointId(link.target)
+            return source !== null && target !== null ? [{ source, target }] : []
+          })
+          const pushes = debunchPushes(debunchNodes, debunchLinks, alpha)
+          for (const node of store.nodes) {
+            const push = pushes.get(String(node.id))
+            if (!push) continue
+            node.vx = (node.vx ?? 0) + push.vx
+            node.vy = (node.vy ?? 0) + push.vy
           }
         },
         { initialize: () => undefined },
@@ -834,6 +859,13 @@ export default function GraphCanvas({
           node.fy = node.y
         }
       }
+      frozenSnapshotRef.current = new Map(
+        storeRef.current.nodes.flatMap((node) =>
+          typeof node.x === 'number' && typeof node.y === 'number'
+            ? [[String(node.id), { x: node.x, y: node.y }]]
+            : [],
+        ),
+      )
       const sim = (
         graph as unknown as
           | { d3Simulation?: () => { alpha?: (value: number) => unknown } }
@@ -1198,6 +1230,46 @@ export default function GraphCanvas({
           }
           linkDirectionalArrowRelPos={0.92}
           onNodeHover={(node) => setHoveredId(node ? String(node.id) : null)}
+          onNodeDrag={(node, translate) => {
+            if (!frozenRef.current) return
+            const id = String(node.id)
+            if (dragPullRef.current === null || dragPullRef.current.id !== id) {
+              const store = storeRef.current
+              const links = store.links.flatMap((link) => {
+                const source = endpointId(link.source)
+                const target = endpointId(link.target)
+                return source !== null && target !== null ? [{ source, target }] : []
+              })
+              const base =
+                frozenSnapshotRef.current ??
+                new Map(
+                  store.nodes.flatMap((n) =>
+                    typeof n.x === 'number' && typeof n.y === 'number'
+                      ? [[String(n.id), { x: n.x, y: n.y }]]
+                      : [],
+                  ),
+                )
+              dragPullRef.current = {
+                id,
+                factors: frozenDragPullFactors(id, links),
+                base,
+                draggedBase: base.get(id) ?? { x: translate.x, y: translate.y },
+              }
+            }
+            const drag = dragPullRef.current
+            const pulled = frozenDragPullPositions(drag.base, drag.factors, {
+              x: translate.x - drag.draggedBase.x,
+              y: translate.y - drag.draggedBase.y,
+            })
+            for (const [neighbourId, pos] of pulled) {
+              const neighbour = storeRef.current.nodeById.get(neighbourId)
+              if (!neighbour) continue
+              neighbour.x = pos.x
+              neighbour.y = pos.y
+              neighbour.fx = pos.x
+              neighbour.fy = pos.y
+            }
+          }}
           onNodeDragEnd={(node) => {
             draggedIdsRef.current.add(String(node.id))
             lastDragEndAtRef.current = Date.now()
@@ -1206,7 +1278,17 @@ export default function GraphCanvas({
             if (frozenRef.current && typeof node.x === 'number' && typeof node.y === 'number') {
               node.fx = node.x
               node.fy = node.y
+              // The pull has landed: today's dragged arrangement is
+              // the base for the next drag.
+              frozenSnapshotRef.current = new Map(
+                storeRef.current.nodes.flatMap((n) =>
+                  typeof n.x === 'number' && typeof n.y === 'number'
+                    ? [[String(n.id), { x: n.x, y: n.y }]]
+                    : [],
+                ),
+              )
             }
+            dragPullRef.current = null
           }}
           onNodeClick={(node) => {
             if (typeof node.id === 'string') onSelect(node.id)
