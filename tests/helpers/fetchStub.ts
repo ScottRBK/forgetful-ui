@@ -39,7 +39,37 @@ export function installFetchStub(routes: RouteStub[]): FetchStub {
     }
     requests.push(request)
 
-    const route = routes.find((candidate) =>
+    // Default neighbourhood answer for suites that never stubbed the
+    // graph endpoint: the detail surface now reaches records through
+    // the focused graph, so a one-node subgraph centred on the
+    // requested record keeps those suites on the same record fetch
+    // they already stub. Explicit subgraph routes still win (they
+    // are searched first).
+    const subgraphFallback: RouteStub =
+      url.pathname === '/api/v1/graph/subgraph'
+        ? {
+            match: '/api/v1/graph/subgraph',
+            handler: (request) => {
+              const nodeId = request.url.searchParams.get('node_id') ?? 'memory_1'
+              const cut = nodeId.lastIndexOf('_')
+              const type = cut > 0 ? nodeId.slice(0, cut) : 'memory'
+              const id = cut > 0 ? nodeId.slice(cut + 1) : '1'
+              return jsonResponse({
+                nodes: [{ id: nodeId, type, label: `Record ${id}`, depth: 0, data: {} }],
+                edges: [],
+                meta: {
+                  center_node_id: nodeId,
+                  depth: 1,
+                  node_types: [type],
+                  max_nodes: 25,
+                  edge_count: 0,
+                  truncated: false,
+                },
+              })
+            },
+          }
+        : (null as unknown as RouteStub)
+    const route = [...routes, ...(subgraphFallback ? [subgraphFallback] : [])].find((candidate) =>
       typeof candidate.match === 'string'
         ? url.pathname === candidate.match
         : candidate.match.test(url.pathname),

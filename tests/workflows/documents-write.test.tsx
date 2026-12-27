@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
@@ -62,6 +62,10 @@ function routes(extra: RouteStub[] = [], restWrites: boolean | null = true): Rou
       },
     },
     {
+      match: '/api/v1/documents/56',
+      handler: () => jsonResponse({ ...document, id: 56 }),
+    },
+    {
       match: '/api/v1/documents/55',
       handler: (request) => {
         if (request.method === 'GET') return jsonResponse(document)
@@ -84,7 +88,7 @@ function bodies(method: string): unknown[] {
 }
 
 async function openDocument() {
-  window.history.replaceState(null, '', '/#/documents/55')
+  window.history.replaceState(null, '', '/#/graph?node=document_55&browser=documents')
   render(<App />)
   expect(await screen.findByRole('heading', { name: document.title })).toBeInTheDocument()
 }
@@ -101,7 +105,7 @@ describe('Document write mode', () => {
     render(<App />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'New document' }))
-    const form = screen.getByRole('form', { name: 'New document' })
+    screen.getByRole('form', { name: 'New document' })
     await user.type(screen.getByLabelText('Title'), 'Created document')
     await user.type(screen.getByLabelText('Description'), 'A created description.')
     await user.type(screen.getByLabelText('Content'), 'Created content.')
@@ -117,7 +121,7 @@ describe('Document write mode', () => {
       project_id: 7,
     })
     expect(body).not.toHaveProperty('version')
-    expect(form).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: document.title })).toBeInTheDocument()
   })
 
   it('saves only changed fields and reports success', async () => {
@@ -153,7 +157,9 @@ describe('Document write mode', () => {
     await user.clear(screen.getByLabelText('Project id'))
     await user.type(screen.getByLabelText('Project id'), '1e3')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent(/1e3/)
     expect(bodies('PUT')).toEqual([])
   })
@@ -189,7 +195,9 @@ describe('Document write mode', () => {
     await user.type(screen.getByLabelText('Title'), 'Stale retitle')
     serverMoved = true
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const conflictAlert = await screen.findByRole('alert')
+    const conflictAlert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(conflictAlert).toHaveTextContent(
       'Someone else changed this document since you opened it.',
     )

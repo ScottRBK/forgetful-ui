@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
@@ -60,6 +60,10 @@ function routes(extra: RouteStub[] = [], restWrites: boolean | null = true): Rou
       },
     },
     {
+      match: '/api/v1/code-artifacts/67',
+      handler: () => jsonResponse({ ...artifact, id: 67 }),
+    },
+    {
       match: '/api/v1/code-artifacts/66',
       handler: (request) => {
         if (request.method === 'GET') return jsonResponse(artifact)
@@ -82,7 +86,7 @@ function bodies(method: string): unknown[] {
 }
 
 async function openArtifact() {
-  window.history.replaceState(null, '', '/#/code/66')
+  window.history.replaceState(null, '', '/#/graph?node=code_artifact_66&browser=code')
   render(<App />)
   expect(await screen.findByRole('heading', { name: artifact.title })).toBeInTheDocument()
 }
@@ -99,7 +103,7 @@ describe('Code artifact write mode', () => {
     render(<App />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'New code artifact' }))
-    const form = screen.getByRole('form', { name: 'New code artifact' })
+    screen.getByRole('form', { name: 'New code artifact' })
     await user.type(screen.getByLabelText('Title'), 'Created artifact')
     await user.type(screen.getByLabelText('Description'), 'A created description.')
     await user.type(screen.getByLabelText('Code'), 'const y = 2')
@@ -117,7 +121,7 @@ describe('Code artifact write mode', () => {
       project_id: 7,
     })
     expect(body).not.toHaveProperty('version')
-    expect(form).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: artifact.title })).toBeInTheDocument()
   })
 
   it('saves only changed fields and reports success', async () => {
@@ -153,7 +157,9 @@ describe('Code artifact write mode', () => {
     await user.clear(screen.getByLabelText('Project id'))
     await user.type(screen.getByLabelText('Project id'), '1e3')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent(/1e3/)
     expect(bodies('PUT')).toEqual([])
   })
@@ -189,7 +195,9 @@ describe('Code artifact write mode', () => {
     await user.type(screen.getByLabelText('Title'), 'Stale retitle')
     serverMoved = true
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const conflictAlert = await screen.findByRole('alert')
+    const conflictAlert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(conflictAlert).toHaveTextContent(
       'Someone else changed this code artifact since you opened it.',
     )

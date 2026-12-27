@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
@@ -92,7 +92,7 @@ function bodies(method: string): unknown[] {
 }
 
 async function openSkill() {
-  window.history.replaceState(null, '', '/#/skills/9')
+  window.history.replaceState(null, '', '/#/graph?node=skill_9&browser=skills')
   render(<App />)
   expect(await screen.findByRole('heading', { name: skill.name })).toBeInTheDocument()
 }
@@ -187,7 +187,9 @@ describe('Skill write mode', () => {
     await user.type(screen.getByLabelText('Name'), 'renamed-skill')
     serverMoved = true
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
-    const conflictAlert = await screen.findByRole('alert')
+    const conflictAlert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(conflictAlert).toHaveTextContent('Someone else changed this skill since you opened it.')
     expect(screen.getByLabelText('Name')).toHaveValue('renamed-skill')
     expect(screen.queryByText('Saved.')).not.toBeInTheDocument()
@@ -205,7 +207,9 @@ describe('Skill write mode', () => {
     await user.type(screen.getByLabelText('Content'), 'Body.')
     await user.type(screen.getByLabelText('Metadata'), 'not json')
     await user.click(screen.getByRole('button', { name: 'Create skill' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent(/Metadata/)
     expect(bodies('POST')).toEqual([])
   })
@@ -261,7 +265,7 @@ describe('Skill write mode', () => {
       target: { value: '---\nname: imported-skill\n---\n# Body' },
     })
     void markdown
-    await user.click(screen.getByRole('button', { name: 'Import skill' }))
+    await user.click(screen.getByRole('button', { name: 'Import' }))
     expect(await screen.findByText(/Imported imported-skill/)).toBeInTheDocument()
     expect(screen.getByText('Imported with a warning.')).toBeInTheDocument()
     const posts = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
@@ -292,8 +296,10 @@ describe('Skill write mode', () => {
     fireEvent.change(screen.getByLabelText('Skill markdown'), {
       target: { value: 'not frontmatter' },
     })
-    await user.click(screen.getByRole('button', { name: 'Import skill' }))
-    const alert = await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: 'Import' }))
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Invalid SKILL.md: missing frontmatter')
     expect(screen.getByLabelText('Skill markdown')).toHaveValue('not frontmatter')
     expect(screen.queryByText(/Imported /)).not.toBeInTheDocument()
@@ -321,7 +327,7 @@ describe('Skill write mode', () => {
     await waitFor(() =>
       expect(screen.getByLabelText('Skill markdown')).toHaveValue('# Picked body'),
     )
-    await user.click(screen.getByRole('button', { name: 'Import skill' }))
+    await user.click(screen.getByRole('button', { name: 'Import' }))
     expect(await screen.findByText(/Imported picked-skill/)).toBeInTheDocument()
     const posts = bodies('POST')
     expect(posts).toHaveLength(1)
@@ -340,7 +346,9 @@ describe('Skill write mode', () => {
       screen.getByLabelText('Skill markdown file'),
       new File(['plain'], 'notes.txt', { type: 'text/plain' }),
     )
-    const alert = await screen.findByRole('alert')
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent(/Skill markdown file/)
     expect(alert).toHaveTextContent(/markdown/)
     expect(field).toHaveValue('typed body')
@@ -353,8 +361,10 @@ describe('Skill write mode', () => {
     render(<App />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: 'Import skill' }))
-    await user.click(screen.getByRole('button', { name: 'Import skill' }))
-    const alert = await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: 'Import' }))
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('Skill markdown is required')
     expect(bodies('POST')).toEqual([])
   })
@@ -384,7 +394,7 @@ describe('Skill write mode', () => {
     fireEvent.change(screen.getByLabelText('Metadata'), { target: { value: '{"author":"me"}' } })
     await user.type(screen.getByLabelText('Tags'), 'fixture, skill')
     await user.type(screen.getByLabelText('Project id'), '7')
-    await user.click(screen.getByRole('button', { name: 'Import skill' }))
+    await user.click(screen.getByRole('button', { name: 'Import' }))
     expect(await screen.findByText(/Imported imported-skill/)).toBeInTheDocument()
     const posts = bodies('POST')
     expect(posts).toHaveLength(1)
@@ -418,7 +428,7 @@ describe('Skill write mode', () => {
     await user.click(await screen.findByRole('button', { name: 'Import skill' }))
     const pasted = '---\nname: imported-skill\ndescription: Imported skill.\n---\n# Body'
     fireEvent.change(screen.getByLabelText('Skill markdown'), { target: { value: pasted } })
-    await user.click(screen.getByRole('button', { name: 'Import skill' }))
+    await user.click(screen.getByRole('button', { name: 'Import' }))
     expect(await screen.findByText(/Imported imported-skill/)).toBeInTheDocument()
     expect(bodies('POST')).toEqual([{ skill_md: pasted, importance: 7 }])
   })
@@ -441,8 +451,10 @@ describe('Skill write mode', () => {
       target: { value: '---\nname: BAD NAME\ndescription: Broken.\n---\n# Body' },
     })
     await user.type(screen.getByLabelText('License'), 'MIT')
-    await user.click(screen.getByRole('button', { name: 'Import skill' }))
-    const alert = await screen.findByRole('alert')
+    await user.click(screen.getByRole('button', { name: 'Import' }))
+    const alert = await within(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).findByRole('alert')
     expect(alert).toHaveTextContent('name')
     expect(alert).toHaveTextContent('must be kebab-case')
     expect(screen.getByLabelText('License')).toHaveValue('MIT')
@@ -538,9 +550,11 @@ describe('Skill write mode', () => {
         },
       ]),
     )
-    window.history.replaceState(null, '', '/#/skills/9')
+    window.history.replaceState(null, '', '/#/graph?node=skill_9&browser=skills')
     render(<App />)
-    expect(await screen.findByText('Skills are unavailable')).toBeInTheDocument()
+    expect(
+      await screen.findByText(/Skill graph is not available on this instance/),
+    ).toBeInTheDocument()
     expect(fetcher.requests.filter((r) => r.url.pathname.endsWith('/resolve'))).toHaveLength(0)
   })
 
