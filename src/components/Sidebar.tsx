@@ -34,8 +34,6 @@ interface SidebarProps {
   writesAdvertised: boolean
   sessionsEnabled: boolean
   capabilities: CapabilityState
-  liveUpdates: boolean
-  onToggleLiveUpdates: () => void
   onRetryCapabilities: () => void
   onToggleType: (type: SidebarPanelType) => void
   railSide: 'left' | 'right'
@@ -111,15 +109,22 @@ export function Sidebar({
   writesAdvertised,
   sessionsEnabled,
   capabilities,
-  liveUpdates,
-  onToggleLiveUpdates,
   onRetryCapabilities,
   onToggleType,
   railSide,
   onToggleRailSide,
 }: SidebarProps) {
   const gate = useWriteGate(writesAdvertised)
-  const capabilityRows: { label: string; state: string; tone: string }[] = (
+  // Enabled dots borrow the graph's own colour scheme: planning,
+  // skills and files use their node colours (the same vars the
+  // In this view node list paints with), and the activity stream
+  // is green. Off and unknown keep the neutral tones.
+  const capabilityRows: {
+    label: string
+    state: string
+    tone: string
+    style?: { backgroundColor: string }
+  }[] = (
     [
       ['Planning', 'planning'],
       ['Skills', 'skills'],
@@ -128,6 +133,14 @@ export function Sidebar({
     ] as const
   ).map(([label, key]) => {
     const state = featureState(capabilities, key)
+    const nodeColorVar =
+      key === 'planning'
+        ? '--node-plan'
+        : key === 'skills'
+          ? '--node-skill'
+          : key === 'files'
+            ? '--node-file'
+            : null
     return {
       label,
       state:
@@ -140,10 +153,18 @@ export function Sidebar({
               : '…',
       tone:
         state === 'enabled'
-          ? 'bg-teal-300'
+          ? key === 'activity'
+            ? 'bg-green-500'
+            : nodeColorVar
+              ? ''
+              : 'bg-teal-300'
           : state === 'disabled'
             ? 'bg-slate-500'
             : 'bg-amber-300',
+      style:
+        state === 'enabled' && nodeColorVar
+          ? { backgroundColor: `var(${nodeColorVar})` }
+          : undefined,
     }
   })
   // Collapsed navigation is an icon rail at a remembered width: the choice
@@ -295,6 +316,7 @@ export function Sidebar({
               <span
                 key={row.label}
                 className={`h-2 w-2 rounded-full ${row.tone}`}
+                style={row.style}
                 title={`${row.label}: ${row.state}`}
               />
             ))}
@@ -310,16 +332,6 @@ export function Sidebar({
             ) : (
               <span className="h-2 w-2 rounded-full bg-slate-600" title="Write mode unavailable" />
             )}
-            <button
-              type="button"
-              className={`h-2.5 w-2.5 rounded-full ${liveUpdates ? 'bg-teal-300' : 'bg-slate-500'}`}
-              onClick={onToggleLiveUpdates}
-              aria-label={liveUpdates ? 'Turn off live updates' : 'Turn on live updates'}
-              aria-pressed={liveUpdates}
-              title={
-                liveUpdates ? 'Live updates are on — turn off' : 'Live updates are off — turn on'
-              }
-            />
           </div>
         ) : (
           <div>
@@ -331,10 +343,13 @@ export function Sidebar({
                 Discovery status unknown.
               </p>
             )}
-            <ul className="mt-2 space-y-1.5">
+            <ul aria-label="Server capabilities" className="mt-2 space-y-1.5">
               {capabilityRows.map((row) => (
                 <li key={row.label} className="flex items-center gap-2 text-[11px]">
-                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${row.tone}`} />
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${row.tone}`}
+                    style={row.style}
+                  />
                   <span className="flex-1 text-slate-300">{row.label}</span>
                   <span className="text-sidebar-muted">{row.state}</span>
                 </li>
@@ -363,21 +378,6 @@ export function Sidebar({
                 ) : (
                   <span className="text-sidebar-muted">Unavailable</span>
                 )}
-              </li>
-              <li className="flex items-center gap-2 text-[11px]">
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${liveUpdates ? 'bg-teal-300' : 'bg-slate-500'}`}
-                />
-                <span className="flex-1 text-slate-300">Live updates</span>
-                <button
-                  type="button"
-                  className="btn-compact"
-                  onClick={onToggleLiveUpdates}
-                  aria-pressed={liveUpdates}
-                  aria-label={liveUpdates ? 'Turn off live updates' : 'Turn on live updates'}
-                >
-                  {liveUpdates ? 'Turn off' : 'Turn on'}
-                </button>
               </li>
             </ul>
             {gate.allowed && (

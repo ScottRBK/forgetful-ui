@@ -21,11 +21,21 @@ import {
   edgeGroupsInUse,
   entityRelationshipSubtypes,
 } from '../../lib/graphEdges'
-import { CORE_GRAPH_NODE_TYPES, nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
-import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
+import {
+  CORE_GRAPH_NODE_TYPES,
+  GRAPH_NODE_TYPES,
+  nodeFocusLabel,
+  nodeTypeLabel,
+} from '../../lib/graphStyle'
+import type {
+  GraphFocus,
+  GraphLoadMode,
+  GraphNodeBudget,
+  GraphObsoleteFilter,
+  GraphRoute,
+} from '../../router'
 import { GRAPH_BUDGET_MAX, GRAPH_BUDGET_MIN, navigate, pushNavigate } from '../../router'
 import type { useFocusedGraph } from './data'
-import type { GraphLayoutState } from './state'
 import { formatGraphCount, graphRouteHref, OPTIONAL_GRAPH_TYPES } from './state'
 
 /** True when an element's content is wider than its box (visually truncated). */
@@ -83,6 +93,13 @@ export function HoverTooltipText({ text, className = '' }: { text: string; class
     </span>
   )
 }
+/**
+ * Shared top-bar text-label style (the Budget and Depth labels):
+ * small, medium, uppercase, tracked. Standalone labels (Obsolete,
+ * Load) use it so every top-bar label reads the same way.
+ */
+const BAR_LABEL_CLASS =
+  'text-[10px] font-medium whitespace-nowrap uppercase tracking-[0.1em] text-ink-soft'
 
 /**
  * The board title. It carries no fixed width cap: it takes its full
@@ -112,13 +129,16 @@ export function GraphControlCluster({
   crossPageEdges,
   onBudgetChange,
   onCrossPageEdgesChange,
+  loadMode,
+  batchSize,
+  onLoadModeChange,
+  onBatchSizeChange,
   rootClassName = 'flex flex-wrap items-center gap-x-3 gap-y-2',
-  nodeTotal,
-  edgeCount,
   afterBudget,
-  showBudgetButtons = true,
-  showCounts = true,
   crossLabelVisible = true,
+  graphObsolete = null,
+  onGraphObsoleteChange,
+  loadLocked = false,
 }: {
   mode: 'overview' | 'focused'
   budget: GraphNodeBudget | null
@@ -126,18 +146,31 @@ export function GraphControlCluster({
   crossPageEdges: boolean
   onBudgetChange: (budget: GraphNodeBudget | string | null) => void
   onCrossPageEdgesChange: (enabled: boolean) => void
+  loadMode?: GraphLoadMode
+  batchSize?: number
+  onLoadModeChange?: (mode: GraphLoadMode) => void
+  onBatchSizeChange?: (batchSize: number) => void
   rootClassName?: string
-  nodeTotal?: number
-  edgeCount?: number
   afterBudget?: React.ReactNode
-  showBudgetButtons?: boolean
-  showCounts?: boolean
   crossLabelVisible?: boolean
+  graphObsolete?: GraphObsoleteFilter | null
+  onGraphObsoleteChange?: (value: GraphObsoleteFilter | null) => void
+  /**
+   * While a graph load is in progress the load-defining controls
+   * lock (mode, batch, cross-page, obsolete): the caller cancels
+   * nothing because the active load owns the graph until it lands
+   * or errors. Address-driven changes mid-load are still handled
+   * by cancelling the previous mode's walk in the loader.
+   */
+  loadLocked?: boolean
 }) {
   const helpId = useId()
   const warningId = useId()
   const errorId = useId()
   const crossOffId = useId()
+  const loadModeId = useId()
+  const obsoleteId = useId()
+  const compactTransport = loadMode === 'compact'
   const inputId = useId()
   const routeKey =
     budget === 'all' ? 'all' : budget !== null ? String(budget) : (invalidBudgetParam ?? '')
@@ -171,7 +204,7 @@ export function GraphControlCluster({
       >
         <label
           htmlFor={inputId}
-          className="flex flex-none items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-muted-dark"
+          className="flex flex-none items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-ink-soft"
         >
           Budget
           <input
@@ -180,57 +213,125 @@ export function GraphControlCluster({
             inputMode="numeric"
             autoComplete="off"
             spellCheck={false}
-            className="h-8 w-12 rounded border border-line-dark bg-transparent px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300 min-[640px]:w-16"
+            className="h-8 w-[5.25rem] rounded border border-line-dark bg-surface-raised px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            placeholder={mode === 'focused' ? '100' : 'All'}
+            placeholder="Unlimited"
             aria-label="Node budget"
             aria-invalid={invalidBudgetParam !== null}
             aria-describedby={describedBy || undefined}
           />
         </label>
-        {showBudgetButtons && (
-          <>
-            <button type="submit" className={BOARD_TEXT_BTN}>
-              Apply
-            </button>
-            <button
-              type="button"
-              className={BOARD_TEXT_BTN}
-              aria-pressed={unlimited}
-              onClick={() => onBudgetChange(unlimited ? null : 'all')}
-            >
-              Unlimited
-            </button>
-          </>
-        )}
+        {/* No Apply/Unlimited buttons: Enter in the box applies,
+            and typing all is the unlimited choice (the placeholder
+            names the empty state). Restore default stays. */}
         {(budget !== null || invalidBudgetParam !== null) && (
           <button type="button" className={BOARD_TEXT_BTN} onClick={() => onBudgetChange(null)}>
             Restore default
           </button>
         )}
-        {showCounts && nodeTotal !== undefined && (
-          <span className="flex-none text-[10px] whitespace-nowrap text-muted-dark">
-            {formatGraphCount(nodeTotal)} nodes
-          </span>
-        )}
       </form>
       {afterBudget}
-      <label className="inline-flex flex-none items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
-        <input
-          type="checkbox"
-          className="accent-teal"
-          checked={crossPageEdges}
-          onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
-          aria-label="Cross-page links"
-          aria-describedby={!crossPageEdges ? crossOffId : undefined}
-        />
-        {crossLabelVisible && <span>Cross-page</span>}
-      </label>
-      {showCounts && edgeCount !== undefined && (
-        <span className="flex-none text-[10px] whitespace-nowrap text-muted-dark">
-          · {formatGraphCount(edgeCount)} edges
+      {onGraphObsoleteChange && (
+        <span className="inline-flex flex-none items-center gap-1.5">
+          <label htmlFor={obsoleteId} className={BAR_LABEL_CLASS}>
+            Obsolete
+          </label>
+          <select
+            id={obsoleteId}
+            aria-label="Graph obsolete filter"
+            disabled={loadLocked}
+            title={
+              loadLocked
+                ? 'Loading — the obsolete filter applies when the load finishes'
+                : undefined
+            }
+            className="h-8 min-w-[8.75rem] [field-sizing:content] rounded border border-line-dark bg-surface-raised px-1 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300 disabled:opacity-60"
+            value={graphObsolete ?? ''}
+            onChange={(event) =>
+              onGraphObsoleteChange(
+                event.target.value === 'all' || event.target.value === 'only'
+                  ? event.target.value
+                  : null,
+              )
+            }
+          >
+            <option value="">Not obsolete</option>
+            <option value="all">All</option>
+            <option value="only">Obsolete only</option>
+          </select>
         </span>
+      )}
+      {mode === 'overview' && onLoadModeChange && (
+        <span className="inline-flex flex-none items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
+          <label htmlFor={loadModeId} className={BAR_LABEL_CLASS}>
+            Load
+          </label>
+          <select
+            id={loadModeId}
+            aria-label="Load mode"
+            disabled={loadLocked}
+            title={
+              loadLocked ? 'Loading — mode switching available when the load finishes' : undefined
+            }
+            className="h-8 min-w-[8.75rem] [field-sizing:content] rounded border border-line-dark bg-surface-raised px-1 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300 disabled:opacity-60"
+            value={loadMode ?? 'compact'}
+            onChange={(event) => onLoadModeChange(event.target.value as GraphLoadMode)}
+          >
+            <option value="compact">Compact projection</option>
+            <option value="sequential">Sequential pages</option>
+            <option value="parallel">Parallel pages</option>
+          </select>
+          {loadMode === 'parallel' && onBatchSizeChange && (
+            <label className={`inline-flex items-center gap-1 ${BAR_LABEL_CLASS}`}>
+              Batch
+              <input
+                key={batchSize}
+                type="text"
+                inputMode="numeric"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-8 w-12 rounded border border-line-dark bg-surface-raised px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+                defaultValue={batchSize ?? 6}
+                disabled={loadLocked}
+                aria-label="Parallel batch size"
+                onBlur={(event) => {
+                  const parsed = Number(event.target.value)
+                  if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 50) {
+                    onBatchSizeChange(parsed)
+                  } else {
+                    event.target.value = String(batchSize ?? 6)
+                  }
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+                }}
+              />
+            </label>
+          )}
+        </span>
+      )}
+      {/* Cross-page follows the Load group on the overview and is hidden when focused, like Load. */}
+      {mode === 'overview' && (
+        <label
+          className="inline-flex flex-none items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft"
+          title="Cross-page links include memory links whose endpoints are on different overview pages; the compact projection always includes them."
+        >
+          <input
+            type="checkbox"
+            className="accent-teal disabled:opacity-60"
+            checked={compactTransport ? true : crossPageEdges}
+            disabled={compactTransport || loadLocked}
+            onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
+            aria-label="Cross-page links"
+            aria-describedby={!crossPageEdges && !compactTransport ? crossOffId : undefined}
+          />
+          {crossLabelVisible && (
+            <span className="rounded-full border border-line-dark bg-surface-raised px-1.5 py-0.5">
+              Cross-page{compactTransport && ' (included)'}
+            </span>
+          )}
+        </label>
       )}
       <button
         ref={helpButtonRef}
@@ -274,7 +375,7 @@ export function GraphControlCluster({
           effect.
         </p>
       )}
-      {!crossPageEdges && (
+      {mode === 'overview' && !crossPageEdges && !compactTransport && (
         <p id={crossOffId} className="basis-full text-[10px] leading-relaxed text-amber-200">
           Cross-page links off: connections between pages are not shown.
         </p>
@@ -379,20 +480,69 @@ export function GraphNodeTypeFilter({
   effectiveTypes,
   onCoreVisible,
   onToggleType,
+  onSetAllTypes,
   counts,
+  displayTotal,
 }: {
   route: GraphRoute
   capabilities: CapabilityState
   effectiveTypes: GraphNodeType[]
   onCoreVisible: (type: GraphNodeType, visible: boolean) => void
   onToggleType: (type: GraphNodeType, checked: boolean) => void
+  onSetAllTypes?: (checked: boolean) => void
   counts?: Partial<Record<GraphNodeType, number>>
+  displayTotal?: number | null
 }) {
+  const typeVisible = (type: GraphNodeType) =>
+    CORE_GRAPH_NODE_TYPES.includes(type)
+      ? !route.hiddenNodeTypes.includes(type)
+      : effectiveTypes.includes(type)
+  const applicable = GRAPH_NODE_TYPES.filter(
+    (type) => !typeDisabledByCapability(type, capabilities),
+  )
+  const allOn = applicable.every(typeVisible)
+  const allOff = applicable.every((type) => !typeVisible(type))
+  const totalNodes = displayTotal ?? null
   return (
     <fieldset className="mt-2 min-w-0">
-      <legend className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark">
-        Node types
-      </legend>
+      <legend className="sr-only">Node types</legend>
+      <div className="flex items-center justify-between gap-2">
+        <span
+          aria-hidden="true"
+          className="text-[10px] font-medium uppercase tracking-[0.12em] text-muted-dark"
+        >
+          Node types
+        </span>
+        {totalNodes !== null && (
+          <span className="text-[10px] text-muted-dark">{formatGraphCount(totalNodes)} nodes</span>
+        )}
+      </div>
+      {onSetAllTypes && (
+        <div className="mt-1 flex items-center gap-3 text-[11px] text-ink-soft">
+          <label className="inline-flex items-center gap-1.5">
+            <input
+              type="checkbox"
+              className="accent-teal"
+              checked={allOn}
+              ref={(el) => {
+                if (el) el.indeterminate = !allOn && !allOff
+              }}
+              onChange={() => onSetAllTypes(true)}
+              aria-label="Enable all node types"
+            />
+            All
+          </label>
+          <button
+            type="button"
+            className="text-[11px] font-medium text-teal hover:underline"
+            onClick={() => onSetAllTypes(false)}
+            aria-label="Disable all node types"
+            disabled={allOff}
+          >
+            Disable all
+          </button>
+        </div>
+      )}
       <div className="mt-1 grid gap-y-1.5">
         {CORE_GRAPH_NODE_TYPES.map((type) => (
           <FilterCheckbox
@@ -435,13 +585,15 @@ export function GraphNodeTypeFilter({
   )
 }
 
+// Top-bar controls carry opaque backgrounds: they paint over the
+// live canvas, and a transparent control lets graph ink show
+// through its face and read as part of the control.
 const BOARD_ICON_BTN =
-  'inline-flex items-center justify-center rounded px-2 py-1 text-ink-soft hover:text-ink hover:bg-surface-raised/60 focus-visible:outline-2 focus-visible:outline-teal-300'
+  'inline-flex items-center justify-center rounded bg-surface-raised px-2 py-1 text-ink-soft shadow-sm hover:text-ink hover:bg-surface focus-visible:outline-2 focus-visible:outline-teal-300'
 
-// Text variant of the board buttons: transparent at rest (the graph
-// shows through the strip), affordance only on hover/focus.
+// Text variant of the board buttons, opaque at rest for the same reason.
 const BOARD_TEXT_BTN =
-  'rounded px-2 py-1 text-[11px] font-medium text-ink-soft hover:text-ink hover:bg-surface-raised/60 focus-visible:outline-2 focus-visible:outline-teal-300'
+  'rounded bg-surface-raised px-2 py-1 text-[11px] font-medium text-ink-soft shadow-sm hover:text-ink hover:bg-surface focus-visible:outline-2 focus-visible:outline-teal-300'
 
 /**
  * The board's own controls, painted flat on the graph surface along
@@ -467,14 +619,20 @@ export function BoardTopControls({
   overviewHref,
   onBudgetChange,
   onCrossPageEdgesChange,
+  onLoadModeChange,
+  onBatchSizeChange,
   resetLayout,
   refreshGraphData,
   theme = 'light',
   onToggleTheme,
-  nodeTotal,
-  edgeCount,
   focusDetailLabel,
   onShowFocusDetail,
+  titleCovered = false,
+  loadLocked = false,
+  streamOpen = false,
+  inViewOpen = false,
+  onToggleStreamPanel,
+  onToggleInView,
 }: {
   isFocused: boolean
   focus: GraphFocus | null
@@ -484,16 +642,30 @@ export function BoardTopControls({
   overviewHref: string
   onBudgetChange: (next: GraphNodeBudget | string | null) => void
   onCrossPageEdgesChange: (enabled: boolean) => void
+  onLoadModeChange?: (mode: GraphLoadMode) => void
+  onBatchSizeChange?: (batchSize: number) => void
   resetLayout: () => void
   refreshGraphData: () => void
   theme?: 'light' | 'dark'
   onToggleTheme?: () => void
-  nodeTotal?: number
-  edgeCount?: number
   // Label for the focussed node's detail while that detail is
   // closed ('Show detail'); null when the detail already shows.
   focusDetailLabel?: string | null
   onShowFocusDetail?: () => void
+  // A sheet-width left surface covers the strip's left edge; the
+  // title would paint over its heading, so it steps aside while
+  // the right-hand controls stay reachable.
+  titleCovered?: boolean
+  // While a load is in progress, load-mode switching is disabled
+  // (see GraphControlCluster.loadLocked).
+  loadLocked?: boolean
+  // Panel toggles ride in the top bar as icon-only buttons in both
+  // the inline and collapsed layouts, so their state is always
+  // visible and reachable without opening the More menu.
+  streamOpen?: boolean
+  inViewOpen?: boolean
+  onToggleStreamPanel?: () => void
+  onToggleInView?: () => void
 }) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const centerRef = useRef<HTMLDivElement | null>(null)
@@ -532,6 +704,10 @@ export function BoardTopControls({
   } | null>(null)
   const compactByWidth = rowWidth > 0 && rowWidth < 900
   const compact = compactByWidth || overflowLatch !== null
+  // Measured after every commit (no dependency array) so content
+  // growth (a set budget's Restore default button, the show-detail
+  // pill, the obsolete select) re-measures instead of clipping
+  // until something else happens to change.
   useLayoutEffect(() => {
     if (compact) return
     const root = rootRef.current
@@ -550,7 +726,7 @@ export function BoardTopControls({
         withPill: focusDetailLabel !== null,
       })
     }
-  }, [compact, focusDetailLabel])
+  })
   useEffect(() => {
     if (overflowLatch === null) return
     if (
@@ -595,10 +771,10 @@ export function BoardTopControls({
                 href={graphRouteHref(route, { focus, depth })}
                 aria-current={active ? 'page' : undefined}
                 aria-label={`Depth ${depth}`}
-                className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
+                className={`rounded px-1.5 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
                   active
-                    ? 'bg-teal/25 text-teal-ink'
-                    : 'text-ink-soft hover:bg-surface-raised/60 hover:text-ink'
+                    ? 'bg-teal-soft text-teal-ink'
+                    : 'bg-surface-raised text-ink-soft shadow-sm hover:bg-surface hover:text-ink'
                 }`}
               >
                 {depth}
@@ -630,10 +806,42 @@ export function BoardTopControls({
       {focusDetailLabel}
     </button>
   ) : null
+  // Panel toggles as icon-only top-bar buttons (accessible name,
+  // tooltip, pressed state; no visible text), matching the other
+  // top-right icon controls. Rendered in both the inline row and
+  // beside the More button when collapsed, so they stay reachable
+  // at every width without opening the menu.
+  const panelToggleButtons = (
+    <>
+      <button
+        id="toggle-stream-panel"
+        type="button"
+        className={BOARD_ICON_BTN}
+        aria-pressed={streamOpen}
+        aria-label="Toggle activity stream panel"
+        title="Activity stream"
+        onClick={onToggleStreamPanel}
+      >
+        <TimelineIcon className="h-3.5 w-3.5" />
+      </button>
+      <button
+        id="toggle-inview-panel"
+        type="button"
+        className={BOARD_ICON_BTN}
+        aria-pressed={inViewOpen}
+        aria-label="Toggle in this view panel"
+        title="In this view"
+        onClick={onToggleInView}
+      >
+        <ListIcon className="h-3.5 w-3.5" />
+      </button>
+    </>
+  )
   const inlineActions = (
     <>
       {focusDetailButton}
       {returnPill}
+      {panelToggleButtons}
       <button
         type="button"
         className={BOARD_ICON_BTN}
@@ -666,7 +874,7 @@ export function BoardTopControls({
         className={BOARD_ICON_BTN}
         aria-label="Open search"
         aria-pressed={route.browser === 'search'}
-        title="Search memories and entities"
+        title="Search selected node types"
         onClick={() =>
           pushNavigate(
             graphRouteHref(route, {
@@ -698,10 +906,10 @@ export function BoardTopControls({
   return (
     <div
       ref={rootRef}
-      className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-nowrap items-center gap-x-3 px-3 pt-2"
+      className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-nowrap items-center gap-x-2 px-3 pt-2"
     >
       <div data-topbar-zone="title" className="flex min-w-0 flex-nowrap items-center">
-        {isFocused && focus !== null ? (
+        {titleCovered ? null : isFocused && focus !== null ? (
           <BoardTitle heading text={`Graph around ${nodeFocusLabel(focus.type, focus.id)}`} />
         ) : (
           <BoardTitle text="Graph overview" />
@@ -720,10 +928,17 @@ export function BoardTopControls({
             crossPageEdges={route.crossPageEdges}
             onBudgetChange={onBudgetChange}
             onCrossPageEdgesChange={onCrossPageEdgesChange}
-            rootClassName="pointer-events-auto flex flex-none flex-nowrap items-center gap-x-3"
-            nodeTotal={nodeTotal}
-            edgeCount={edgeCount}
+            loadMode={route.loadMode}
+            batchSize={route.batchSize}
+            onLoadModeChange={onLoadModeChange}
+            onBatchSizeChange={onBatchSizeChange}
+            rootClassName="pointer-events-auto flex flex-none flex-nowrap items-center gap-x-2"
             afterBudget={depthInline ? depthNav : undefined}
+            graphObsolete={route.graphObsolete}
+            onGraphObsoleteChange={(value) =>
+              navigate(graphRouteHref(route, { graphObsolete: value }))
+            }
+            loadLocked={loadLocked}
           />
         )}
       </div>
@@ -735,6 +950,7 @@ export function BoardTopControls({
           inlineActions
         ) : (
           <>
+            {panelToggleButtons}
             <button
               type="button"
               ref={menuButtonRef}
@@ -771,28 +987,14 @@ export function BoardTopControls({
                   <label className="flex items-center gap-1.5 text-[10px] font-medium uppercase tracking-[0.1em] text-ink-soft">
                     Budget
                     <input
-                      className="h-7 w-14 rounded border border-line-dark bg-transparent px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+                      className="h-8 w-[5.25rem] rounded border border-line-dark bg-surface-raised px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
                       value={menuBudgetDraft}
                       onChange={(event) => setMenuBudgetDraft(event.target.value)}
-                      placeholder={isFocused ? '100' : 'All'}
+                      placeholder="Unlimited"
                       aria-label="Node budget"
                     />
                   </label>
                   <div className="mt-1 flex items-center gap-1">
-                    <button type="submit" className={BOARD_TEXT_BTN}>
-                      Apply
-                    </button>
-                    <button
-                      type="button"
-                      className={BOARD_TEXT_BTN}
-                      aria-pressed={route.budget === 'all'}
-                      onClick={() => {
-                        onBudgetChange(route.budget === 'all' ? null : 'all')
-                        setMenuOpen(false)
-                      }}
-                    >
-                      Unlimited
-                    </button>
                     {route.budget !== null && (
                       <button
                         type="button"
@@ -821,10 +1023,10 @@ export function BoardTopControls({
                           aria-current={active ? 'page' : undefined}
                           aria-label={`Depth ${depth}`}
                           onClick={() => setMenuOpen(false)}
-                          className={`rounded px-2 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
+                          className={`rounded px-1.5 py-1 text-[11px] font-medium whitespace-nowrap focus-visible:outline-2 focus-visible:outline-teal-300 ${
                             active
-                              ? 'bg-teal/25 text-teal-ink'
-                              : 'text-ink-soft hover:bg-surface-raised/60 hover:text-ink'
+                              ? 'bg-teal-soft text-teal-ink'
+                              : 'bg-surface-raised text-ink-soft shadow-sm hover:bg-surface hover:text-ink'
                           }`}
                         >
                           {depth}
@@ -834,16 +1036,106 @@ export function BoardTopControls({
                   </div>
                 )}
                 <div className="border-b border-line-dark px-2 py-1.5">
-                  <label className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
-                    <input
-                      type="checkbox"
-                      className="accent-teal"
-                      checked={route.crossPageEdges}
-                      onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
-                      aria-label="Cross-page links"
-                    />
-                    Cross-page
-                  </label>
+                  <div className="mt-1.5 flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
+                    <label htmlFor="menu-graph-obsolete" className={BAR_LABEL_CLASS}>
+                      Obsolete
+                    </label>
+                    <select
+                      id="menu-graph-obsolete"
+                      aria-label="Graph obsolete filter"
+                      disabled={loadLocked}
+                      title={
+                        loadLocked
+                          ? 'Loading — the obsolete filter applies when the load finishes'
+                          : undefined
+                      }
+                      className="h-8 min-w-[8.75rem] [field-sizing:content] rounded border border-line-dark bg-surface-raised px-1 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300 disabled:opacity-60"
+                      value={route.graphObsolete ?? ''}
+                      onChange={(event) =>
+                        navigate(
+                          graphRouteHref(route, {
+                            graphObsolete:
+                              event.target.value === 'all' || event.target.value === 'only'
+                                ? event.target.value
+                                : null,
+                          }),
+                        )
+                      }
+                    >
+                      <option value="">Not obsolete</option>
+                      <option value="all">All</option>
+                      <option value="only">Obsolete only</option>
+                    </select>
+                  </div>
+                  {!isFocused && onLoadModeChange && (
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft">
+                      <label htmlFor="menu-load-mode" className={BAR_LABEL_CLASS}>
+                        Load
+                      </label>
+                      <select
+                        id="menu-load-mode"
+                        aria-label="Load mode"
+                        disabled={loadLocked}
+                        title={
+                          loadLocked
+                            ? 'Loading — mode switching available when the load finishes'
+                            : undefined
+                        }
+                        className="h-8 min-w-[8.75rem] [field-sizing:content] rounded border border-line-dark bg-surface-raised px-1 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300 disabled:opacity-60"
+                        value={route.loadMode}
+                        onChange={(event) => onLoadModeChange(event.target.value as GraphLoadMode)}
+                      >
+                        <option value="compact">Compact projection</option>
+                        <option value="sequential">Sequential pages</option>
+                        <option value="parallel">Parallel pages</option>
+                      </select>
+                      {route.loadMode === 'parallel' && onBatchSizeChange && (
+                        <label className={`inline-flex items-center gap-1 ${BAR_LABEL_CLASS}`}>
+                          Batch
+                          <input
+                            key={route.batchSize}
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            spellCheck={false}
+                            className="h-8 w-12 rounded border border-line-dark bg-surface-raised px-2 text-[12px] text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
+                            defaultValue={route.batchSize}
+                            disabled={loadLocked}
+                            aria-label="Parallel batch size"
+                            onBlur={(event) => {
+                              const parsed = Number(event.target.value)
+                              if (Number.isInteger(parsed) && parsed >= 1 && parsed <= 50) {
+                                onBatchSizeChange(parsed)
+                              } else {
+                                event.target.value = String(route.batchSize)
+                              }
+                            }}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') (event.target as HTMLInputElement).blur()
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+                  {!isFocused && (
+                    <label
+                      className="inline-flex items-center gap-1.5 text-[11px] whitespace-nowrap text-ink-soft"
+                      title="Cross-page links include memory links whose endpoints are on different overview pages; the compact projection always includes them."
+                    >
+                      <input
+                        type="checkbox"
+                        className="accent-teal disabled:opacity-60"
+                        checked={route.loadMode === 'compact' ? true : route.crossPageEdges}
+                        disabled={route.loadMode === 'compact' || loadLocked}
+                        onChange={(event) => onCrossPageEdgesChange(event.target.checked)}
+                        aria-label="Cross-page links"
+                      />
+                      <span className="rounded-full border border-line-dark bg-surface-raised px-1.5 py-0.5">
+                        Cross-page{route.loadMode === 'compact' && ' (included)'}
+                      </span>
+                    </label>
+                  )}
                   <button
                     type="button"
                     className="ml-2 text-[11px] text-muted-dark underline underline-offset-2 hover:text-ink"
@@ -861,13 +1153,6 @@ export function BoardTopControls({
                     </p>
                   )}
                 </div>
-                {compact && (nodeTotal !== undefined || edgeCount !== undefined) && (
-                  <div className="border-t border-line-dark px-2 py-1.5 text-[10px] whitespace-nowrap text-muted-dark">
-                    {nodeTotal !== undefined && <span>{formatGraphCount(nodeTotal)} nodes</span>}
-                    {nodeTotal !== undefined && edgeCount !== undefined && <span> · </span>}
-                    {edgeCount !== undefined && <span>{formatGraphCount(edgeCount)} edges</span>}
-                  </div>
-                )}
                 {compact && isFocused && (
                   <a
                     href={overviewHref}
@@ -966,41 +1251,23 @@ export function BoardTopControls({
 }
 
 /**
- * Connection state and the In-this-view toggle, stacked at the
- * board's bottom-right corner ON the canvas: Connected first
- * (above), In this view second (below it).
+ * Connection state at the board's bottom-right corner ON the
+ * canvas. This Connected/Paused/Error button is the client
+ * connection control (pause, resume, reconnect); the panel
+ * toggles live in the top bar as icon-only controls.
  */
 export function BoardBottomControls({
-  layout,
-  setLayout,
-  sheetLayout,
   mirrored = false,
   connection,
-  streamOpen,
   streamStatus,
   streamPaused,
   onToggleStream,
-  onToggleStreamPanel,
-  inViewOpen,
-  onToggleInView,
-  eclipsed = false,
 }: {
-  layout: GraphLayoutState
-  setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
-  sheetLayout: boolean
   mirrored?: boolean
   connection: ConnectionState
-  streamOpen: boolean
   streamStatus: ActivityStreamStatus | null
   streamPaused: boolean
   onToggleStream: () => void
-  onToggleStreamPanel: () => void
-  inViewOpen?: boolean
-  onToggleInView?: () => void
-  // Task board eclipsing the canvas: the panel toggle buttons hide
-  // with the rest of the canvas furniture; the Connected control
-  // stays (it is the live-stream state, not canvas chrome).
-  eclipsed?: boolean
 }) {
   return (
     <div
@@ -1012,40 +1279,6 @@ export function BoardBottomControls({
         streamStatus={streamStatus}
         streamPaused={streamPaused}
       />
-      {!eclipsed && (
-        <button
-          id="toggle-stream-panel"
-          type="button"
-          aria-pressed={streamOpen}
-          aria-label="Toggle activity stream panel"
-          className="inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-[11px] font-medium text-ink-soft shadow-sm hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
-          onClick={onToggleStreamPanel}
-        >
-          <TimelineIcon className="h-3.5 w-3.5" />
-          Activity stream
-        </button>
-      )}
-      {!eclipsed && (
-        <button
-          id="toggle-inview-panel"
-          type="button"
-          aria-pressed={layout.inViewOpen}
-          aria-label="Toggle in this view panel"
-          className="inline-flex items-center gap-1.5 rounded-full bg-surface-raised px-2.5 py-1 text-[11px] font-medium text-ink-soft shadow-sm hover:text-ink focus-visible:outline-2 focus-visible:outline-teal-300"
-          onClick={
-            onToggleInView ??
-            (() =>
-              setLayout((current) => ({
-                ...current,
-                inViewOpen: !current.inViewOpen,
-                ...(sheetLayout && !current.inViewOpen ? { leftOpen: false } : {}),
-              })))
-          }
-        >
-          <ListIcon className="h-3.5 w-3.5" />
-          In this view
-        </button>
-      )}
     </div>
   )
 }
@@ -1140,10 +1373,13 @@ export function typeDisabledReason(
 }
 
 /**
- * The budget and cross-page controls, kept on the canvas panel in both
- * graph modes. Both choices live in the URL, so a shared link reproduces
- * the exact view. An absent budget parameter keeps the behaviour each view
- * had before this control existed (100 focused nodes; every overview
- * memory page), and Unlimited is an explicit step that carries its warning
- * inline rather than hiding behind a dialog.
+ * The budget control lives on the canvas panel in both graph modes;
+ * cross-page is overview-only, like the load-mode control. Both
+ * choices live in the URL, so a shared link reproduces the exact
+ * view. An absent budget parameter keeps the behaviour each view had
+ * before this control existed (an unlimited focused neighbourhood;
+ * every overview memory page). Typing `all` is the explicit
+ * unlimited step and carries its warning inline rather than hiding
+ * behind a dialog; there are no Apply/Unlimited buttons beside the
+ * box, Enter applies what is typed.
  */

@@ -87,7 +87,7 @@ export function ConnectionBadge({
         type="button"
         className={`${className} focus-visible:outline-2 focus-visible:outline-teal-300`}
         aria-label={`Stream state: ${label}. ${actionHint}`}
-        title="Live activity stream — pause, resume or reconnect it"
+        title="This browser's live stream — pause, resume or reconnect it"
         onClick={onClick}
       >
         {inner}

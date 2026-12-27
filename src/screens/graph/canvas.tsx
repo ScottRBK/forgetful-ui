@@ -12,7 +12,7 @@ import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
 import type { ConnectionState } from '../../hooks/useConnection'
 import { nodeNumber } from '../../lib/format'
 import { nodeFocusLabel, nodeTypeLabel } from '../../lib/graphStyle'
-import type { GraphFocus, GraphNodeBudget, GraphRoute } from '../../router'
+import type { GraphFocus, GraphLoadMode, GraphNodeBudget, GraphRoute } from '../../router'
 import { memoriesHref, plansHref, pushNavigate } from '../../router'
 import { PlanBoardSection } from '../plans/board'
 import {
@@ -49,6 +49,8 @@ export function GraphCanvasPanel({
   onSkippedEdges,
   theme,
   loading = false,
+  depth,
+  accessHighlightId = null,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -58,6 +60,8 @@ export function GraphCanvasPanel({
   onSkippedEdges?: (count: number) => void
   theme?: 'light' | 'dark'
   loading?: boolean
+  depth?: number
+  accessHighlightId?: string | null
 }) {
   return (
     <div className="absolute inset-0" aria-busy={loading || undefined}>
@@ -80,6 +84,8 @@ export function GraphCanvasPanel({
           onSkippedEdges={onSkippedEdges}
           theme={theme}
           loading={loading}
+          depth={depth}
+          accessHighlightId={accessHighlightId}
         />
       </Suspense>
       {loading && (
@@ -319,10 +325,16 @@ export function InViewStatus({
             })
           }
         } else if (ov.overviewState.status === 'ready') {
+          if (ov.rawData?.compactFallback) {
+            parts.push({
+              id: 'compact-fallback',
+              node: 'compact projection unavailable from this server; loaded with the paginated walk',
+            })
+          }
           if (ov.sampled) {
             parts.push({
               id: 'sampled',
-              node: `not complete — sampled view (showing ${merge.mergedNodes.length} nodes; use Load more below to widen the cap)`,
+              node: `not complete — sampled view (showing ${merge.mergedNodes.length} of ${ov.rawData?.nodesTotal !== null && ov.rawData?.nodesTotal !== undefined ? formatGraphCount(ov.rawData.nodesTotal) : 'unknown'} nodes; use Load more below to widen the cap)`,
             })
           }
           if (ov.rawData?.stoppedByBudget && ov.rawData.memoryBudget !== null) {
@@ -633,19 +645,22 @@ export function GraphBoardSection({
   onSkippedEdges,
   layout,
   setLayout,
-  sheetLayout,
   connection,
   onToggleStream,
   onToggleStreamPanel,
   effectiveStreamOpen,
   effectiveInViewOpen,
   sheetCovering,
+  titleCovered,
   boardPlanId,
   boardMode,
   boardFrames,
   boardDetailLabel,
   onShowBoardDetail,
   onNewTask,
+  accessHighlightId = null,
+  onLoadModeChange,
+  onBatchSizeChange,
   focusDetailLabel,
   onShowFocusDetail,
   onStageSelectTask,
@@ -685,19 +700,22 @@ export function GraphBoardSection({
   onSkippedEdges: (count: number) => void
   layout: GraphLayoutState
   setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
-  sheetLayout: boolean
   connection: ConnectionState
   onToggleStream: () => void
   onToggleStreamPanel: () => void
   effectiveStreamOpen?: boolean
   effectiveInViewOpen?: boolean
   sheetCovering?: boolean
+  titleCovered?: boolean
   boardPlanId?: number | null
   boardMode?: 'eclipse' | 'stacked'
   boardFrames?: readonly ActivityStreamFrame[]
   boardDetailLabel?: string | null
   onShowBoardDetail?: () => void
   onNewTask?: () => void
+  accessHighlightId?: string | null
+  onLoadModeChange?: (mode: GraphLoadMode) => void
+  onBatchSizeChange?: (batchSize: number) => void
   focusDetailLabel?: string | null
   onShowFocusDetail?: () => void
   onStageSelectTask?: (taskId: number) => void
@@ -780,6 +798,9 @@ export function GraphBoardSection({
             style={boardEclipsed ? { display: 'none' } : undefined}
           >
             <BoardTopControls
+              onLoadModeChange={onLoadModeChange}
+              onBatchSizeChange={onBatchSizeChange}
+              titleCovered={titleCovered}
               focusDetailLabel={focusDetailLabel}
               onShowFocusDetail={onShowFocusDetail}
               isFocused={isFocused}
@@ -794,24 +815,11 @@ export function GraphBoardSection({
               refreshGraphData={refreshGraphData}
               theme={theme}
               onToggleTheme={onToggleTheme}
-              nodeTotal={
-                isFocused
-                  ? fg.graphState.status === 'ready'
-                    ? fg.nodes.length
-                    : undefined
-                  : ov.overviewState.status === 'ready'
-                    ? merge.mergedNodes.length
-                    : undefined
-              }
-              edgeCount={
-                isFocused
-                  ? fg.graphState.status === 'ready'
-                    ? fg.visibleEdges.length
-                    : undefined
-                  : ov.overviewState.status === 'ready'
-                    ? merge.mergedEdges.length
-                    : undefined
-              }
+              loadLocked={graphLoading}
+              streamOpen={effectiveStreamOpen ?? layout.streamOpen}
+              inViewOpen={effectiveInViewOpen}
+              onToggleStreamPanel={onToggleStreamPanel}
+              onToggleInView={onToggleInView}
             />
           </div>
         )}
@@ -830,6 +838,8 @@ export function GraphBoardSection({
               onSkippedEdges={onSkippedEdges}
               theme={theme}
               loading={graphLoading}
+              accessHighlightId={accessHighlightId}
+              depth={route.depth}
             />
           </div>
         ) : boardPlanId === null || boardPlanId === undefined ? (
@@ -845,17 +855,9 @@ export function GraphBoardSection({
           />
         ) : null}
         <BoardBottomControls
-          eclipsed={boardEclipsed}
-          layout={layout}
-          setLayout={setLayout}
-          sheetLayout={sheetLayout}
           mirrored={mirrored}
           connection={connection}
-          streamOpen={effectiveStreamOpen ?? layout.streamOpen}
-          inViewOpen={effectiveInViewOpen}
-          onToggleInView={onToggleInView}
           onToggleStream={onToggleStream}
-          onToggleStreamPanel={onToggleStreamPanel}
           streamStatus={streamStatus}
           streamPaused={streamPaused}
         />

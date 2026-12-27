@@ -5,7 +5,7 @@ import type { ConnectionState } from '../hooks/useConnection'
 import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
 import type { EdgeGroupId } from '../lib/graphEdges'
 import { nodeFocusLabel, nodeTypeLabel, parseGraphNodeId } from '../lib/graphStyle'
-import type { GraphNodeBudget, GraphRoute } from '../router'
+import type { GraphLoadMode, GraphNodeBudget, GraphRoute } from '../router'
 import { navigate, pushNavigate, replaceNavigate } from '../router'
 import { GraphBoardSection } from './graph/canvas'
 import { focusGate, summarizeGraphEdges } from './graph/clusters'
@@ -31,11 +31,11 @@ import {
   useUrlDetailSelection,
 } from './graph/shell'
 import {
-  MAX_NODES,
   GRAPH_LAYOUT_STORAGE_KEY,
   type GraphLayoutState,
   graphLayoutDefaults,
   graphRouteHref,
+  MAX_NODES,
   nextGraphBudget,
   readGraphLayout,
   serializeGraphLayout,
@@ -824,6 +824,23 @@ function GraphShellOverview({
   const onBudgetChange = isFocused
     ? (next: GraphNodeBudget | string | null) => navigate(graphRouteHref(route, { budget: next }))
     : (next: GraphNodeBudget | string | null) => ov.updateRoute({ budget: next })
+  const onLoadModeChange = useCallback(
+    (mode: GraphLoadMode) =>
+      navigate(
+        graphRouteHref(route, {
+          loadMode: mode,
+          batchSize: route.batchSize,
+          // Compact implies cross-page edges: choosing it clears
+          // any cross=0 from the address.
+          ...(mode === 'compact' ? { crossPageEdges: true } : {}),
+        }),
+      ),
+    [route],
+  )
+  const onBatchSizeChange = useCallback(
+    (batchSize: number) => navigate(graphRouteHref(route, { loadMode: 'parallel', batchSize })),
+    [route],
+  )
   const onCrossPageEdgesChange = isFocused
     ? (enabled: boolean) => navigate(graphRouteHref(route, { crossPageEdges: enabled }))
     : (enabled: boolean) => ov.updateRoute({ crossPageEdges: enabled })
@@ -908,6 +925,8 @@ function GraphShellOverview({
             gate={gate}
             overviewHref={overviewHref}
             onBudgetChange={onBudgetChange}
+            onLoadModeChange={onLoadModeChange}
+            onBatchSizeChange={onBatchSizeChange}
             onCrossPageEdgesChange={onCrossPageEdgesChange}
             resetLayout={resetLayout}
             refreshGraphData={refreshGraphData}
