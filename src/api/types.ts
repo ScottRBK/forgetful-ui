@@ -144,6 +144,13 @@ export interface GraphOverviewMeta {
   plan_count: number
   task_count: number
   edge_count: number
+  collection_limits?: {
+    mode?: string
+    limit_per_type?: number
+    truncated?: boolean
+    truncated_types?: string[]
+  } | null
+  truncated?: boolean
   [key: string]: unknown
 }
 
