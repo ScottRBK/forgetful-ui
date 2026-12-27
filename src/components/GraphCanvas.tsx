@@ -143,6 +143,13 @@ export default function GraphCanvas({
   const containerRef = useRef<HTMLDivElement | null>(null)
   const graphRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined)
   const autoFitPending = useRef(true)
+  // Only the initial entry fits immediately; view-mode changes arm
+  // the settled fit, because the nodes still sit in the previous
+  // view's layout until the reheat settles them into the new one.
+  const autoFitImmediate = useRef(true)
+  // Set by the immediate entry fit: the settled refit at the first
+  // engine stop then glides to the spread layout's bounds.
+  const earlyRefitPending = useRef(false)
   // Camera before the latest batch: react-force-graph auto-zooms to
   // 4/cbrt(nodeCount) on every data update while zoom is untouched,
   // which would move the camera on every page arrival. Restoring
@@ -367,7 +374,14 @@ export default function GraphCanvas({
       const beforeIds = new Set(store.nodeById.keys())
       if (cancelled || generation !== syncGeneration.current) return
       const graphForSnapshot = graphRef.current
-      if (graphForSnapshot) {
+      if (autoFitPending.current && !centerId) {
+        // Overview entry: never capture the library auto-zoom over
+        // the pre-arrival graph as the snapshot to restore; the
+        // restore effect fits the arrived data instead (below). A
+        // focussed entry keeps its capture: its settled fit is the
+        // designed framing for the neighbourhood.
+        cameraSnapshot.current = null
+      } else if (graphForSnapshot) {
         try {
           const k = graphForSnapshot.zoom()
           const centre = graphForSnapshot.centerAt()
@@ -442,12 +456,28 @@ export default function GraphCanvas({
       return
     }
     loadingFitDoneRef.current = false
-    const snapshot = cameraSnapshot.current
-    if (snapshot) {
-      graph.centerAt(snapshot.cx, snapshot.cy)
-      graph.zoom(snapshot.k)
+    if (
+      autoFitPending.current &&
+      autoFitImmediate.current &&
+      !centerId &&
+      storeRef.current.nodes.length > 0
+    ) {
+      // Fit before the settled jump: glide from the library
+      // auto-zoom to the fitted framing in the same commit the
+      // data lands, so first paint is already travelling to the
+      // fit instead of snapping to it at engine stop.
+      autoFitPending.current = false
+      autoFitImmediate.current = false
+      earlyRefitPending.current = true
+      graph.zoomToFit(600, 72)
+    } else {
+      const snapshot = cameraSnapshot.current
+      if (snapshot) {
+        graph.centerAt(snapshot.cx, snapshot.cy)
+        graph.zoom(snapshot.k)
+      }
+      if (!userInteractedRef.current) widenIfBoundsExceedView(graph)
     }
-    if (!userInteractedRef.current) widenIfBoundsExceedView(graph)
     // Live simulation: each appended batch reheats once so arrivals
     // drift in under the same forces that settle a drag (and the
     // loading->loaded transition reheats once for the settle).
@@ -528,6 +558,30 @@ export default function GraphCanvas({
   }, [size.width, size.height])
 
   // Pan-on-select: a newly selected node is centred smoothly (zoom
+  // A view-mode change is a new framing context: frame once on each
+  // transition into a view (overview <-> focussed), never again within
+  // it. The focussed side already arms the settled-fit below; the
+  // overview side must refit too or the snapshot captured in the
+  // focussed view is restored over the whole corpus on Back. The
+  // snapshot is dropped on transition so no batch can resurrect the
+  // previous view's camera; declared after the restore effect so the
+  // fit wins within the commit.
+  const prevCenterIdRef = useRef(centerId)
+  useEffect(() => {
+    const prev = prevCenterIdRef.current
+    if (prev === centerId) return
+    prevCenterIdRef.current = centerId
+    cameraSnapshot.current = null
+    loadingFitDoneRef.current = false
+    // Arm the one-time settled fit for the new view (overview return
+    // included): onEngineStop fits once the new view's layout has
+    // settled, instead of fitting the bounds the previous view left
+    // the nodes in. User pan/zoom inside the view still wins because
+    // the fit fires once and the snapshot takes over from there.
+    autoFitPending.current = true
+    autoFitImmediate.current = false
+  }, [centerId])
+
   // unchanged unless it was off-screen and too small to read).
   // Declared after the snapshot-restore effect so it wins within a
   // commit; the next batch snapshot then preserves the panned camera.
@@ -542,6 +596,9 @@ export default function GraphCanvas({
     const graph = graphRef.current
     const node = storeRef.current.nodeById.get(selectedId)
     if (!graph || !node || typeof node.x !== 'number' || typeof node.y !== 'number') return
+    // Plan/task selection never moves the camera: those details open
+    // in place, and focussing them is the explicit detail control.
+    if (node.type === 'plan' || node.type === 'task') return
     try {
       const screen = graph.graph2ScreenCoords(node.x, node.y)
       const margin = 48
@@ -703,7 +760,7 @@ export default function GraphCanvas({
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full pt-11"
+      className="relative h-full w-full"
       role="img"
       aria-label={`Knowledge graph with ${nodes.length} nodes and ${edges.length} edges`}
       onPointerLeave={() => setHoveredId(null)}
@@ -789,10 +846,23 @@ export default function GraphCanvas({
           onEngineStop={() => {
             const graph = graphRef.current
             if (!graph || loading) return
-            if (autoFitPending.current && storeRef.current.nodes.length > 0) {
+            const needsFit = autoFitPending.current || earlyRefitPending.current
+            if (needsFit && storeRef.current.nodes.length > 0) {
               autoFitPending.current = false
-              graph.zoomToFit(0, 72)
-              if (graph.zoom() > 1.5) graph.zoom(1.5, 0)
+              earlyRefitPending.current = false
+              // Glide to the settled fit unless it would clamp past
+              // 1.5, which stays instant (the clamp reads zoom()).
+              const bounds = graphBounds(storeRef.current.nodes)
+              const fitK =
+                bounds !== null && size.width > 0
+                  ? fitZoomForBounds(bounds, size.width, size.height, 72)
+                  : null
+              if (fitK !== null && fitK > 1.5) {
+                graph.zoomToFit(0, 72)
+                graph.zoom(1.5, 0)
+              } else {
+                graph.zoomToFit(600, 72)
+              }
             }
             if (containerRef.current) containerRef.current.dataset.graphEngine = 'stopped'
           }}

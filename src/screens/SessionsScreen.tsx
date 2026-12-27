@@ -70,7 +70,7 @@ function recordSummary(record: SessionRecordRecord): string {
   return variant
 }
 
-function SessionDetail({
+export function SessionDetail({
   sessionId,
   canRead,
   writesAdvertised = false,
@@ -231,10 +231,12 @@ export default function SessionsScreen({
   route,
   capabilities,
   writesAdvertised = false,
+  listOnly = false,
 }: {
   route: SessionsRoute
   capabilities: CapabilityState
   writesAdvertised?: boolean
+  listOnly?: boolean
 }) {
   const sessionsState = featureState(capabilities, 'sessions')
   // Only an explicit enabled advertises the surface. Absent, disabled, or
@@ -255,6 +257,7 @@ export default function SessionsScreen({
 
   return (
     <ResourceLayout
+      listOnly={listOnly}
       listTitle="Sessions"
       listSummary={
         list.state.status === 'ready' ? (

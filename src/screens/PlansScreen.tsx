@@ -1,40 +1,8 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { getPlan, getProject, getTask, listPlans, listTasks } from '../api/client'
-import type { PlanRecord, TaskDetailRecord, TaskSummaryRecord } from '../api/types'
-import { DetailField } from '../components/DetailField'
-import { EmptyPanel, ErrorPanel } from '../components/Feedback'
-import { OutOfRangePanel } from '../components/OutOfRangePanel'
-import { PaginationBar } from '../components/PaginationBar'
-import PlanDependencyGraph from '../components/PlanDependencyGraph'
-import { PlanCreateForm, PlanDelete, PlanEditor } from '../components/PlanWrite'
-import { ProjectSelectView } from '../components/ProjectSelect'
-import {
-  TaskClaim,
-  TaskCreateForm,
-  TaskDelete,
-  TaskDependencies,
-  TaskEditor,
-  TaskTransition,
-} from '../components/TaskWrite'
-import { type ApiDataState, useApiData } from '../hooks/useApiData'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
-import { useIdTitles } from '../hooks/useIdTitles'
-import { useProjectOptions } from '../hooks/useProjectOptions'
-import { useResizablePane } from '../hooks/useResizablePane'
-import { useWriteMode } from '../hooks/useWriteMode'
-import { formatDate } from '../lib/format'
-import { downstreamDependentIds } from '../lib/planDependencyGraph'
-import {
-  collectResourcePages,
-  RESOURCE_PAGE_SIZE,
-  resourceOffset,
-  resourceTotalPages,
-} from '../lib/resourcePages'
 import type { PlansRoute } from '../router'
-import { memoriesHref, navigate, plansHref, projectsHref } from '../router'
+import type { RecordCreatedHandler } from './graph/state'
 
-import { PlanBoard } from './plans/board'
-import { TaskDetailContent } from './plans/detail'
+/** Cross-plan warning variant: 'b' (default) drops plan ids from the copy; 'a' keeps the numbers and states the limit plainly. Switch by changing this one line. */
 import { PlansList } from './plans/list'
 
 export default function PlansScreen({
@@ -42,11 +10,13 @@ export default function PlansScreen({
   capabilities,
   retryCapabilities,
   writesAdvertised = false,
+  onRecordCreated,
 }: {
   route: PlansRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
   writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
 }) {
   const planning = featureState(capabilities, 'planning')
   const canRead = planning === 'enabled' || planning === 'unknown'
@@ -68,27 +38,16 @@ export default function PlansScreen({
     )
   }
 
-  if (route.planId !== null) {
-    return (
-      <PlanBoard
-        key={route.planId}
+  return (
+    <>
+      <PlansList
         route={route}
-        planId={route.planId}
         canRead={canRead}
         unknownPlanning={unknownPlanning}
         retryCapabilities={retryCapabilities}
         writesAdvertised={writesAdvertised}
+        onRecordCreated={onRecordCreated}
       />
-    )
-  }
-
-  return (
-    <PlansList
-      route={route}
-      canRead={canRead}
-      unknownPlanning={unknownPlanning}
-      retryCapabilities={retryCapabilities}
-      writesAdvertised={writesAdvertised}
-    />
+    </>
   )
 }

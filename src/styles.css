@@ -275,6 +275,11 @@ body {
     line-height: 1.5;
   }
 
+  #collections-column .th-label {
+    color: var(--color-ink-soft);
+  }
+
+  #collections-column .sort-indicator,
   #activity-stream-panel .sort-indicator {
     color: var(--color-ink-soft);
   }
@@ -661,8 +666,12 @@ body {
   }
 
   .plan-board-scroll {
+    display: flex;
+    flex-direction: column;
     max-width: 100%;
+    min-height: 0;
     overflow-x: auto;
+    overflow-y: hidden;
     overscroll-behavior-x: contain;
   }
 
@@ -670,16 +679,34 @@ body {
     display: flex;
     width: max-content;
     min-width: 100%;
-    align-items: flex-start;
+    height: 100%;
+    min-height: 0;
+    align-items: stretch;
     gap: 0.75rem;
     padding: 0.75rem;
   }
 
   .plan-board-column {
-    width: 210px;
-    flex: 0 0 210px;
+    display: flex;
+    flex-direction: column;
+    width: min(240px, 78vw);
+    flex: 0 0 min(240px, 78vw);
     min-width: 0;
+    min-height: 0;
+    max-height: 100%;
     overflow-wrap: anywhere;
+  }
+
+  @media (min-width: 1280px) {
+    .plan-board-columns {
+      width: 100%;
+    }
+
+    .plan-board-column {
+      flex: 1 1 0;
+      width: auto;
+      min-width: 180px;
+    }
   }
 
   .plan-deps-scroll {
@@ -762,6 +789,17 @@ body {
     .resource-layout:not(.has-selection) .resource-detail {
       display: none;
     }
+  }
+
+  /* The hosted memories list is the panel's only pane now: its
+     table keeps a readable minimum and scrolls inside the panel
+     instead of squeezing its sortable headers at column width. */
+  #collections-column .memories-list {
+    overflow-x: auto;
+  }
+
+  #collections-column .memories-list table {
+    min-width: 360px;
   }
 }
 

@@ -10,6 +10,10 @@ interface ResourceLayoutProps {
   backHref: string
   list: ReactNode
   detail: ReactNode
+  /** Hosted in the graph's single left surface: list and filters
+   *  only — no detail pane, no resize handle. The record's detail
+   *  surface replaces this panel when a row is selected. */
+  listOnly?: boolean
 }
 
 export function ResourceLayout({
@@ -20,6 +24,7 @@ export function ResourceLayout({
   backHref,
   list,
   detail,
+  listOnly = false,
 }: ResourceLayoutProps) {
   const listRef = useRef<HTMLElement | null>(null)
   const detailRef = useRef<HTMLElement | null>(null)
@@ -76,6 +81,20 @@ export function ResourceLayout({
       listHeadingRef.current?.focus({ preventScroll: true })
     }
   }, [selectedId])
+
+  if (listOnly) {
+    return (
+      <section data-resource-list className="min-w-0">
+        <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+          <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
+            {listTitle}
+          </h2>
+          {listSummary}
+        </div>
+        {list}
+      </section>
+    )
+  }
 
   return (
     <div
