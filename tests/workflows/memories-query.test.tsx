@@ -229,7 +229,6 @@ describe('Supported memory sorting and filtering', () => {
 })
 
 describe('Graph filter context', () => {
-  // jsdom has no ResizeObserver; the graph canvas only observes its container.
   beforeEach(() => {
     vi.stubGlobal(
       'ResizeObserver',

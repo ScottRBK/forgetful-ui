@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, getGraphOverview, getNodeDetail, getSubgraph, isAbortError } from '../api/client'
 import type {
   GraphNodeRecord,
@@ -11,6 +11,7 @@ import type {
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { AlertIcon, ArrowLeftIcon, RefreshIcon } from '../components/Icons'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
+import { useGraphInspectorClear } from '../hooks/useKeyboardShortcuts'
 import { asString, asStringList, nodeNumber } from '../lib/format'
 import {
   EDGE_GROUP_ORDER,
@@ -22,6 +23,7 @@ import {
   entityRelationshipSubtypes,
   normalizeHiddenEdgeGroups,
 } from '../lib/graphEdges'
+import { graphNodeHref } from '../lib/graphNodeLinks'
 import {
   CORE_GRAPH_NODE_TYPES,
   GRAPH_NODE_TYPES,
@@ -622,6 +624,7 @@ function GraphViewBody({
   onToggleEdgeGroup: (group: EdgeGroupId, visible: boolean) => void
 }) {
   const selectedNode = nodes.find((node) => node.id === selectedId) ?? null
+  const resourceLink = selectedNode ? graphNodeHref(selectedNode) : null
   const selectedFocusHref = selectedNode && focusHref ? focusHref(selectedNode) : null
   const types = Array.from(new Set(nodes.map((node) => node.type)))
   const edgeSummary = useMemo(() => {
@@ -697,6 +700,13 @@ function GraphViewBody({
                 nodeType={selectedNode.type}
                 onRetry={onRetryDetail}
               />
+              {resourceLink && (
+                <div className="border-t border-line p-3">
+                  <a href={resourceLink.href} className="btn-secondary">
+                    {resourceLink.label}
+                  </a>
+                </div>
+              )}
               {selectedFocusHref !== null && (
                 <div className="border-t border-line p-3">
                   <a href={selectedFocusHref} className="btn-secondary">
@@ -825,6 +835,8 @@ function OverviewGraphView({
   })
   const [refreshToken, setRefreshToken] = useState(0)
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const clearNodeSelection = useCallback(() => setSelectedNodeId(null), [])
+  useGraphInspectorClear(clearNodeSelection)
 
   const capabilityResolved = capabilities.status !== 'loading'
   const effectiveTypes = useMemo(() => {
@@ -1247,6 +1259,16 @@ function UnavailableFocusPanel({
 function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFocus }) {
   const [graphState, setGraphState] = useState<GraphState>({ status: 'loading' })
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  const inspectorDismissedRef = useRef(false)
+  const clearNodeSelection = useCallback(() => {
+    inspectorDismissedRef.current = true
+    setSelectedNodeId(null)
+  }, [])
+  useGraphInspectorClear(clearNodeSelection)
+  const selectNode = useCallback((nodeId: string | null) => {
+    inspectorDismissedRef.current = false
+    setSelectedNodeId(nodeId)
+  }, [])
   const [refreshToken, setRefreshToken] = useState(0)
   const centerId = `${focus.type}_${focus.id}`
 
@@ -1256,6 +1278,7 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
   // because they do not change the centre.
   // biome-ignore lint/correctness/useExhaustiveDependencies: only the centre resets the selection
   useEffect(() => {
+    inspectorDismissedRef.current = false
     setSelectedNodeId(null)
   }, [centerId])
 
@@ -1279,9 +1302,11 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
           return
         }
         setGraphState({ status: 'ready', data })
-        setSelectedNodeId((current) =>
-          current && data.nodes.some((node) => node.id === current) ? current : centerId,
-        )
+        setSelectedNodeId((current) => {
+          if (inspectorDismissedRef.current) return null
+          if (current && data.nodes.some((node) => node.id === current)) return current
+          return centerId
+        })
       })
       .catch((error: unknown) => {
         if (!active || controller.signal.aborted || isAbortError(error)) return
@@ -1446,7 +1471,7 @@ function FocusedGraphView({ route, focus }: { route: GraphRoute; focus: GraphFoc
             nodes={nodes}
             edges={visibleEdges}
             selectedId={selectedNodeId}
-            onSelect={setSelectedNodeId}
+            onSelect={selectNode}
             centerId={centerId}
             detailState={detail.state}
             onRetryDetail={detail.retry}
