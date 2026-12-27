@@ -7,10 +7,12 @@ import {
   type EntityTypeName,
 } from '../api/types'
 import { DetailField } from '../components/DetailField'
+import { EntityFilterVersionNotice } from '../components/EntityFilterVersionNotice'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import { ArrowLeftIcon, ArrowRightIcon } from '../components/Icons'
 import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
+import { entityListFilterSupported } from '../lib/forgetfulVersion'
 import { formatDate } from '../lib/format'
 import { pageItems } from '../lib/pagination'
 import type { EntitiesRoute } from '../router'
@@ -230,7 +232,13 @@ function EntityDetail({
   )
 }
 
-export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
+export default function EntitiesScreen({
+  route,
+  forgetfulVersion = null,
+}: {
+  route: EntitiesRoute
+  forgetfulVersion?: string | null
+}) {
   const offset = (route.page - 1) * PAGE_SIZE
   const [nameInput, setNameInput] = useState(route.q ?? '')
 
@@ -250,6 +258,7 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
   const summaries = new Map(entities.map((entity) => [entity.id, entity]))
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const pages = pageItems(route.page, totalPages)
+  const showEntityFilterNotice = route.q !== null && !entityListFilterSupported(forgetfulVersion)
 
   function applyNameSearch(): void {
     const q = nameInput === '' ? null : nameInput
@@ -331,6 +340,11 @@ export default function EntitiesScreen({ route }: { route: EntitiesRoute }) {
               ))}
             </select>
           </div>
+          {showEntityFilterNotice ? (
+            <div className="border-b border-line px-3 py-2">
+              <EntityFilterVersionNotice show />
+            </div>
+          ) : null}
           {list.state.status === 'loading' && (
             <p className="p-4 text-[12px] text-muted">Loading entities…</p>
           )}

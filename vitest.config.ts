@@ -9,6 +9,5 @@ export default defineConfig({
     restoreMocks: true,
     css: true,
     include: ['tests/workflows/**/*.test.{ts,tsx}'],
-    fileParallelism: false,
   },
 })

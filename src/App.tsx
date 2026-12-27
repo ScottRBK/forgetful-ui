@@ -257,7 +257,12 @@ export default function App() {
             </Suspense>
           ) : route.kind === 'entities' ? (
             <Suspense fallback={<ScreenFallback />}>
-              <EntitiesScreen route={route} />
+              <EntitiesScreen
+                route={route}
+                forgetfulVersion={
+                  connection.status === 'online' ? connection.forgetfulVersion : null
+                }
+              />
             </Suspense>
           ) : route.kind === 'search' ? (
             <Suspense fallback={<ScreenFallback />}>

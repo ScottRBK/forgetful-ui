@@ -3934,6 +3934,7 @@ test('sidebar keeps Graph reachable on short desktop viewports', async ({ page }
   })
   const graphLink = page.getByRole('link', { name: 'Graph' })
   await expect(graphLink).toBeVisible()
+  await expect(graphLink).toBeInViewport()
   await graphLink.click()
   await expect(page).toHaveURL(/#\/graph/)
 })

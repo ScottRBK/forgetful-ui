@@ -481,6 +481,9 @@ describe('Global search screen', () => {
     await user.type(input, 'gamma{Enter}')
 
     expect(window.location.hash).toBe('#/search?q=gamma')
+    expect(input).toHaveFocus()
+    await user.type(input, 'x')
+    expect(input).toHaveValue('gammax')
     expect(await screen.findByRole('link', { name: /Enter search memory/ })).toBeInTheDocument()
     expect(apiRequests(fetcher, '/api/v1/memories')).toHaveLength(1)
   })

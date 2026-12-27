@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { listEntities, listMemories } from '../api/client'
 import type { EntityRecord, MemoryRecord } from '../api/types'
+import { EntityFilterVersionNotice } from '../components/EntityFilterVersionNotice'
 import { ErrorPanel } from '../components/Feedback'
 import { useApiData } from '../hooks/useApiData'
 import { entityListFilterSupported } from '../lib/forgetfulVersion'
@@ -148,12 +149,7 @@ export default function SearchScreen({
           <div className={q === null ? 'mt-4' : undefined}>{searchForm}</div>
         </div>
 
-        {showEntityFilterNotice ? (
-          <p className="text-[11px] leading-relaxed text-muted">
-            This Forgetful instance is older than v0.8.2 and may ignore entity search filters.
-            Update the backend for reliable entity matches.
-          </p>
-        ) : null}
+        <EntityFilterVersionNotice show={showEntityFilterNotice} />
 
         {q !== null ? (
           <>

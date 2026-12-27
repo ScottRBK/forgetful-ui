@@ -386,5 +386,5 @@ describe('Graph filter context', () => {
     expect(request?.url.searchParams.get('importance_max')).toBe('8')
     expect(request?.url.searchParams.get('updated_from')).toBe(filters.from)
     expect(request?.url.searchParams.get('updated_to')).toBe(filters.to)
-  }, 10_000)
+  })
 })
