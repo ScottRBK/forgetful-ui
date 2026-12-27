@@ -2,6 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import { ApiError, isAbortError } from '../api/client'
 import { clearIdTitleCache } from '../lib/idTitles'
 
+// In-flight loads shared by key: a StrictMode remount or a second
+// consumer of the same key joins the pending request instead of
+// dispatching a duplicate. Entries evict on settle, so retries
+// and token/key changes always refetch. The shared load aborts
+// when its last subscriber leaves, deferred a microtask so a
+// StrictMode remount (synchronous) rejoins instead of aborting.
+interface InFlightLoad {
+  promise: Promise<unknown>
+  controller: AbortController
+  subscribers: number
+  generation: number
+}
+const inFlightLoads = new Map<string, InFlightLoad>()
+
 export type ApiDataState<T> =
   | { status: 'idle' }
   | { status: 'loading' }
@@ -27,17 +41,29 @@ export function useApiData<T>(
       return
     }
 
-    const controller = new AbortController()
     let active = true
     setState({ status: 'loading' })
-    loadRef
-      .current(controller.signal)
+    let entry = inFlightLoads.get(key)
+    if (entry === undefined) {
+      const controller = new AbortController()
+      const promise = loadRef.current(controller.signal)
+      entry = { promise, controller, subscribers: 0, generation: 0 }
+      inFlightLoads.set(key, entry)
+      const evict = () => {
+        if (inFlightLoads.get(key) === entry) inFlightLoads.delete(key)
+      }
+      promise.then(evict, evict)
+    }
+    entry.subscribers += 1
+    entry.generation += 1
+    const shared = entry.promise
+    shared
       .then((data) => {
-        if (!active || controller.signal.aborted) return
-        setState({ status: 'ready', data })
+        if (!active) return
+        setState({ status: 'ready', data: data as T })
       })
       .catch((error: unknown) => {
-        if (!active || controller.signal.aborted || isAbortError(error)) return
+        if (!active || isAbortError(error)) return
         setState({
           status: 'error',
           message: error instanceof Error ? error.message : 'The request failed.',
@@ -45,9 +71,23 @@ export function useApiData<T>(
         })
       })
 
+    const subscribed = entry
     return () => {
       active = false
-      controller.abort()
+      subscribed.subscribers -= 1
+      if (subscribed.subscribers <= 0) {
+        const generation = subscribed.generation
+        queueMicrotask(() => {
+          if (
+            subscribed.subscribers <= 0 &&
+            subscribed.generation === generation &&
+            inFlightLoads.get(key) === subscribed
+          ) {
+            inFlightLoads.delete(key)
+            subscribed.controller.abort()
+          }
+        })
+      }
     }
   }, [key, enabled, token])
 
