@@ -89,7 +89,7 @@ The app uses hash routing:
 - `#/graph?node=<type>_<id>&depth=<1-3>`
 - `#/projects?page=<n>&status=...&repo=...` and `#/projects/<id>?page=<n>&status=...&repo=...`
 - `#/plans?page=<n>&project=...&status=...`
-- `#/plans/<planId>?task=<taskId>&page=<n>&project=...&status=...`
+- `#/plans/<planId>?task=<taskId>&view=board|deps&page=<n>&project=...&status=...`
 - `#/documents?page=<n>&project=...&type=...` and `#/documents/<id>?page=<n>&...`
 - `#/code?page=<n>&project=...&language=...` and `#/code/<id>?page=<n>&...`
 - `#/files?page=<n>&project=...&mime=...` and `#/files/<id>?page=<n>&...`
@@ -141,7 +141,8 @@ use the unprefixed `/api/v1` path.
 - Memories, Projects, Documents, Code, Files, and Skills have resizable wide-screen detail panes
   with pointer or keyboard control (Arrow keys, Home/End), bounded widths, and Expand/Restore.
   Narrow screens keep a full-width detail view with Back to list; resizing makes no API requests.
-  The selected task panel on a Plan board has the same resize controls, with Back to board.
+  The selected task panel on a Plan board or Dependencies view has the same resize controls, with
+  Back to board (board view) or Back to dependencies (dependency view).
 - Linked memories in a memory detail, and a skill's linked memories, files, code artifacts
   and documents, render as titles when the connected server offers the batched resolve
   endpoints (one request per record type for a whole visible set, at most 100 ids per
@@ -155,10 +156,14 @@ use the unprefixed `/api/v1` path.
   non-progressing pages, duplicates, and malformed records, and Retry restarts the collection from
   its first page. [Forgetful issue #215](https://github.com/ScottRBK/forgetful/issues/215) is
   closed.
-- Selecting a plan replaces the Plans list with a read-only Kanban board. Its columns are To do,
-  Doing, Waiting, Done, and Cancelled, including empty columns. A blocked task keeps its state and
-  gets a badge. Cards use task summaries only, so task detail is not downloaded until a card is
-  selected. There is no dragging, editing, creation, or state change.
+- Selecting a plan replaces the Plans list with a read-only Kanban board by default (`view=board`).
+  Board and Dependencies (`view=deps`) share the same plan hash, task selection, filters, and page
+  query params. The Dependencies view renders an in-plan DAG with direct edge highlighting; task
+  detail shows Dependencies chips for upstream in-plan tasks and Blocks chips for downstream
+  dependents, with unresolved IDs as plain `#id` text. Its columns are To do, Doing, Waiting,
+  Done, and Cancelled, including empty columns. A blocked task keeps its state and gets a badge.
+  Cards use task summaries only, so task detail is not downloaded until a card is selected. There
+  is no dragging, editing, creation, or state change.
 - A board collects every task summary page for its plan before it presents a complete board, so
   a plan with more than 100 tasks is not truncated to the first page. It validates page metadata
   and IDs and fails visibly on duplicates, empty or non-progressing pages, changed totals, wrong
