@@ -251,6 +251,20 @@ export function getAuthInfo(signal?: AbortSignal): Promise<AuthInfoResponse> {
   return getJson<AuthInfoResponse>(`${apiRoot()}/auth/info`, signal)
 }
 
+/**
+ * The UI obsolete modes (`all` / `only` / null) as the server
+ * spells them on search/list requests: `only` travels as
+ * `obsolete`, `all` as `all`, and the default (null) stays absent
+ * so the historical not-obsolete request is byte-identical.
+ */
+export function obsoleteWireValue(
+  mode: 'all' | 'only' | null | undefined,
+): 'all' | 'obsolete' | null {
+  if (mode === 'only') return 'obsolete'
+  if (mode === 'all') return 'all'
+  return null
+}
+
 export function listMemories(
   params: {
     limit: number
@@ -263,6 +277,8 @@ export function listMemories(
     q: string | null
     updatedFrom: string | null
     updatedTo: string | null
+    includeObsolete?: boolean
+    obsolete?: 'all' | 'only' | null
   },
   signal?: AbortSignal,
 ): Promise<MemoryListResponse> {
@@ -278,6 +294,9 @@ export function listMemories(
   if (params.q !== null && params.q !== '') query.set('q', params.q)
   if (params.updatedFrom !== null) query.set('updated_from', params.updatedFrom)
   if (params.updatedTo !== null) query.set('updated_to', params.updatedTo)
+  if (params.includeObsolete) query.set('include_obsolete', 'true')
+  const wireObsolete = obsoleteWireValue(params.obsolete)
+  if (wireObsolete) query.set('obsolete', wireObsolete)
   return getResourcePage<MemoryListResponse>(
     `${apiRoot()}/memories?${query.toString()}`,
     params.limit,
@@ -300,12 +319,14 @@ export const SEMANTIC_SEARCH_K = 10
 export function searchMemoriesSemantic(
   query: string,
   signal?: AbortSignal,
+  obsolete?: 'all' | 'only' | null,
 ): Promise<MemorySemanticSearchResponse> {
   // Deliberately no query_context in the body: HTTP callers must be able to
   // search by meaning alone (ScottRBK/forgetful#268). Do not add a placeholder.
+  const wireObsolete = obsoleteWireValue(obsolete)
   return postJson<MemorySemanticSearchResponse>(
     `${apiRoot()}/memories/search`,
-    { query, k: SEMANTIC_SEARCH_K },
+    { query, k: SEMANTIC_SEARCH_K, ...(wireObsolete ? { obsolete: wireObsolete } : {}) },
     signal,
   )
 }
