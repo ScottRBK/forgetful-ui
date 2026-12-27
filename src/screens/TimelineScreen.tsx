@@ -1,7 +1,10 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { listActivity } from '../api/client'
-import type { ActivityEventRecord } from '../api/types'
+import type { ActivityEventRecord, ActivityStreamFrame, TimelineDisplayEvent } from '../api/types'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
+import { type ActivityStreamStatus, useActivityStream } from '../hooks/useActivityStream'
 import { useApiData } from '../hooks/useApiData'
+import { featureState, useCapabilities } from '../hooks/useCapabilities'
 import { asNumber, asString, formatDate } from '../lib/format'
 import { pageItems } from '../lib/pagination'
 import type { TimelineRoute } from '../router'
@@ -37,7 +40,81 @@ const ENTITY_TYPES = [
 ]
 const ACTIONS = ['created', 'updated', 'deleted', 'read', 'queried']
 
-function eventLink(event: ActivityEventRecord): { href: string; label: string } | null {
+type TimelineLiveOverlay = {
+  rows: ActivityStreamFrame[]
+  totalBoost: number
+}
+
+const emptyTimelineLiveOverlay = (): TimelineLiveOverlay => ({ rows: [], totalBoost: 0 })
+
+function streamStatusLabel(status: ActivityStreamStatus): string {
+  switch (status) {
+    case 'connecting':
+      return 'Connecting to live stream'
+    case 'live':
+      return 'Live activity stream'
+    case 'reconnecting':
+      return 'Reconnecting live stream'
+    case 'paused':
+      return 'Live stream paused'
+    case 'closed':
+      return 'Live stream unavailable'
+    default:
+      return 'Live stream disabled'
+  }
+}
+
+function streamStatusTone(status: ActivityStreamStatus): { badge: string; dot: string } {
+  switch (status) {
+    case 'live':
+      return { badge: 'bg-teal-soft text-teal-ink', dot: 'bg-teal' }
+    case 'connecting':
+    case 'reconnecting':
+      return { badge: 'bg-warn-soft text-warn-ink', dot: 'bg-warn' }
+    case 'paused':
+      return { badge: 'bg-slate-100 text-muted', dot: 'bg-slate-400' }
+    case 'closed':
+      return { badge: 'bg-warn-soft text-warn-ink', dot: 'bg-warn' }
+    default:
+      return { badge: 'bg-slate-100 text-muted', dot: 'bg-slate-400' }
+  }
+}
+
+function timelineEventKey(event: TimelineDisplayEvent): string {
+  if ('id' in event && typeof event.id === 'number') {
+    return `id-${event.id}`
+  }
+  const frame = event as ActivityStreamFrame
+  return `seq-${frame.seq}`
+}
+
+function createdAtMatchToken(createdAt: string | undefined): string | number {
+  if (!createdAt) return ''
+  const parsed = Date.parse(createdAt)
+  return Number.isNaN(parsed) ? createdAt : parsed
+}
+
+function activityIdentityKey(event: {
+  entity_type: string
+  entity_id: number
+  action: string
+  created_at?: string
+}): string {
+  const when = createdAtMatchToken(event.created_at)
+  return `${event.entity_type}\u0000${event.entity_id}\u0000${event.action}\u0000${when}`
+}
+
+function liveRowsAheadOfHistory(
+  live: ActivityStreamFrame[],
+  history: ActivityEventRecord[],
+): ActivityStreamFrame[] {
+  const historyKeys = new Set(history.map((row) => activityIdentityKey(row)))
+  return live.filter((frame) => !historyKeys.has(activityIdentityKey(frame)))
+}
+
+export { activityIdentityKey, liveRowsAheadOfHistory }
+
+function eventLink(event: TimelineDisplayEvent): { href: string; label: string } | null {
   switch (event.entity_type) {
     case 'memory':
       return {
@@ -87,7 +164,7 @@ function eventLink(event: ActivityEventRecord): { href: string; label: string } 
   }
 }
 
-function EventRow({ event }: { event: ActivityEventRecord }) {
+function EventRow({ event }: { event: TimelineDisplayEvent }) {
   const link = eventLink(event)
   const title =
     asString(event.snapshot?.title) ??
@@ -160,6 +237,19 @@ function EventRow({ event }: { event: ActivityEventRecord }) {
 }
 
 export default function TimelineScreen({ route }: { route: TimelineRoute }) {
+  const capabilities = useCapabilities()
+  const activityStreamFeature = featureState(capabilities.state, 'activity')
+  const activityStreamEnabled = activityStreamFeature === 'enabled'
+
+  const [paused, setPaused] = useState(false)
+  const [pendingLiveCount, setPendingLiveCount] = useState(0)
+  const [liveState, setLiveState] = useState<TimelineLiveOverlay>(emptyTimelineLiveOverlay)
+  const [catchUp, setCatchUp] = useState<{ events: ActivityEventRecord[]; total: number } | null>(
+    null,
+  )
+  const [streamRetryNonce, setStreamRetryNonce] = useState(0)
+  const catchUpAbortRef = useRef<AbortController | null>(null)
+
   const offset = (route.page - 1) * PAGE_SIZE
   const query = useApiData(
     `timeline-${route.page}-${route.entityType ?? ''}-${route.action ?? ''}`,
@@ -174,10 +264,118 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
         signal,
       ),
   )
-  const events = query.state.status === 'ready' ? query.state.data.events : []
-  const total = query.state.status === 'ready' ? query.state.data.total : 0
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const apiEvents = query.state.status === 'ready' ? query.state.data.events : []
+  const apiTotal = query.state.status === 'ready' ? query.state.data.total : 0
+  const events = catchUp?.events ?? apiEvents
+  const total = catchUp?.total ?? apiTotal
+
+  const eventsRef = useRef(events)
+  eventsRef.current = events
+  const liveStateRef = useRef(liveState)
+  liveStateRef.current = liveState
+  const routeKeyRef = useRef('')
+  routeKeyRef.current = `${route.page}|${route.entityType ?? ''}|${route.action ?? ''}`
+
+  const applyPage1Refresh = useCallback(
+    (data: { events: ActivityEventRecord[]; total: number }, routeKey: string) => {
+      if (routeKeyRef.current !== routeKey) return
+      const kept = liveRowsAheadOfHistory(liveStateRef.current.rows, data.events)
+      setCatchUp({ events: data.events, total: data.total })
+      setLiveState({ rows: kept, totalBoost: kept.length })
+    },
+    [],
+  )
+
+  const fetchPage1Snapshot = useCallback(
+    (routeKey: string, signal?: AbortSignal) => {
+      return listActivity(
+        {
+          limit: PAGE_SIZE,
+          offset: 0,
+          entityType: route.entityType,
+          action: route.action,
+        },
+        signal,
+      ).then((data) => {
+        applyPage1Refresh(data, routeKey)
+      })
+    },
+    [applyPage1Refresh, route.entityType, route.action],
+  )
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reset live overlay when route filters change
+  useEffect(() => {
+    catchUpAbortRef.current?.abort()
+    catchUpAbortRef.current = null
+    setPendingLiveCount(0)
+    setLiveState(emptyTimelineLiveOverlay())
+    setCatchUp(null)
+  }, [route.page, route.entityType, route.action])
+
+  const handleLiveEvent = useCallback(
+    (event: ActivityStreamFrame) => {
+      if (route.page !== 1) {
+        setPendingLiveCount((count) => count + 1)
+        return
+      }
+      const eventKey = activityIdentityKey(event)
+      const historyKeys = new Set(eventsRef.current.map((row) => activityIdentityKey(row)))
+      if (historyKeys.has(eventKey)) return
+      setLiveState((prev) => {
+        if (prev.rows.some((row) => activityIdentityKey(row) === eventKey)) return prev
+        const rows = [event, ...prev.rows].slice(0, PAGE_SIZE)
+        return { rows, totalBoost: prev.totalBoost + 1 }
+      })
+    },
+    [route.page],
+  )
+
+  const handleGap = useCallback(() => {
+    if (route.page !== 1) return
+    const routeKey = routeKeyRef.current
+    catchUpAbortRef.current?.abort()
+    const controller = new AbortController()
+    catchUpAbortRef.current = controller
+    void fetchPage1Snapshot(routeKey, controller.signal).catch(() => {
+      // Silent catch-up: keep the current list visible on failure.
+    })
+  }, [route.page, fetchPage1Snapshot])
+
+  const handleSubscribe = useCallback(() => {
+    if (route.page !== 1) return
+    const routeKey = routeKeyRef.current
+    catchUpAbortRef.current?.abort()
+    const controller = new AbortController()
+    catchUpAbortRef.current = controller
+    void fetchPage1Snapshot(routeKey, controller.signal).catch(() => {
+      // Keep current rows if subscribe refresh fails.
+    })
+  }, [route.page, fetchPage1Snapshot])
+
+  const streamStatus = useActivityStream({
+    enabled: activityStreamEnabled && query.state.status === 'ready',
+    paused,
+    entityType: route.entityType ?? undefined,
+    action: route.action ?? undefined,
+    retryNonce: streamRetryNonce,
+    onEvent: handleLiveEvent,
+    onGap: handleGap,
+    onSubscribe: handleSubscribe,
+  })
+
+  const renderedEvents = useMemo((): TimelineDisplayEvent[] => {
+    if (route.page !== 1) return events
+    const historyKeys = new Set(events.map((item) => activityIdentityKey(item)))
+    const extras = liveState.rows.filter((item) => !historyKeys.has(activityIdentityKey(item)))
+    const merged: TimelineDisplayEvent[] = [...extras, ...events]
+    return merged.length > PAGE_SIZE ? merged.slice(0, PAGE_SIZE) : merged
+  }, [events, liveState, route.page])
+
+  const renderedTotal = route.page === 1 ? total + liveState.totalBoost : total
+  const totalPages = Math.max(1, Math.ceil(renderedTotal / PAGE_SIZE))
   const pages = pageItems(route.page, totalPages)
+
+  const streamTone = streamStatusTone(streamStatus)
 
   function update(params: { entityType?: string | null; action?: string | null }) {
     navigate(
@@ -230,10 +428,72 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
               </option>
             ))}
           </select>
+          {activityStreamEnabled && (
+            <>
+              <span
+                className={`
+                  inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10px]
+                  font-medium ${streamTone.badge}
+                `}
+                role="status"
+                aria-live="polite"
+              >
+                <span className={`h-1.5 w-1.5 rounded-full ${streamTone.dot}`} aria-hidden="true" />
+                {streamStatusLabel(streamStatus)}
+              </span>
+              <button
+                type="button"
+                className="field px-2 py-1 text-[10px]"
+                onClick={() => setPaused((value) => !value)}
+              >
+                {paused ? 'Resume live stream' : 'Pause live stream'}
+              </button>
+              {streamStatus === 'closed' && (
+                <button
+                  type="button"
+                  className="field px-2 py-1 text-[10px]"
+                  onClick={() => setStreamRetryNonce((value) => value + 1)}
+                >
+                  Retry live stream
+                </button>
+              )}
+            </>
+          )}
           <span className="ml-auto text-[10px] text-muted">
-            {query.state.status === 'ready' ? `${total.toLocaleString()} events` : 'Loading'}
+            {query.state.status === 'ready'
+              ? `${renderedTotal.toLocaleString()} events`
+              : 'Loading'}
           </span>
         </div>
+
+        {pendingLiveCount > 0 && route.page > 1 && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center gap-2 border-b border-line bg-canvas/60 px-3 py-2 text-[11px] text-ink sm:px-4"
+          >
+            <span>
+              {pendingLiveCount} new live event{pendingLiveCount === 1 ? '' : 's'}
+            </span>
+            <a
+              href={timelineHref({
+                page: 1,
+                entityType: route.entityType,
+                action: route.action,
+              })}
+              className="font-medium text-teal hover:underline"
+            >
+              Jump to page 1
+            </a>
+            <button
+              type="button"
+              className="text-muted underline decoration-dotted hover:text-ink"
+              onClick={() => setPendingLiveCount(0)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {query.state.status === 'loading' && (
           <p className="p-4 text-[12px] text-muted">Loading activity history…</p>
@@ -246,7 +506,7 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
           />
         )}
         {query.state.status === 'ready' &&
-          events.length === 0 &&
+          renderedEvents.length === 0 &&
           (total > 0 ? (
             <EmptyPanel title="No activity events on this page">
               <p>
@@ -294,15 +554,15 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
               </p>
             </EmptyPanel>
           ))}
-        {events.length > 0 && (
+        {renderedEvents.length > 0 && (
           <ul aria-label="Activity events">
-            {events.map((event) => (
-              <EventRow key={event.id} event={event} />
+            {renderedEvents.map((event) => (
+              <EventRow key={timelineEventKey(event)} event={event} />
             ))}
           </ul>
         )}
 
-        {query.state.status === 'ready' && events.length > 0 && (
+        {query.state.status === 'ready' && renderedEvents.length > 0 && (
           <div className="pagination-bar">
             <p className="text-[11px] text-muted">
               Page {route.page} of {totalPages}
@@ -344,8 +604,11 @@ export default function TimelineScreen({ route }: { route: TimelineRoute }) {
         )}
       </section>
       <p className="text-[10px] leading-relaxed text-muted">
-        Timeline reads persisted activity history only. It does not open a live stream. Snapshots
-        describe the record at the time of the event.
+        {activityStreamEnabled
+          ? 'Timeline lists stored activity history and opens the live activity stream on every page (page 1 merges events into the list; later pages show a pending banner). When activity_stream is false on the server, new activity is not stored. Snapshots describe the record at the time of the event.'
+          : activityStreamFeature === 'disabled'
+            ? 'Timeline reads persisted activity history only. Live streaming is unavailable on this backend and new activity is not stored while activity_stream is false. Snapshots describe the record at the time of the event.'
+            : 'Timeline reads persisted activity history. Live streaming availability is unknown until capability discovery completes. Snapshots describe the record at the time of the event.'}
       </p>
     </div>
   )

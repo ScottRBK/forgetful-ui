@@ -690,6 +690,13 @@ export function listActivity(
   )
 }
 
+export function activityStreamUrl(params?: { entityType?: string; action?: string }): string {
+  return queryPath(`${apiRoot()}/activity/stream`, {
+    entity_type: params?.entityType ?? null,
+    action: params?.action ?? null,
+  })
+}
+
 const detailPaths: Record<GraphNodeType, string> = {
   memory: 'memories',
   entity: 'entities',
