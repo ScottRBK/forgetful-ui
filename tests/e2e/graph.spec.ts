@@ -5740,6 +5740,957 @@ test('focused view hides cross-page, defaults budget to unlimited, and shows eve
   await expect(page.getByLabel('Load mode')).toHaveCount(0)
 })
 
+async function registerTwoAnchorFixture(page: Page) {
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  const titles: Record<string, string> = {
+    '101': 'Alpha centre memory',
+    '201': 'Bravo centre memory',
+    '102': 'Shared neighbour memory',
+    '103': 'Alpha only memory',
+    '202': 'Bravo only memory',
+  }
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      const compact = url.searchParams.get('projection') === 'compact'
+      await route.fulfill(
+        json({
+          nodes: [
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Alpha centre memory',
+              data: { id: 101, importance: 5 },
+            },
+            {
+              id: 'memory_201',
+              type: 'memory',
+              label: 'Bravo centre memory',
+              data: { id: 201, importance: 5 },
+            },
+          ],
+          edges: [],
+          meta: {
+            memory_count: 2,
+            total_memory_count: 2,
+            offset: Number(url.searchParams.get('offset') ?? 0),
+            limit: Number(url.searchParams.get('limit') ?? 100),
+            has_more: false,
+            entity_count: 0,
+            project_count: 0,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 0,
+            ...(compact
+              ? {
+                  projection: 'compact',
+                  sampled: false,
+                  truncated: false,
+                  max_nodes: 100,
+                  nodes_total: 2,
+                  edges_total: 0,
+                }
+              : {}),
+          },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph/subgraph') {
+      const centre = url.searchParams.get('node_id')
+      const node = (id: number, label: string, depth: number) => ({
+        id: `memory_${id}`,
+        type: 'memory',
+        label,
+        depth,
+        data: { id, importance: 5 },
+      })
+      const edge = (id: string, source: number, target: number) => ({
+        id,
+        source: `memory_${source}`,
+        target: `memory_${target}`,
+        type: 'memory_link',
+      })
+      const body =
+        centre === 'memory_201'
+          ? {
+              nodes: [
+                node(201, 'Bravo centre memory', 0),
+                node(102, 'Shared neighbour memory', 1),
+                node(202, 'Bravo only memory', 1),
+              ],
+              edges: [edge('e3', 201, 102), edge('e4', 201, 202), edge('e-cross', 103, 202)],
+            }
+          : {
+              nodes: [
+                node(101, 'Alpha centre memory', 0),
+                node(102, 'Shared neighbour memory', 1),
+                node(103, 'Alpha only memory', 1),
+              ],
+              edges: [edge('e1', 101, 102), edge('e2', 102, 103), edge('e-cross', 103, 202)],
+            }
+      await route.fulfill(
+        json({
+          ...body,
+          meta: {
+            center_node_id: centre,
+            depth: Number(url.searchParams.get('depth') ?? 1),
+            node_types: ['memory'],
+            max_nodes: Number(url.searchParams.get('max_nodes') ?? 100),
+            edge_count: body.edges.length,
+            truncated: false,
+          },
+        }),
+      )
+      return
+    }
+    const memoryMatch = /^\/api\/v1\/memories\/(\d+)$/.exec(url.pathname)
+    if (memoryMatch) {
+      const id = Number(memoryMatch[1])
+      await route.fulfill(
+        json({
+          id,
+          title: titles[String(id)] ?? `Memory ${id}`,
+          content: 'Synthetic.',
+          context: '',
+          keywords: [],
+          tags: [],
+          importance: 5,
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+          project_ids: [],
+          linked_memory_ids: [],
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+}
+
+/** Page-space centroids of the memory-coloured node clusters. */
+async function memoryNodeClusters(
+  page: Page,
+  wanted: number,
+): Promise<Array<{ x: number; y: number }>> {
+  const box = await page.locator('canvas').boundingBox()
+  if (!box) throw new Error('Canvas has no box')
+  const result = await page
+    .locator('canvas')
+    .evaluate((canvas: HTMLCanvasElement, count: number) => {
+      const context = canvas.getContext('2d')
+      if (!context) return null
+      const { width, height } = canvas
+      const pixels = context.getImageData(0, 0, width, height).data
+      const points: Array<{ x: number; y: number }> = []
+      for (let y = 0; y < height; y += 2) {
+        for (let x = 0; x < width; x += 2) {
+          const index = (y * width + x) * 4
+          const red = pixels[index] ?? 0
+          const green = pixels[index + 1] ?? 0
+          const blue = pixels[index + 2] ?? 0
+          if (
+            (Math.abs(red - 94) < 3 && Math.abs(green - 234) < 3 && Math.abs(blue - 212) < 3) ||
+            (Math.abs(red - 56) < 3 && Math.abs(green - 140) < 3 && Math.abs(blue - 127) < 3)
+          ) {
+            points.push({ x, y })
+          }
+        }
+      }
+      if (points.length < count) return null
+      const byX = [...points].sort((a, b) => a.x - b.x)
+      let centres = Array.from({ length: count }, (_, index) => {
+        const pick = byX[Math.round((index * (byX.length - 1)) / Math.max(1, count - 1))]
+        return pick ?? (byX[0] as { x: number; y: number })
+      })
+      if (count === 1)
+        centres = [
+          {
+            x: points.reduce((sum, point) => sum + point.x, 0) / points.length,
+            y: points.reduce((sum, point) => sum + point.y, 0) / points.length,
+          },
+        ]
+      for (let iteration = 0; iteration < 12 && count > 1; iteration += 1) {
+        const sums = centres.map(() => ({ x: 0, y: 0, n: 0 }))
+        for (const point of points) {
+          let best = 0
+          let bestDistance = Number.POSITIVE_INFINITY
+          centres.forEach((centre, index) => {
+            const distance = (point.x - centre.x) ** 2 + (point.y - centre.y) ** 2
+            if (distance < bestDistance) {
+              bestDistance = distance
+              best = index
+            }
+          })
+          const bucket = sums[best]
+          if (bucket) {
+            bucket.x += point.x
+            bucket.y += point.y
+            bucket.n += 1
+          }
+        }
+        centres = sums.map((bucket, index) =>
+          bucket.n > 0
+            ? { x: bucket.x / bucket.n, y: bucket.y / bucket.n }
+            : (centres[index] as { x: number; y: number }),
+        )
+      }
+      return { width, height, centres }
+    }, wanted)
+  if (!result) throw new Error(`Expected ${wanted} memory node clusters on the canvas`)
+  return result.centres
+    .map((centre) => ({
+      x: box.x + (centre.x * box.width) / result.width,
+      y: box.y + (centre.y * box.height) / result.height,
+    }))
+    .sort((a, b) => a.x - b.x)
+}
+
+async function clusterLabel(page: Page, point: { x: number; y: number }): Promise<string> {
+  await page.mouse.move(point.x, point.y, { steps: 3 })
+  await page.waitForTimeout(400)
+  return page.evaluate(() => {
+    const leaf = [...document.querySelectorAll('*')].find(
+      (element) =>
+        element.childElementCount === 0 && (element.textContent ?? '').trim().endsWith('· memory'),
+    )
+    return leaf?.textContent?.trim() ?? ''
+  })
+}
+
+test('shift-click focuses one neighbourhood with a removable chip', async ({ page }) => {
+  await registerTwoAnchorFixture(page)
+  await page.goto('/#/graph')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  await expect(
+    page.getByText('Shift-click a node to focus its neighbourhood. Ctrl-click to queue several.'),
+  ).toBeVisible()
+  const [first] = await memoryNodeClusters(page, 2)
+  if (!first) throw new Error('Expected two memory clusters')
+  await page.keyboard.down('Shift')
+  await page.mouse.click(first.x, first.y)
+  await page.keyboard.up('Shift')
+  const focused = await expect
+    .poll(() => page.url(), { timeout: 4_000 })
+    .toContain('node=memory_')
+    .then(() => true)
+    .catch(() => false)
+  if (!focused) {
+    // One retry from a fresh measure: under full-suite load the
+    // first pair can straddle a selection pan and miss its node.
+    const [retry] = await memoryNodeClusters(page, 2)
+    if (!retry) throw new Error('Expected two memory clusters on retry')
+    await page.keyboard.down('Shift')
+    await page.mouse.click(retry.x, retry.y)
+    await page.keyboard.up('Shift')
+    await expect.poll(() => page.url()).toContain('node=memory_')
+  }
+  const chips = page.getByRole('group', { name: 'Focused neighbourhoods' })
+  await expect(chips).toBeVisible()
+  await expect(chips.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(1)
+  // The focus hint stands down while the chip bar is showing.
+  await expect(
+    page.getByText('Shift-click a node to focus its neighbourhood. Ctrl-click to queue several.'),
+  ).toHaveCount(0)
+  await chips.getByRole('button', { name: /Remove .* from focused set/ }).click()
+  await expect.poll(() => page.url()).not.toContain('node=')
+  await expect(
+    page.getByText('Shift-click a node to focus its neighbourhood. Ctrl-click to queue several.'),
+  ).toBeVisible({
+    timeout: 15_000,
+  })
+})
+
+test('ctrl-click queues pending chips and Ctrl release commits the union', async ({ page }) => {
+  await registerTwoAnchorFixture(page)
+  await page.setViewportSize({ width: 2100, height: 1000 })
+  await page.goto('/#/graph')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  const chipBar = page.getByRole('group', { name: 'Focused neighbourhoods' })
+  await page.keyboard.down('Control')
+  // One retry from a fresh measure if the first pair straddles
+  // the selection pan under load and misses its node.
+  let queuedFirst = false
+  for (let attempt = 0; attempt < 2 && !queuedFirst; attempt += 1) {
+    const [point] = await memoryNodeClusters(page, 2)
+    if (!point) throw new Error('Expected two memory clusters')
+    await page.mouse.click(point.x, point.y)
+    queuedFirst = await expect(chipBar.getByText(/pending focus/))
+      .toBeVisible({ timeout: 4_000 })
+      .then(() => true)
+      .catch(() => false)
+  }
+  expect(queuedFirst).toBe(true)
+  await expect(chipBar).toBeVisible({ timeout: 15_000 })
+  expect(page.url()).not.toContain('node=')
+  // Re-frame to bring both nodes into view, then queue the
+  // still-unqueued node. One retry from a fresh re-frame if the
+  // click straddles a pan.
+  let queuedSecond = false
+  for (let attempt = 0; attempt < 2 && !queuedSecond; attempt += 1) {
+    const reframe = page.getByRole('button', { name: 'Re-frame graph' })
+    if (await reframe.isVisible().catch(() => false)) {
+      await reframe.click()
+    } else {
+      await page.getByRole('button', { name: 'More actions' }).click()
+      await reframe.click()
+    }
+    await settledCamera(page)
+    const queuedText = (await chipBar.textContent()) ?? ''
+    let secondPoint: { x: number; y: number } | undefined
+    for (const cluster of await memoryNodeClusters(page, 2)) {
+      const label = (await clusterLabel(page, cluster)).replace(/ · memory$/, '')
+      if (label !== '' && !queuedText.includes(label)) secondPoint = cluster
+    }
+    if (!secondPoint) throw new Error('Second node cluster not identified')
+    await page.mouse.click(secondPoint.x, secondPoint.y)
+    queuedSecond = await expect
+      .poll(() => chipBar.getByText(/memory #\d+/).count(), { timeout: 4_000 })
+      .toBe(2)
+      .then(() => true)
+      .catch(() => false)
+  }
+  expect(queuedSecond).toBe(true)
+  await page.keyboard.up('Control')
+  await expect.poll(() => page.url()).toContain('node=memory_101')
+  await expect.poll(() => page.url()).toContain('node=memory_201')
+  // Union: shared neighbour once, both centres and both-only nodes,
+  // and the cross-neighbourhood edge counted in the edge total.
+  await expect(page.getByRole('button', { name: /Shared neighbour memory/ })).toHaveCount(1, {
+    timeout: 15_000,
+  })
+  await expect(page.getByRole('button', { name: /Alpha only memory/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Bravo only memory/ })).toBeVisible()
+  await expect(page.getByText(/5 edges/)).toBeVisible()
+  await expect(chipBar.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(2)
+})
+
+test('Escape cancels a pending multi-focus queue with no commit', async ({ page }) => {
+  await registerTwoAnchorFixture(page)
+  await page.goto('/#/graph')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  const chipBar = page.getByRole('group', { name: 'Focused neighbourhoods' })
+  await page.keyboard.down('Control')
+  let queuedFirst = false
+  for (let attempt = 0; attempt < 2 && !queuedFirst; attempt += 1) {
+    const [point] = await memoryNodeClusters(page, 2)
+    if (!point) throw new Error('Expected two memory clusters')
+    await page.mouse.click(point.x, point.y)
+    queuedFirst = await expect(chipBar.getByText(/pending focus/))
+      .toBeVisible({ timeout: 4_000 })
+      .then(() => true)
+      .catch(() => false)
+  }
+  expect(queuedFirst).toBe(true)
+  await page.keyboard.press('Escape')
+  await page.keyboard.up('Control')
+  await expect(chipBar).toHaveCount(0)
+  expect(page.url()).not.toContain('node=')
+  await expect(
+    page.getByText('Shift-click a node to focus its neighbourhood. Ctrl-click to queue several.'),
+  ).toBeVisible()
+})
+
+test('two-anchor focus URL round-trips reload and history, chip removal drops one anchor', async ({
+  page,
+}) => {
+  await registerTwoAnchorFixture(page)
+  await page.goto('/#/graph?node=memory_101&node=memory_201')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  const chips = page.getByRole('group', { name: 'Focused neighbourhoods' })
+  await expect(chips.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(2, {
+    timeout: 15_000,
+  })
+  await expect(page.getByRole('button', { name: /Shared neighbour memory/ })).toHaveCount(1)
+  await page.reload()
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await expect(chips.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(2, {
+    timeout: 15_000,
+  })
+  await chips.getByRole('button', { name: /Remove memory #201 from focused set/ }).click()
+  await expect.poll(() => page.url()).not.toContain('node=memory_201')
+  await expect.poll(() => page.url()).toContain('node=memory_101')
+  await page.goBack()
+  await expect.poll(() => page.url()).toContain('node=memory_201')
+  await expect(chips.getByRole('button', { name: /Remove .* from focused set/ })).toHaveCount(2)
+})
+
+test('single canvas click inside a focused view opens detail without refocusing', async ({
+  page,
+}) => {
+  await registerTwoAnchorFixture(page)
+  await page.goto('/#/graph?node=memory_101')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  // Identify the shared neighbour by hover tooltip when it
+  // answers; otherwise click clusters until its detail opens
+  // (each click re-centres on the picked node, so re-measure).
+  let target: { x: number; y: number } | undefined
+  for (const cluster of await memoryNodeClusters(page, 3)) {
+    const label = await clusterLabel(page, cluster)
+    if (label.startsWith('Shared neighbour memory')) target = cluster
+  }
+  if (target) {
+    await page.mouse.click(target.x, target.y)
+  } else {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const [firstCluster] = await memoryNodeClusters(page, 3)
+      if (!firstCluster) break
+      await page.mouse.click(firstCluster.x, firstCluster.y)
+      if (
+        await page
+          .getByRole('heading', { name: 'Shared neighbour memory' })
+          .isVisible()
+          .catch(() => false)
+      ) {
+        break
+      }
+      await page.waitForTimeout(500)
+    }
+  }
+  await expect(page.getByRole('heading', { name: 'Shared neighbour memory' })).toBeVisible({
+    timeout: 15_000,
+  })
+  expect(page.url()).toContain('node=memory_101')
+  expect(page.url()).toContain('browserId=102')
+  expect(page.url()).not.toContain('node=memory_102')
+})
+
+async function registerLayoutFixture(page: Page) {
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      const compact = url.searchParams.get('projection') === 'compact'
+      await route.fulfill(
+        json({
+          nodes: [
+            { id: 'project_7', type: 'project', label: 'Layout project A', data: { id: 7 } },
+            { id: 'project_8', type: 'project', label: 'Layout project B', data: { id: 8 } },
+            ...[101, 102, 103].map((id) => ({
+              id: `memory_${id}`,
+              type: 'memory',
+              label: `Alpha member ${id}`,
+              data: { id, importance: 5, project_id: 7 },
+            })),
+            ...[201, 202, 203].map((id) => ({
+              id: `memory_${id}`,
+              type: 'memory',
+              label: `Bravo member ${id}`,
+              data: { id, importance: 5, project_id: 8 },
+            })),
+          ],
+          edges: [
+            { id: 'e_chain_a1', source: 'memory_101', target: 'memory_102', type: 'memory_link' },
+            { id: 'e_chain_a2', source: 'memory_102', target: 'memory_103', type: 'memory_link' },
+            { id: 'e_chain_b1', source: 'memory_201', target: 'memory_202', type: 'memory_link' },
+            { id: 'e_chain_b2', source: 'memory_202', target: 'memory_203', type: 'memory_link' },
+            { id: 'e_cross_1', source: 'memory_101', target: 'memory_201', type: 'memory_link' },
+            { id: 'e_cross_2', source: 'memory_102', target: 'memory_202', type: 'memory_link' },
+          ],
+          meta: {
+            memory_count: 6,
+            total_memory_count: 6,
+            offset: Number(url.searchParams.get('offset') ?? 0),
+            limit: Number(url.searchParams.get('limit') ?? 100),
+            has_more: false,
+            entity_count: 0,
+            project_count: 2,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 6,
+            ...(compact
+              ? {
+                  projection: 'compact',
+                  sampled: false,
+                  truncated: false,
+                  max_nodes: 100,
+                  nodes_total: 8,
+                  edges_total: 6,
+                }
+              : {}),
+          },
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+}
+
+/** Page-space centroids of the two project-node clusters. */
+async function projectNodeClusters(page: Page): Promise<Array<{ x: number; y: number }>> {
+  const box = await page.locator('canvas').boundingBox()
+  if (!box) throw new Error('Canvas has no box')
+  const result = await page.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+    const context = canvas.getContext('2d')
+    if (!context) return null
+    const { width, height } = canvas
+    const pixels = context.getImageData(0, 0, width, height).data
+    const points: Array<{ x: number; y: number }> = []
+    for (let y = 0; y < height; y += 2) {
+      for (let x = 0; x < width; x += 2) {
+        const index = (y * width + x) * 4
+        const red = pixels[index] ?? 0
+        const green = pixels[index + 1] ?? 0
+        const blue = pixels[index + 2] ?? 0
+        if (
+          (red >= 100 && red <= 150 && green >= 145 && green <= 195 && blue >= 190) ||
+          (red >= 90 && red <= 110 && green >= 126 && green <= 142 && blue >= 165 && blue <= 181)
+        ) {
+          points.push({ x, y })
+        }
+      }
+    }
+    if (points.length < 10) return null
+    const byX = [...points].sort((a, b) => a.x - b.x)
+    let centres = [
+      byX[0] as { x: number; y: number },
+      byX[byX.length - 1] as { x: number; y: number },
+    ]
+    for (let iteration = 0; iteration < 12; iteration += 1) {
+      const sums = centres.map(() => ({ x: 0, y: 0, n: 0 }))
+      for (const point of points) {
+        const d0 = (point.x - (centres[0]?.x ?? 0)) ** 2 + (point.y - (centres[0]?.y ?? 0)) ** 2
+        const d1 = (point.x - (centres[1]?.x ?? 0)) ** 2 + (point.y - (centres[1]?.y ?? 0)) ** 2
+        const bucket = sums[d0 <= d1 ? 0 : 1]
+        if (bucket) {
+          bucket.x += point.x
+          bucket.y += point.y
+          bucket.n += 1
+        }
+      }
+      centres = sums.map((bucket, index) =>
+        bucket.n > 0
+          ? { x: bucket.x / bucket.n, y: bucket.y / bucket.n }
+          : (centres[index] as { x: number; y: number }),
+      )
+    }
+    return { width, height, centres }
+  })
+  if (!result) throw new Error('Expected two project clusters on the canvas')
+  return result.centres
+    .map((centre) => ({
+      x: box.x + (centre.x * box.width) / result.width,
+      y: box.y + (centre.y * box.height) / result.height,
+    }))
+    .sort((a, b) => a.x - b.x)
+}
+
+test('freeze holds a dragged node in place and resume lets it relax', async ({ page }) => {
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      const compact = url.searchParams.get('projection') === 'compact'
+      await route.fulfill(
+        json({
+          nodes: [
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Settled memory',
+              data: { id: 101, importance: 5 },
+            },
+            { id: 'project_7', type: 'project', label: 'Settled project', data: { id: 7 } },
+          ],
+          edges: [
+            {
+              id: 'memory_101_project_7',
+              source: 'memory_101',
+              target: 'project_7',
+              type: 'memory_project',
+            },
+          ],
+          meta: {
+            memory_count: 1,
+            total_memory_count: 1,
+            offset: Number(url.searchParams.get('offset') ?? 0),
+            limit: Number(url.searchParams.get('limit') ?? 100),
+            has_more: false,
+            entity_count: 0,
+            project_count: 1,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 1,
+            ...(compact
+              ? {
+                  projection: 'compact',
+                  sampled: false,
+                  truncated: false,
+                  max_nodes: 100,
+                  nodes_total: 2,
+                  edges_total: 1,
+                }
+              : {}),
+          },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/memories/101') {
+      await route.fulfill(
+        json({
+          id: 101,
+          title: 'Settled memory',
+          content: 'Synthetic.',
+          context: '',
+          keywords: [],
+          tags: [],
+          importance: 5,
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+          project_ids: [7],
+          linked_memory_ids: [],
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.setViewportSize({ width: 2100, height: 1000 })
+  await page.goto('/#/graph')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  const box = await page.locator('canvas').boundingBox()
+  if (!box) throw new Error('Canvas has no box')
+  const toPage = (node: CopperCentroid) => ({
+    x: box.x + (node.x * box.width) / node.width,
+    y: box.y + (node.y * box.height) / node.height,
+  })
+  const before = toPage(await findStableMemoryCentroid(page))
+  const freeze = page.getByRole('button', { name: /Freeze layout|Resume layout/ })
+  await freeze.click()
+  await expect(freeze).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-layout-frozen="true"]')).toHaveCount(1)
+  // Drag the only memory node away from its settled spot.
+  await page.mouse.move(before.x, before.y)
+  await page.mouse.down()
+  await page.mouse.move(before.x + 90, before.y + 30, { steps: 8 })
+  await page.mouse.up()
+  await page.waitForTimeout(2000)
+  const held = toPage(await findStableMemoryCentroid(page))
+  const heldDistance = Math.hypot(held.x - before.x, held.y - before.y)
+  expect(heldDistance).toBeGreaterThan(50)
+  // Resume: pins clear and the node relaxes away from the held spot.
+  await freeze.click()
+  await expect(freeze).toHaveAttribute('aria-pressed', 'false')
+  await page.waitForTimeout(3000)
+  const relaxed = toPage(await findStableMemoryCentroid(page))
+  expect(Math.hypot(relaxed.x - held.x, relaxed.y - held.y)).toBeGreaterThan(30)
+})
+
+test('spread separates project clusters, cross-links remain, and freeze locks it', async ({
+  page,
+}) => {
+  await registerLayoutFixture(page)
+  await page.setViewportSize({ width: 2100, height: 1000 })
+  await page.goto('/#/graph')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  // Members are grouped only by project_id (no member-to-hub
+  // edges). Tangled, they diffuse between the hubs; spread pulls
+  // each project tight around its hub. Fit-to-view normalises
+  // absolute distances, so the discriminator is the fraction of
+  // member pixels sitting within 30% of the hub separation of
+  // their nearest hub.
+  const hubConcentration = () =>
+    page.locator('canvas').evaluate((canvas: HTMLCanvasElement) => {
+      const context = canvas.getContext('2d')
+      if (!context) return null
+      const { width, height } = canvas
+      const pixels = context.getImageData(0, 0, width, height).data
+      const classify = (index: number) => {
+        const red = pixels[index] ?? 0
+        const green = pixels[index + 1] ?? 0
+        const blue = pixels[index + 2] ?? 0
+        const project =
+          (red >= 100 && red <= 150 && green >= 145 && green <= 195 && blue >= 190) ||
+          (red >= 90 && red <= 110 && green >= 126 && green <= 142 && blue >= 165 && blue <= 181)
+        const memory =
+          (Math.abs(red - 94) < 3 && Math.abs(green - 234) < 3 && Math.abs(blue - 212) < 3) ||
+          (Math.abs(red - 56) < 3 && Math.abs(green - 140) < 3 && Math.abs(blue - 127) < 3)
+        return project ? 'project' : memory ? 'memory' : null
+      }
+      const hubs: Array<{ x: number; y: number }> = []
+      const members: Array<{ x: number; y: number }> = []
+      for (let y = 0; y < height; y += 2) {
+        for (let x = 0; x < width; x += 2) {
+          const kind = classify((y * width + x) * 4)
+          if (kind === 'project') hubs.push({ x, y })
+          else if (kind === 'memory') members.push({ x, y })
+        }
+      }
+      if (hubs.length < 10 || members.length < 10) return null
+      const byX = [...hubs].sort((a, b) => a.x - b.x)
+      let centres = [
+        byX[0] as { x: number; y: number },
+        byX[byX.length - 1] as { x: number; y: number },
+      ]
+      for (let iteration = 0; iteration < 12; iteration += 1) {
+        const sums = centres.map(() => ({ x: 0, y: 0, n: 0 }))
+        for (const point of hubs) {
+          const d0 = (point.x - (centres[0]?.x ?? 0)) ** 2 + (point.y - (centres[0]?.y ?? 0)) ** 2
+          const d1 = (point.x - (centres[1]?.x ?? 0)) ** 2 + (point.y - (centres[1]?.y ?? 0)) ** 2
+          const bucket = sums[d0 <= d1 ? 0 : 1]
+          if (bucket) {
+            bucket.x += point.x
+            bucket.y += point.y
+            bucket.n += 1
+          }
+        }
+        centres = sums.map((bucket, index) =>
+          bucket.n > 0
+            ? { x: bucket.x / bucket.n, y: bucket.y / bucket.n }
+            : (centres[index] as { x: number; y: number }),
+        )
+      }
+      const [ha, hb] = centres as [{ x: number; y: number }, { x: number; y: number }]
+      const hubDistance = Math.hypot(ha.x - hb.x, ha.y - hb.y)
+      const near = members.filter(
+        (point) =>
+          Math.min(
+            Math.hypot(point.x - ha.x, point.y - ha.y),
+            Math.hypot(point.x - hb.x, point.y - hb.y),
+          ) <=
+          hubDistance * 0.3,
+      ).length
+      return { hubDistance, nearFraction: near / members.length }
+    })
+  const tangledStats = await hubConcentration()
+  if (!tangledStats) throw new Error('Expected hub and member pixels before spread')
+  const spread = page.getByRole('button', { name: 'Spread by project' })
+  await spread.click()
+  await expect(spread).toHaveAttribute('aria-pressed', 'true')
+  await awaitEngineStopped(page)
+  const spreadStats = await hubConcentration()
+  if (!spreadStats) throw new Error('Expected hub and member pixels after spread')
+  expect(spreadStats.hubDistance).toBeGreaterThan(350)
+  expect(spreadStats.nearFraction).toBeGreaterThan(tangledStats.nearFraction + 0.2)
+  expect(spreadStats.nearFraction).toBeGreaterThan(0.6)
+  // Cross-project links remain drawn between the lobes.
+  await expect(page.getByText(/6 edges/)).toBeVisible()
+  // Freeze locks the separated arrangement in place.
+  await page.getByRole('button', { name: /Freeze layout|Resume layout/ }).click()
+  await page.waitForTimeout(1500)
+  const [a2, b2] = await projectNodeClusters(page)
+  if (!a2 || !b2) throw new Error('Expected two project clusters while frozen')
+  expect(Math.hypot(a2.x - b2.x, a2.y - b2.y)).toBeGreaterThan(300)
+})
+
+test('new data arriving while frozen does not disturb frozen nodes', async ({ page }) => {
+  await page.route('**/.well-known', (route) =>
+    route.fulfill(
+      json({
+        schema_version: 1,
+        capabilities: { planning: true, skills: true, files: true, activity_stream: true },
+      }),
+    ),
+  )
+  await page.route('**/health', (route) =>
+    route.fulfill(json({ status: 'healthy', service: 'Forgetful' })),
+  )
+  await page.route('**/api/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    if (url.pathname === '/api/v1/auth/info') {
+      await route.fulfill(json({ authEnabled: false, authMode: 'disabled' }))
+      return
+    }
+    if (url.pathname === '/api/v1/activity/stream') {
+      await new Promise((resolve) => setTimeout(resolve, 5000))
+      const payload = {
+        seq: 31,
+        entity_type: 'memory',
+        entity_id: 999,
+        action: 'created',
+        snapshot: { id: 999, title: 'Late arrival memory', importance: 5 },
+        actor: 'stream',
+        created_at: '2026-01-04T00:00:00Z',
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body: `event: activity\ndata: ${JSON.stringify(payload)}\n\n`,
+      })
+      return
+    }
+    if (url.pathname === '/api/v1/graph') {
+      const compact = url.searchParams.get('projection') === 'compact'
+      await route.fulfill(
+        json({
+          nodes: [
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Settled memory',
+              data: { id: 101, importance: 5 },
+            },
+            { id: 'project_7', type: 'project', label: 'Settled project', data: { id: 7 } },
+          ],
+          edges: [
+            {
+              id: 'memory_101_project_7',
+              source: 'memory_101',
+              target: 'project_7',
+              type: 'memory_project',
+            },
+          ],
+          meta: {
+            memory_count: 1,
+            total_memory_count: 1,
+            offset: Number(url.searchParams.get('offset') ?? 0),
+            limit: Number(url.searchParams.get('limit') ?? 100),
+            has_more: false,
+            entity_count: 0,
+            project_count: 1,
+            document_count: 0,
+            code_artifact_count: 0,
+            file_count: 0,
+            skill_count: 0,
+            plan_count: 0,
+            task_count: 0,
+            edge_count: 1,
+            ...(compact
+              ? {
+                  projection: 'compact',
+                  sampled: false,
+                  truncated: false,
+                  max_nodes: 100,
+                  nodes_total: 2,
+                  edges_total: 1,
+                }
+              : {}),
+          },
+        }),
+      )
+      return
+    }
+    if (url.pathname === '/api/v1/graph/subgraph') {
+      await route.fulfill(
+        json({
+          nodes: [
+            {
+              id: 'memory_999',
+              type: 'memory',
+              label: 'Late arrival memory',
+              depth: 0,
+              data: { id: 999, importance: 5 },
+            },
+            {
+              id: 'memory_101',
+              type: 'memory',
+              label: 'Settled memory',
+              depth: 1,
+              data: { id: 101, importance: 5 },
+            },
+          ],
+          edges: [
+            {
+              id: 'memory_999_memory_101',
+              source: 'memory_999',
+              target: 'memory_101',
+              type: 'memory_link',
+            },
+          ],
+          meta: {
+            center_node_id: 'memory_999',
+            depth: 1,
+            node_types: ['memory'],
+            max_nodes: 25,
+            edge_count: 1,
+            truncated: false,
+          },
+        }),
+      )
+      return
+    }
+    const memoryMatch = /^\/api\/v1\/memories\/(\d+)$/.exec(url.pathname)
+    if (memoryMatch) {
+      const id = Number(memoryMatch[1])
+      await route.fulfill(
+        json({
+          id,
+          title: id === 999 ? 'Late arrival memory' : 'Settled memory',
+          content: 'Synthetic.',
+          context: '',
+          keywords: [],
+          tags: [],
+          importance: 5,
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+          project_ids: [],
+          linked_memory_ids: [],
+        }),
+      )
+      return
+    }
+    await route.fulfill(json({ error: 'unexpected test request' }, 500))
+  })
+
+  await page.setViewportSize({ width: 2100, height: 1000 })
+  await page.goto('/#/graph')
+  await expect(page.locator('canvas')).toBeVisible({ timeout: 15_000 })
+  await awaitEngineStopped(page)
+  const box = await page.locator('canvas').boundingBox()
+  if (!box) throw new Error('Canvas has no box')
+  const toPage = (node: CopperCentroid) => ({
+    x: box.x + (node.x * box.width) / node.width,
+    y: box.y + (node.y * box.height) / node.height,
+  })
+  const before = toPage(await findStableMemoryCentroid(page))
+  const freeze = page.getByRole('button', { name: /Freeze layout|Resume layout/ })
+  await freeze.click()
+  await expect(freeze).toHaveAttribute('aria-pressed', 'true')
+  // The delayed created frame lands while frozen: the new node
+  // joins the view, the frozen node does not move, freeze holds.
+  await expect(page.getByRole('button', { name: /Late arrival memory/ })).toBeVisible({
+    timeout: 20_000,
+  })
+  await expect(freeze).toHaveAttribute('aria-pressed', 'true')
+  const clusters = await memoryNodeClusters(page, 2)
+  const nearest = clusters.reduce((best, cluster) =>
+    Math.hypot(cluster.x - before.x, cluster.y - before.y) <
+    Math.hypot(best.x - before.x, best.y - before.y)
+      ? cluster
+      : best,
+  )
+  expect(Math.hypot(nearest.x - before.x, nearest.y - before.y)).toBeLessThan(14)
+})
+
 for (const loadMode of ['compact', 'sequential', 'parallel'] as const) {
   test(`activity access highlight rings the accessed node briefly in ${loadMode} load`, async ({
     page,

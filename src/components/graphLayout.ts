@@ -93,16 +93,104 @@ export function projectRingForce(strength = PROJECT_RING_STRENGTH) {
 }
 
 /**
+ * Per-project lobe anchors for Spread-by-project: one point per
+ * project key on a deterministic ring (sorted keys, so the
+ * arrangement is stable tick to tick), radius growing with the
+ * corpus so lobes stay distinct at any scale.
+ */
+export function spreadAnchorsForProjects(
+  projectIds: readonly string[],
+  nodeCount: number,
+): Map<string, { x: number; y: number }> {
+  const ids = [...new Set(projectIds)].sort()
+  const radius = Math.max(320, Math.sqrt(Math.max(1, nodeCount)) * 34)
+  const anchors = new Map<string, { x: number; y: number }>()
+  ids.forEach((id, index) => {
+    const angle = (index / ids.length) * Math.PI * 2 - Math.PI / 2
+    anchors.set(id, { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius })
+  })
+  return anchors
+}
+
+/** Deterministic in-lobe offset for the nth node of a project (golden-angle spiral). */
+export function spreadOffsetForIndex(index: number): { x: number; y: number } {
+  const angle = index * 2.399963
+  const radius = Math.min(26 * Math.sqrt(index + 1), 200)
+  return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius }
+}
+
+export const PROJECT_SPREAD_STRENGTH = 0.35
+
+/**
+ * Spread force (worker-side twin of the live canvas force): every
+ * node is pulled toward its project's anchor plus a deterministic
+ * in-lobe offset, the hub itself strongest. Nodes with no project
+ * drift weakly to the origin. Cross-project links stay ordinary
+ * link forces, so they draw as the bridges between lobes.
+ */
+export function projectSpreadForce(strength = PROJECT_SPREAD_STRENGTH) {
+  let simNodes: SimNode[] = []
+  const force = (alpha: number) => {
+    const anchors = spreadAnchorsForProjects(
+      simNodes.flatMap((node) => (node.projectId ? [node.projectId] : [])),
+      simNodes.length,
+    )
+    const counters = new Map<string, number>()
+    for (const node of simNodes) {
+      if (typeof node.x !== 'number' || typeof node.y !== 'number') continue
+      const key = node.projectId
+      const anchor = key ? anchors.get(key) : undefined
+      const index = key ? (counters.get(key) ?? 0) : 0
+      if (key) counters.set(key, index + 1)
+      const isHub = key !== undefined && node.id === key
+      const offset = isHub ? { x: 0, y: 0 } : spreadOffsetForIndex(index)
+      const tx = anchor ? anchor.x + offset.x : 0
+      const ty = anchor ? anchor.y + offset.y : 0
+      const s = isHub ? strength * 1.8 : anchor ? strength : strength * 0.3
+      node.vx = Number(node.vx ?? 0) + (tx - node.x) * s * alpha
+      node.vy = Number(node.vy ?? 0) + (ty - node.y) * s * alpha
+    }
+  }
+  force.initialize = (nodes: SimNode[]) => {
+    simNodes = nodes
+  }
+  return force
+}
+
+/** How a refinement pass may move nodes, given the layout mode. */
+export type RefinePlacement = 'glide' | 'direct' | 'arrivals-pinned'
+
+/**
+ * Placement decision for refined arrivals: while frozen, only the
+ * arriving nodes move (landed pinned at their computed spots) and
+ * settled nodes never move; otherwise arrivals glide during loads
+ * and the settle window, and land directly for live appends.
+ */
+export function refinePlacementMode(ctx: {
+  loading: boolean
+  settlePending: boolean
+  frozen: boolean
+  hasActiveGlide: boolean
+}): RefinePlacement {
+  if (ctx.frozen) return 'arrivals-pinned'
+  if (ctx.loading || ctx.settlePending || ctx.hasActiveGlide) return 'glide'
+  return 'direct'
+}
+
+/**
  * Force layout computed outside the render loop: existing nodes
  * arrive pinned at their current coordinates and stay there;
  * only newly arrived nodes move, settling beside the neighbours
  * they link to. Runs identically in the layout worker and, where
  * Worker is unavailable (jsdom), synchronously on this thread.
+ * With `spread`, the per-project spread force joins the usual
+ * forces so each project settles into its own lobe.
  */
 export function computeLayoutPositions(
   nodes: readonly LayoutNodeInput[],
   links: readonly LayoutLinkInput[],
   ticks = 140,
+  options?: { spread?: boolean },
 ): Map<string, { x: number; y: number }> {
   const simNodes: SimNode[] = nodes.map((node) => ({
     id: node.id,
@@ -136,6 +224,7 @@ export function computeLayoutPositions(
     .force('collide', forceCollide<SimNode>().radius(13))
     .force('projectGravity', projectGravityForce())
     .force('projectRing', projectRingForce())
+  if (options?.spread) sim.force('projectSpread', projectSpreadForce())
   for (let i = 0; i < ticks; i += 1) sim.tick()
   const positions = new Map<string, { x: number; y: number }>()
   for (const node of simNodes) {

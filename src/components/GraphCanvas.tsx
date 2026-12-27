@@ -1,5 +1,5 @@
 import type { ReactHTMLElement } from 'react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ForceGraphMethods } from 'react-force-graph-2d'
 import ForceGraph2D from 'react-force-graph-2d'
 import type { GraphNodeRecord, SubgraphEdge } from '../api/types'
@@ -14,6 +14,10 @@ import {
   type LayoutNodeInput,
   PROJECT_GRAVITY_STRENGTH,
   PROJECT_RING_STRENGTH,
+  PROJECT_SPREAD_STRENGTH,
+  refinePlacementMode,
+  spreadAnchorsForProjects,
+  spreadOffsetForIndex,
 } from './graphLayout'
 import {
   createGraphStore,
@@ -73,6 +77,10 @@ interface GraphCanvasProps {
    * rings or other annotations under it.
    */
   hideAnnotations?: boolean
+  /** Frozen layout: every node pinned at its current spot, simulation held. */
+  layoutFrozen?: boolean
+  /** Spread-by-project lobes active (live force, or applied placement while frozen). */
+  spreadActive?: boolean
 }
 
 const HIGHLIGHT = '#f6d7d6'
@@ -128,10 +136,11 @@ function computePositionsInWorker(
   nodesIn: LayoutNodeInput[],
   linksIn: LayoutLinkInput[],
   ticks?: number,
+  spread?: boolean,
 ): Promise<Map<string, { x: number; y: number }>> {
   const worker = getLayoutWorker()
   if (worker === null) {
-    return Promise.resolve(computeLayoutPositions(nodesIn, linksIn, ticks))
+    return Promise.resolve(computeLayoutPositions(nodesIn, linksIn, ticks, { spread }))
   }
   return new Promise((resolve) => {
     const finish = (positions?: Map<string, { x: number; y: number }>) => {
@@ -147,7 +156,7 @@ function computePositionsInWorker(
     const timer = window.setTimeout(() => finish(), 3000)
     worker.addEventListener('message', onMessage)
     worker.addEventListener('error', onError)
-    worker.postMessage({ nodes: nodesIn, links: linksIn, ticks })
+    worker.postMessage({ nodes: nodesIn, links: linksIn, ticks, spread })
   })
 }
 
@@ -163,6 +172,8 @@ export default function GraphCanvas({
   depth,
   accessHighlightId = null,
   hideAnnotations = false,
+  layoutFrozen = false,
+  spreadActive = false,
 }: GraphCanvasProps) {
   const dark = theme !== 'light'
   const highlight = dark ? HIGHLIGHT : '#9d2c3d'
@@ -222,6 +233,12 @@ export default function GraphCanvas({
   const lastWidenTargetRef = useRef<{ k: number; cx: number; cy: number } | null>(null)
   const loadingRef = useRef(loading)
   loadingRef.current = loading
+  const frozenRef = useRef(layoutFrozen)
+  frozenRef.current = layoutFrozen
+  const spreadActiveRef = useRef(spreadActive)
+  spreadActiveRef.current = spreadActive
+  const prevFrozenRef = useRef(false)
+  const prevSpreadRef = useRef(false)
   const loadingFitDoneRef = useRef(false)
   const zoomRef = useRef(1)
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -373,11 +390,30 @@ export default function GraphCanvas({
             return source !== null && target !== null ? [{ source, target }] : []
           })
           const computed = await computePositionsInWorker(layoutNodes, layoutLinks, 80)
-          if (
-            loadingRef.current ||
-            loadSettleFitPendingRef.current ||
-            glideTargetsRef.current.size > 0
-          ) {
+          const placement = refinePlacementMode({
+            loading: loadingRef.current,
+            settlePending: loadSettleFitPendingRef.current,
+            frozen: frozenRef.current,
+            hasActiveGlide: glideTargetsRef.current.size > 0,
+          })
+          if (placement === 'arrivals-pinned') {
+            // Frozen: arrivals land at their computed spots and pin
+            // there; settled nodes were pinned inputs to the worker
+            // and are never written here, so nothing disturbs them.
+            let changed = false
+            for (const id of queued) {
+              const stored = store.nodeById.get(id)
+              const pos = computed.get(id)
+              if (stored && pos && !draggedIdsRef.current.has(id)) {
+                stored.x = pos.x
+                stored.y = pos.y
+                stored.fx = pos.x
+                stored.fy = pos.y
+                changed = true
+              }
+            }
+            if (changed) setDataVersion((value) => value + 1)
+          } else if (placement === 'glide') {
             // During load (and the settle window after the last
             // request, until the settled fit lands and the queued
             // refinements drain) arrivals glide to their refined
@@ -414,6 +450,42 @@ export default function GraphCanvas({
       }
     })()
   }
+  // Spread-by-project while frozen: compute the lobed arrangement
+  // off-thread (everyone free to move to their lobe), then place
+  // and pin every node there in one commit. Live spread is the
+  // projectSpread force below; this is its frozen twin.
+  const applySpreadPositions = useCallback(async (): Promise<void> => {
+    const store = storeRef.current
+    if (store.nodes.length === 0) return
+    const layoutNodes: LayoutNodeInput[] = store.nodes.map((node) => {
+      const id = String(node.id)
+      return {
+        id,
+        x: typeof node.x === 'number' ? node.x : undefined,
+        y: typeof node.y === 'number' ? node.y : undefined,
+        projectId: projectOfRef.current.get(id),
+        pinned: draggedIdsRef.current.has(id),
+      }
+    })
+    const layoutLinks: LayoutLinkInput[] = store.links.flatMap((link) => {
+      const source = endpointId(link.source)
+      const target = endpointId(link.target)
+      return source !== null && target !== null ? [{ source, target }] : []
+    })
+    const computed = await computePositionsInWorker(layoutNodes, layoutLinks, 160, true)
+    let changed = false
+    for (const node of store.nodes) {
+      const pos = computed.get(String(node.id))
+      if (pos && !draggedIdsRef.current.has(String(node.id))) {
+        node.x = pos.x
+        node.y = pos.y
+        node.fx = pos.x
+        node.fy = pos.y
+        changed = true
+      }
+    }
+    if (changed) setDataVersion((value) => value + 1)
+  }, [])
   // Incremental fit: when the placed bounds spill outside the
   // view, glide the camera (zoom out only, centre easing toward
   // the bounds centre over a long transition) so growth reads as
@@ -594,7 +666,12 @@ export default function GraphCanvas({
       // one engine-stop fit frames it. No snapshot restore (that
       // instant jump fought the widen/settle tweens), no widen
       // restart, no per-commit reheat.
-      if (!settleReheatedRef.current && dataVersion > 0 && storeRef.current.nodes.length > 0) {
+      if (
+        !settleReheatedRef.current &&
+        !frozenRef.current &&
+        dataVersion > 0 &&
+        storeRef.current.nodes.length > 0
+      ) {
         settleReheatedRef.current = true
         graph.d3ReheatSimulation()
       }
@@ -625,7 +702,7 @@ export default function GraphCanvas({
     // Live simulation: each appended batch reheats once so arrivals
     // drift in under the same forces that settle a drag (and the
     // loading->loaded transition reheats once for the settle).
-    if (dataVersion > 0 && storeRef.current.nodes.length > 0) {
+    if (!frozenRef.current && dataVersion > 0 && storeRef.current.nodes.length > 0) {
       graph.d3ReheatSimulation()
     }
   }, [dataVersion, loading, centerId])
@@ -699,7 +776,93 @@ export default function GraphCanvas({
         },
       ),
     )
+    // Spread-by-project: while active, every node is pulled toward
+    // its project's lobe anchor (plus a deterministic in-lobe
+    // offset); hubs pull strongest. Inactive, this force is a no-op
+    // and the default ring/gravity arrangement holds.
+    graph.d3Force(
+      'projectSpread',
+      Object.assign(
+        (alpha: number) => {
+          if (!spreadActiveRef.current) return
+          const projectOf = projectOfRef.current
+          const anchors = spreadAnchorsForProjects(
+            [...projectOf.values()],
+            storeRef.current.nodes.length,
+          )
+          const counters = new Map<string, number>()
+          for (const node of storeRef.current.nodes) {
+            if (typeof node.x !== 'number' || typeof node.y !== 'number') continue
+            const key = projectOf.get(String(node.id))
+            const anchor = key ? anchors.get(key) : undefined
+            const index = key ? (counters.get(key) ?? 0) : 0
+            if (key) counters.set(key, index + 1)
+            const isHub = key !== undefined && node.type === 'project' && key === String(node.id)
+            const offset = isHub ? { x: 0, y: 0 } : spreadOffsetForIndex(index)
+            const tx = anchor ? anchor.x + offset.x : 0
+            const ty = anchor ? anchor.y + offset.y : 0
+            const strength = isHub
+              ? PROJECT_SPREAD_STRENGTH * 1.8
+              : anchor
+                ? PROJECT_SPREAD_STRENGTH
+                : PROJECT_SPREAD_STRENGTH * 0.3
+            node.vx = (node.vx ?? 0) + (tx - node.x) * strength * alpha
+            node.vy = (node.vy ?? 0) + (ty - node.y) * strength * alpha
+          }
+        },
+        { initialize: () => undefined },
+      ),
+    )
   }, [size.width, size.height])
+
+  // Freeze: pin every placed node at its current spot and stop the
+  // simulation's alpha, so nothing drifts or springs back; edges
+  // keep following because the link force still reads positions
+  // each tick and pinned nodes simply hold theirs. Dragging while
+  // frozen re-pins the dragged node at its release spot (see
+  // onNodeDragEnd). Resume clears every pin and reheats once so
+  // the graph relaxes from wherever it is. While frozen, spread
+  // applies its lobed arrangement as a placement (and pins it);
+  // while live, spread is the projectSpread force above.
+  useEffect(() => {
+    const graph = graphRef.current
+    if (layoutFrozen) {
+      prevFrozenRef.current = true
+      for (const node of storeRef.current.nodes) {
+        if (typeof node.x === 'number' && typeof node.y === 'number') {
+          node.fx = node.x
+          node.fy = node.y
+        }
+      }
+      const sim = (
+        graph as unknown as
+          | { d3Simulation?: () => { alpha?: (value: number) => unknown } }
+          | undefined
+      )?.d3Simulation?.()
+      sim?.alpha?.(0)
+      if (spreadActiveRef.current) void applySpreadPositions()
+      return
+    }
+    if (!prevFrozenRef.current) return
+    prevFrozenRef.current = false
+    for (const node of storeRef.current.nodes) {
+      node.fx = undefined
+      node.fy = undefined
+    }
+    if (graph && storeRef.current.nodes.length > 0) graph.d3ReheatSimulation()
+  }, [layoutFrozen, applySpreadPositions])
+
+  useEffect(() => {
+    const was = prevSpreadRef.current
+    prevSpreadRef.current = spreadActive
+    if (spreadActive === was) return
+    if (frozenRef.current) {
+      if (spreadActive) void applySpreadPositions()
+      return
+    }
+    const graph = graphRef.current
+    if (graph && storeRef.current.nodes.length > 0) graph.d3ReheatSimulation()
+  }, [spreadActive, applySpreadPositions])
 
   // Pan-on-select: a newly selected node is centred smoothly (zoom
   // A view-mode change is a new framing context: frame once on each
@@ -950,6 +1113,8 @@ export default function GraphCanvas({
           ? accessHighlightId
           : undefined
       }
+      data-layout-frozen={layoutFrozen || undefined}
+      data-layout-spread={spreadActive || undefined}
       onPointerLeave={() => setHoveredId(null)}
       onPointerDown={() => {
         // Locked while loading: the attempt changes nothing (no
@@ -1036,6 +1201,12 @@ export default function GraphCanvas({
           onNodeDragEnd={(node) => {
             draggedIdsRef.current.add(String(node.id))
             lastDragEndAtRef.current = Date.now()
+            // Frozen drop: pin at the release spot so there is no
+            // spring-back when the library clears its drag pin.
+            if (frozenRef.current && typeof node.x === 'number' && typeof node.y === 'number') {
+              node.fx = node.x
+              node.fy = node.y
+            }
           }}
           onNodeClick={(node) => {
             if (typeof node.id === 'string') onSelect(node.id)
