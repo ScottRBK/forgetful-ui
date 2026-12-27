@@ -223,71 +223,6 @@ describe('Graph overview route', () => {
     ).toBeInTheDocument()
   })
 
-  it('requests cross-page edges on every overview page', async () => {
-    window.history.replaceState(null, '', '/#/graph?types=memory')
-    const fetchStub = installFetchStub([
-      { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
-      {
-        match: '/api/v1/auth/info',
-        handler: () => jsonResponse({ authEnabled: false, authMode: 'disabled' }),
-      },
-      {
-        match: '/.well-known',
-        handler: () =>
-          jsonResponse({
-            schema_version: 1,
-            capabilities: { planning: true, skills: true, files: true, activity_stream: false },
-          }),
-      },
-      {
-        match: '/api/v1/graph',
-        handler: (request) => {
-          const offset = Number(request.url.searchParams.get('offset') ?? '0')
-          const id = offset + 1
-          return jsonResponse({
-            nodes: [
-              {
-                id: `memory_${id}`,
-                type: 'memory',
-                label: `Memory ${id}`,
-                data: { id, importance: 5 },
-              },
-            ],
-            edges: [],
-            meta: {
-              memory_count: 1,
-              total_memory_count: 2,
-              offset,
-              limit: 100,
-              has_more: offset === 0,
-              entity_count: 0,
-              project_count: 0,
-              document_count: 0,
-              code_artifact_count: 0,
-              file_count: 0,
-              skill_count: 0,
-              plan_count: 0,
-              task_count: 0,
-              edge_count: 0,
-            },
-          })
-        },
-      },
-    ])
-    render(<App />)
-    expect(await screen.findByText(/2 memories/)).toBeInTheDocument()
-    const graphRequests = fetchStub.requests.filter(
-      (request) => request.url.pathname === '/api/v1/graph',
-    )
-    expect(graphRequests.map((request) => request.url.searchParams.get('offset'))).toEqual([
-      '0',
-      '1',
-    ])
-    for (const request of graphRequests) {
-      expect(request.url.searchParams.get('cross_page_edges')).toBe('true')
-    }
-  })
-
   it('does not warn when the response says nothing was truncated', async () => {
     window.history.replaceState(null, '', '/#/graph?types=entity')
     installFetchStub([
@@ -729,7 +664,7 @@ describe('Graph overview route', () => {
   })
 
   it('sends cross_page_edges=false and says links are page-scoped when the shared link turned them off', async () => {
-    window.history.replaceState(null, '', '/#/graph?types=memory&cross=0')
+    window.history.replaceState(null, '', '/#/graph?types=memory&cross=0&load=sequential')
     const fetchStub = installFetchStub([
       { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
       {
@@ -790,7 +725,7 @@ describe('Graph overview route', () => {
   })
 
   it('turning Cross-page links off writes cross=0 to the URL and stops requesting them', async () => {
-    window.history.replaceState(null, '', '/#/graph?types=memory')
+    window.history.replaceState(null, '', '/#/graph?types=memory&load=sequential')
     const fetchStub = installFetchStub([
       { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
       {

@@ -35,12 +35,20 @@ interface GraphCanvasProps {
   /** Edges skipped because an endpoint is outside the current node set. */
   onSkippedEdges?: (count: number) => void
   /**
-   * Initial load in progress: interactions lock, arrivals are
-   * worker-refined and gently settled per batch, and the camera
-   * widens incrementally (never zooming back in) as bounds grow.
-   * Snapshot-restore resumes after the load lands.
+   * Initial load in progress: camera input is locked until the load
+   * completes, arrivals are worker-refined and gently settled per
+   * batch, and the camera widens only when placed bounds spill past
+   * the current view. One settled fit at load completion frames the
+   * whole corpus the same way in every load mode.
    */
   loading?: boolean
+  depth?: number
+  /**
+   * Node id briefly highlighted because the activity stream reported
+   * it accessed, or null. Purely visual: it never moves the camera,
+   * and hover/selection highlights still win where they overlap.
+   */
+  accessHighlightId?: string | null
 }
 
 const HIGHLIGHT = '#f6d7d6'
@@ -128,6 +136,8 @@ export default function GraphCanvas({
   onSkippedEdges,
   theme = 'dark',
   loading = false,
+  depth,
+  accessHighlightId = null,
 }: GraphCanvasProps) {
   const dark = theme !== 'light'
   const highlight = dark ? HIGHLIGHT : '#9d2c3d'
@@ -140,6 +150,8 @@ export default function GraphCanvas({
   const ringHighlighted = dark ? '#9ce7dc' : '#0a5c55'
   const ringOuterHighlighted = dark ? 'rgba(156, 231, 220, 0.65)' : 'rgba(10, 92, 85, 0.5)'
   const ringOuterCenter = dark ? 'rgba(94, 234, 212, 0.45)' : 'rgba(22, 35, 46, 0.4)'
+  const accessRing = dark ? '#fbbf24' : '#b45309'
+  const accessLink = dark ? 'rgba(251, 191, 36, 0.95)' : 'rgba(180, 83, 9, 0.95)'
   const containerRef = useRef<HTMLDivElement | null>(null)
   const graphRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined)
   const autoFitPending = useRef(true)
@@ -162,6 +174,11 @@ export default function GraphCanvas({
   const loadingRef = useRef(loading)
   loadingRef.current = loading
   const loadingFitDoneRef = useRef(false)
+  // Armed by depth/load-settle logic in the loader layer; declared
+  // here with the other camera refs (see GraphCanvas settle window).
+  const depthRefitPendingRef = useRef(false)
+  const loadSettleFitPendingRef = useRef(false)
+  const settleReheatedRef = useRef(false)
   const zoomRef = useRef(1)
   const [size, setSize] = useState({ width: 0, height: 0 })
   // react-force-graph needs a real 2D context; where none exists
@@ -653,6 +670,16 @@ export default function GraphCanvas({
     return endpointId(link.source) === activeId || endpointId(link.target) === activeId
   }
 
+  // The activity-access highlight is secondary to hover/selection:
+  // it rings the accessed node and warms its edges, but wherever
+  // the hover/selection highlight already applies, that colour wins.
+  function linkIsAccess(link: GraphLink): boolean {
+    if (accessHighlightId === null || linkIsActive(link)) return false
+    return (
+      endpointId(link.source) === accessHighlightId || endpointId(link.target) === accessHighlightId
+    )
+  }
+
   const drawNode = useMemo(
     () =>
       (node: GraphNode, context: CanvasRenderingContext2D, globalScale: number): void => {
@@ -663,27 +690,46 @@ export default function GraphCanvas({
         const hovered = node.id === hoveredId
         const isCenter = node.id === centerId
         const highlighted = highlightedNodeIds.has(node.id)
+        const accessHighlighted = node.id === accessHighlightId && !selected && !hovered
         const showProjectLabel = node.type === 'project'
         const showMemoryLabel =
           node.type === 'memory' && (selected || hovered || globalScale >= 1.15)
-        const showLabel = showProjectLabel || showMemoryLabel || selected || hovered
+        const showLabel =
+          showProjectLabel || showMemoryLabel || selected || hovered || accessHighlighted
 
         context.beginPath()
         context.arc(x, y, radius, 0, Math.PI * 2)
         context.fillStyle = nodeColorFor(node.type, dark)
         context.fill()
-        context.lineWidth = selected || hovered ? 2.4 : highlighted ? 1.8 : isCenter ? 1.7 : 1
+        context.lineWidth =
+          selected || hovered
+            ? 2.4
+            : accessHighlighted
+              ? 2.2
+              : highlighted
+                ? 1.8
+                : isCenter
+                  ? 1.7
+                  : 1
         context.strokeStyle =
           selected || hovered
             ? highlight
-            : highlighted
-              ? ringHighlighted
-              : isCenter
-                ? ringCenter
-                : ringDefault
+            : accessHighlighted
+              ? accessRing
+              : highlighted
+                ? ringHighlighted
+                : isCenter
+                  ? ringCenter
+                  : ringDefault
         context.stroke()
 
-        if (isCenter || highlighted) {
+        if (accessHighlighted) {
+          context.beginPath()
+          context.arc(x, y, radius + 3.5, 0, Math.PI * 2)
+          context.strokeStyle = accessRing
+          context.lineWidth = 1.4
+          context.stroke()
+        } else if (isCenter || highlighted) {
           context.beginPath()
           context.arc(x, y, radius + 3.5, 0, Math.PI * 2)
           context.strokeStyle = highlighted ? ringOuterHighlighted : ringOuterCenter
@@ -696,7 +742,8 @@ export default function GraphCanvas({
           context.font = `${fontSize}px ui-sans-serif, system-ui, sans-serif`
           context.textAlign = 'center'
           context.textBaseline = 'top'
-          context.fillStyle = selected || hovered ? labelBright : labelColor
+          context.fillStyle =
+            selected || hovered ? labelBright : accessHighlighted ? accessRing : labelColor
           const limit = selected || hovered ? 34 : 24
           context.fillText(shorten(node.label, limit), x, y + radius + 3 / globalScale)
         }
@@ -715,6 +762,8 @@ export default function GraphCanvas({
       ringHighlighted,
       ringOuterCenter,
       ringOuterHighlighted,
+      accessHighlightId,
+      accessRing,
     ],
   )
 
@@ -763,12 +812,28 @@ export default function GraphCanvas({
       className="relative h-full w-full"
       role="img"
       aria-label={`Knowledge graph with ${nodes.length} nodes and ${edges.length} edges`}
+      data-access-highlight={
+        accessHighlightId !== null && nodes.some((node) => node.id === accessHighlightId)
+          ? accessHighlightId
+          : undefined
+      }
       onPointerLeave={() => setHoveredId(null)}
       onPointerDown={() => {
+        // Locked while loading: the attempt changes nothing (no
+        // pause state, no cancelled reframing) and the load keeps
+        // owning the camera until it completes.
+        if (loading) return
         userInteractedRef.current = true
+        depthRefitPendingRef.current = false
+        loadSettleFitPendingRef.current = false
+        settleReheatedRef.current = false
       }}
       onWheel={() => {
+        if (loading) return
         userInteractedRef.current = true
+        depthRefitPendingRef.current = false
+        loadSettleFitPendingRef.current = false
+        settleReheatedRef.current = false
       }}
     >
       {size.width > 0 && size.height > 0 && canvasSupported && (
@@ -804,28 +869,34 @@ export default function GraphCanvas({
           linkColor={(link) =>
             linkIsActive(link)
               ? highlightLink
-              : withAlpha(
-                  dark
-                    ? edgeGroupStyleFor(link.type).color
-                    : edgeGroupStyleFor(link.type).chromeColor,
-                  0.55,
-                )
+              : linkIsAccess(link)
+                ? accessLink
+                : withAlpha(
+                    dark
+                      ? edgeGroupStyleFor(link.type).color
+                      : edgeGroupStyleFor(link.type).chromeColor,
+                    0.55,
+                  )
           }
-          linkWidth={(link) => (linkIsActive(link) ? 1.8 : edgeGroupStyleFor(link.type).width)}
+          linkWidth={(link) =>
+            linkIsActive(link) ? 1.8 : linkIsAccess(link) ? 2.2 : edgeGroupStyleFor(link.type).width
+          }
           linkLineDash={(link) => {
-            if (linkIsActive(link)) return null
+            if (linkIsActive(link) || linkIsAccess(link)) return null
             return scaledDash(edgeGroupStyleFor(link.type).dash, zoomRef.current)
           }}
           linkDirectionalArrowLength={4}
           linkDirectionalArrowColor={(link) =>
             linkIsActive(link)
               ? highlightLink
-              : withAlpha(
-                  dark
-                    ? edgeGroupStyleFor(link.type).color
-                    : edgeGroupStyleFor(link.type).chromeColor,
-                  0.8,
-                )
+              : linkIsAccess(link)
+                ? accessLink
+                : withAlpha(
+                    dark
+                      ? edgeGroupStyleFor(link.type).color
+                      : edgeGroupStyleFor(link.type).chromeColor,
+                    0.8,
+                  )
           }
           linkDirectionalArrowRelPos={0.92}
           onNodeHover={(node) => setHoveredId(node ? String(node.id) : null)}

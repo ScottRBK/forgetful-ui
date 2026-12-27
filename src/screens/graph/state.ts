@@ -39,13 +39,14 @@ export { graphRouteHref } from '../../router'
 /** Reveal a freshly created record in place (pan + select) per type. */
 export type RecordCreatedHandler = (type: GraphNodeType, id: number, label?: string) => void
 
-export const MAX_NODES = 100
 /**
  * What the focused request sends when the operator explicitly chooses the
  * unlimited budget. It is a request, not a promise: the server clamps
  * `max_nodes` to its own graph limit, so the completeness line reports a
  * still-truncated unlimited view as capped rather than whole-account.
  */
+export const MAX_NODES = 100
+
 export const UNLIMITED_MAX_NODES = 100_000
 
 export function maxNodesForBudget(budget: GraphNodeBudget | null, fallback: number): number {
@@ -207,8 +208,19 @@ export interface OverviewData {
   hasMore: boolean
   /** Loaded fewer memories than the server total (bounded first load). */
   sampled: boolean
+  /** Compact was requested but the server answered paginated; the walk loaded instead. */
+  compactFallback?: boolean
   /** Page size used for the bounded first load and each load-more step. */
   pageLimit: number
+  /** Transport that produced this data: 'compact' when the server
+   *  answered the compact projection, null for the paginated walk. */
+  projection?: 'compact' | null
+  /** Server-reported whole-graph node total (compact meta), when known. */
+  nodesTotal?: number | null
+  /** Server-reported whole-graph edge total (compact meta), when known. */
+  edgesTotal?: number | null
+  /** Graph obsolete mode this data was fetched with (null = not obsolete). */
+  obsolete?: 'all' | 'only' | null
 }
 
 export interface OverviewProgress {
@@ -412,6 +424,7 @@ export function graphLayoutDefaults(): GraphLayoutState {
     rightWidth: width,
     streamOpen: false,
     boardSplitPct: 50,
+    streamPct: 50,
     // On phones the board is primary: the status region starts
     // closed so its toggle stays reachable on the canvas.
     inViewOpen: !isMobile,
@@ -427,6 +440,8 @@ export interface GraphLayoutState {
   leftWidth: number
   rightWidth: number
   streamOpen: boolean
+  /** Activity share of the right column when both panels are open (percent). */
+  streamPct: number
   inViewOpen: boolean
   /** Stacked task-board share of the canvas column height, percent. */
   boardSplitPct?: number
@@ -435,6 +450,13 @@ export interface GraphLayoutState {
 /** Clamp for the stacked board split percent (its slider/handle range). */
 export function clampBoardSplitPct(value: number): number {
   return Math.min(85, Math.max(20, value))
+}
+
+export const STREAM_PCT_MIN = 15
+export const STREAM_PCT_MAX = 85
+
+export function clampStreamPct(value: number): number {
+  return Math.min(STREAM_PCT_MAX, Math.max(STREAM_PCT_MIN, value))
 }
 
 export function readGraphLayout(): GraphLayoutState {
@@ -476,6 +498,10 @@ export function readGraphLayout(): GraphLayoutState {
           ? Math.min(Math.max(parsed.rightWidth, columnWidthFloor()), maxColumnWidth())
           : fallback.rightWidth,
       streamOpen: parsed.streamOpen === true,
+      streamPct:
+        typeof parsed.streamPct === 'number' && Number.isFinite(parsed.streamPct)
+          ? clampStreamPct(parsed.streamPct)
+          : fallback.streamPct,
       inViewOpen: parsed.inViewOpen !== false,
       boardSplitPct:
         typeof parsed.boardSplitPct === 'number' && Number.isFinite(parsed.boardSplitPct)
@@ -547,6 +573,8 @@ export interface GraphActivityScope {
   scopedProjectId: number | null
   budgetCap: number | null
   requireConnection: boolean
+  /** Graph obsolete mode for live subgraph fetches; null is not-obsolete. */
+  obsolete?: 'all' | 'only' | null
 }
 
 /**

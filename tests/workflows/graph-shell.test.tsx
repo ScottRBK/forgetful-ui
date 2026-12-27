@@ -1704,7 +1704,10 @@ describe('top line surface', () => {
     ]
     const canvasSection = screen.getByRole('region', { name: 'Graph canvas' })
     for (const control of controls) {
-      let node: HTMLElement | null = control
+      // The control itself may carry an opaque face (budget box,
+      // selects); the rule is that no card container sits between
+      // the control and the canvas section.
+      let node: HTMLElement | null = control.parentElement
       let reachedSection = false
       while (node) {
         const tokens = (node.className?.toString().split(/\s+/) ?? []).filter(Boolean)
@@ -1955,21 +1958,6 @@ describe('rail pin control', () => {
 })
 
 describe('live updates switch, focus detail affordance and panel chrome', () => {
-  it('turns live updates off in the rail and writes live=0, then back on', async () => {
-    installFetchStub(shellRoutes(false, false, true))
-    render(<App />)
-    const user = userEvent.setup()
-    await user.click(screen.getByRole('button', { name: 'Turn off live updates' }))
-    expect(window.location.hash).toContain('live=0')
-    expect(screen.getByRole('button', { name: 'Turn on live updates' })).toHaveAttribute(
-      'aria-pressed',
-      'false',
-    )
-    await user.click(screen.getByRole('button', { name: 'Turn on live updates' }))
-    // On is the default: the parameter leaves the address.
-    expect(window.location.hash).not.toContain('live=')
-  })
-
   it('shows the stream as paused while live updates are off', async () => {
     window.history.replaceState(null, '', '/#/graph?live=0')
     installFetchStub(shellRoutes(false, false, true))

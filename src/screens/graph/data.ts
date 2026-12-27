@@ -7,8 +7,11 @@ import type {
   SubgraphResponse,
 } from '../../api/types'
 import type { CapabilityState } from '../../hooks/useCapabilities'
-import { type EdgeGroupId, edgeGroupFor, normalizeHiddenEdgeGroups } from '../../lib/graphEdges'
 import {
+  EDGE_GROUP_ORDER,
+type EdgeGroupId, edgeGroupFor, normalizeHiddenEdgeGroups } from '../../lib/graphEdges'
+import {
+  CORE_GRAPH_NODE_TYPES,
   GRAPH_NODE_TYPES,
   nodeFocusLabel,
   normalizeGraphNodeTypes,
@@ -321,6 +324,18 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
       .finally(() => setLoadMorePending(false))
   }, [rawData, loadMorePending, effectiveTypes, route.projectId])
 
+  function setAllTypes(checked: boolean): void {
+    if (checked) {
+      updateRoute({ nodeTypes: [...GRAPH_NODE_TYPES], hiddenNodeTypes: [] })
+    } else {
+      updateRoute({ nodeTypes: [], hiddenNodeTypes: [...CORE_GRAPH_NODE_TYPES] })
+    }
+  }
+
+  function setAllEdgeGroups(checked: boolean): void {
+    updateRoute({ hiddenEdgeGroups: checked ? [] : [...EDGE_GROUP_ORDER] })
+  }
+
   function toggleType(type: GraphNodeType, checked: boolean): void {
     let next = checked
       ? normalizeGraphNodeTypes([...effectiveTypes, type])
@@ -357,6 +372,8 @@ export function useOverviewGraph(route: GraphRoute, capabilities: CapabilityStat
     toggleEdgeGroup,
     setCoreVisible,
     toggleType,
+    setAllTypes,
+    setAllEdgeGroups,
   }
 }
 

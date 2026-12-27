@@ -6,14 +6,7 @@ import { featureState, useCapabilities } from './hooks/useCapabilities'
 import type { ConnectionState } from './hooks/useConnection'
 import { useConnection } from './hooks/useConnection'
 import { FORGETFUL_CLEAR_GRAPH_SELECTION, useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
-import {
-  type GraphRoute,
-  graphRouteHref,
-  navigate,
-  pushNavigate,
-  replaceNavigate,
-  useHashRoute,
-} from './router'
+import { type GraphRoute, navigate, replaceNavigate, useHashRoute } from './router'
 
 import GraphScreen from './screens/GraphScreen'
 
@@ -211,15 +204,6 @@ export default function App() {
     <Sidebar
       route={route}
       capabilities={capabilities.state}
-      liveUpdates={graphRoute?.liveParam ?? true}
-      onToggleLiveUpdates={() => {
-        const next = !(graphRoute?.liveParam ?? true)
-        if (graphRoute !== null) {
-          pushNavigate(graphRouteHref(graphRoute, { liveParam: next ? null : false }))
-        } else {
-          pushNavigate(next ? '#/graph' : '#/graph?live=0')
-        }
-      }}
       onRetryCapabilities={capabilities.retry}
       writesAdvertised={writesAdvertised}
       sessionsEnabled={featureState(capabilities.state, 'sessions') === 'enabled'}

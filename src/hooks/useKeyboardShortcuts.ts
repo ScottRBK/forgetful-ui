@@ -46,11 +46,9 @@ function schedulePrimarySearchFocus(): void {
 
 export function focusPrimarySearch(): void {
   const route = parseRoute(window.location.hash)
-  if (route.kind === 'memories') {
-    const escapeHref = detailEscapeHref(route)
-    if (escapeHref !== null) {
-      navigate(escapeHref)
-    }
+  const escapeHref = detailEscapeHref(route)
+  if (escapeHref !== null) {
+    navigate(escapeHref)
     schedulePrimarySearchFocus()
     return
   }
