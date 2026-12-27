@@ -1,37 +1,20 @@
-import { useEffect, useId, useRef, useState } from 'react'
-import { getPlan, getProject, getTask, listPlans, listTasks } from '../../api/client'
-import type { PlanRecord, TaskDetailRecord, TaskSummaryRecord } from '../../api/types'
-import { DetailField } from '../../components/DetailField'
+import { useState } from 'react'
+import { listPlans } from '../../api/client'
+import { BrowserControlsBar, CreateFormCloseButton } from '../../components/BrowserControlsBar'
 import { EmptyPanel, ErrorPanel } from '../../components/Feedback'
 import { OutOfRangePanel } from '../../components/OutOfRangePanel'
 import { PaginationBar } from '../../components/PaginationBar'
-import PlanDependencyGraph from '../../components/PlanDependencyGraph'
-import { PlanCreateForm, PlanDelete, PlanEditor } from '../../components/PlanWrite'
+import { PlanCreateForm } from '../../components/PlanWrite'
 import { ProjectSelectView } from '../../components/ProjectSelect'
-import {
-  TaskClaim,
-  TaskCreateForm,
-  TaskDelete,
-  TaskDependencies,
-  TaskEditor,
-  TaskTransition,
-} from '../../components/TaskWrite'
-import { type ApiDataState, useApiData } from '../../hooks/useApiData'
-import { type CapabilityState, featureState } from '../../hooks/useCapabilities'
-import { useIdTitles } from '../../hooks/useIdTitles'
+import { useApiData } from '../../hooks/useApiData'
 import { useProjectOptions } from '../../hooks/useProjectOptions'
-import { useResizablePane } from '../../hooks/useResizablePane'
 import { useWriteMode } from '../../hooks/useWriteMode'
-import { formatDate } from '../../lib/format'
-import { downstreamDependentIds } from '../../lib/planDependencyGraph'
-import {
-  collectResourcePages,
-  RESOURCE_PAGE_SIZE,
-  resourceOffset,
-  resourceTotalPages,
-} from '../../lib/resourcePages'
+import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../../lib/resourcePages'
 import type { PlansRoute } from '../../router'
-import { memoriesHref, navigate, plansHref, projectsHref } from '../../router'
+import { navigate, plansHref } from '../../router'
+import type { RecordCreatedHandler } from '../graph/state'
+
+/** Cross-plan warning variant: 'b' (default) drops plan ids from the copy; 'a' keeps the numbers and states the limit plainly. Switch by changing this one line. */
 import { PlanningUnknownNotice } from './columns'
 
 export function PlansList({
@@ -40,12 +23,14 @@ export function PlansList({
   unknownPlanning,
   retryCapabilities,
   writesAdvertised = false,
+  onRecordCreated,
 }: {
   route: PlansRoute
   canRead: boolean
   unknownPlanning: boolean
   retryCapabilities: () => void
   writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
 }) {
   const writeModeList = useWriteMode(writesAdvertised)
   const [showCreate, setShowCreate] = useState(false)
@@ -89,49 +74,99 @@ export function PlansList({
           <h2 className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted">
             Plans
           </h2>
-          {list.state.status === 'ready' && (
-            <span className="text-[10px] text-muted">{list.state.data.total} total</span>
-          )}
-          {writeModeList && !showCreate && (
-            <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
-              New plan
-            </button>
-          )}
         </div>
+        <BrowserControlsBar
+          className="border-b border-line px-3 py-2.5"
+          search={null}
+          controls={[
+            {
+              id: 'project',
+              width: 130,
+              node: (
+                <>
+                  <ProjectSelectView
+                    value={route.projectId}
+                    onChange={(projectId) => updateRoute({ projectId })}
+                    projects={projects}
+                    loading={projectsQuery.state.status === 'loading'}
+                    error={
+                      projectsQuery.state.status === 'error' ? projectsQuery.state.message : null
+                    }
+                    onRetry={projectsQuery.retry}
+                  />
+                </>
+              ),
+            },
+            {
+              id: 'status',
+              width: 130,
+              node: (
+                <>
+                  <label htmlFor="plan-status-filter" className="sr-only">
+                    Plan status filter
+                  </label>
+                  <select
+                    id="plan-status-filter"
+                    aria-label="Plan status filter"
+                    value={route.status ?? ''}
+                    onChange={(event) => updateRoute({ status: event.target.value || null })}
+                    className="field"
+                  >
+                    <option value="">Any status</option>
+                    <option value="draft">Draft</option>
+                    <option value="active">Active</option>
+                    <option value="completed">Completed</option>
+                    <option value="archived">Archived</option>
+                  </select>
+                </>
+              ),
+            },
+          ]}
+          count={{
+            value: list.state.status === 'ready' ? list.state.data.total : null,
+            text: list.state.status === 'ready' ? `${list.state.data.total} total` : 'Loading',
+          }}
+          activeSummary={
+            [
+              route.projectId !== null ? `Project: ${projectNameFor(route.projectId)}` : null,
+              route.status
+                ? `Status: ${route.status[0]?.toUpperCase() ?? ''}${route.status.slice(1)}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(' · ') || null
+          }
+          trailing={
+            writeModeList ? (
+              <button
+                type="button"
+                className="btn-compact"
+                aria-expanded={showCreate}
+                onClick={() => setShowCreate((value) => !value)}
+              >
+                New plan
+              </button>
+            ) : null
+          }
+        />
         {writeModeList && showCreate && (
-          <div className="border-b border-line px-3 py-2.5">
+          <div className="relative border-b border-line px-3 py-2.5">
+            <CreateFormCloseButton
+              label="Close new plan form"
+              onClose={() => setShowCreate(false)}
+            />
             <PlanCreateForm
-              onCreated={(result) => navigate(plansHref({ planId: result.id }))}
+              onCreated={(result) => {
+                if (onRecordCreated) {
+                  onRecordCreated('plan', result.id)
+                } else {
+                  navigate(plansHref({ planId: result.id }))
+                }
+              }}
               onWriteRefused={() => undefined}
             />
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
-          <ProjectSelectView
-            value={route.projectId}
-            onChange={(projectId) => updateRoute({ projectId })}
-            projects={projects}
-            loading={projectsQuery.state.status === 'loading'}
-            error={projectsQuery.state.status === 'error' ? projectsQuery.state.message : null}
-            onRetry={projectsQuery.retry}
-          />
-          <label htmlFor="plan-status-filter" className="sr-only">
-            Plan status filter
-          </label>
-          <select
-            id="plan-status-filter"
-            aria-label="Plan status filter"
-            value={route.status ?? ''}
-            onChange={(event) => updateRoute({ status: event.target.value || null })}
-            className="field"
-          >
-            <option value="">Any status</option>
-            <option value="draft">Draft</option>
-            <option value="active">Active</option>
-            <option value="completed">Completed</option>
-            <option value="archived">Archived</option>
-          </select>
-        </div>
         {list.state.status === 'loading' && (
           <p className="p-4 text-[12px] text-muted">Loading plans…</p>
         )}

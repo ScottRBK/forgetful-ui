@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { getSkill, getSkillLinks, listSkills } from '../api/client'
+import { BrowserControlsBar, CreateFormCloseButton } from '../components/BrowserControlsBar'
 import { DetailField } from '../components/DetailField'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
 import IdTitleList from '../components/IdTitleList'
@@ -18,9 +19,15 @@ import { useApiData } from '../hooks/useApiData'
 import { type CapabilityState, featureState } from '../hooks/useCapabilities'
 import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
-import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
+import {
+  collectResourcePages,
+  RESOURCE_PAGE_SIZE,
+  resourceOffset,
+  resourceTotalPages,
+} from '../lib/resourcePages'
 import type { SkillsRoute } from '../router'
 import { codeHref, documentsHref, filesHref, memoriesHref, navigate, skillsHref } from '../router'
+import type { RecordCreatedHandler } from './graph/state'
 
 function SkillDetail({
   skillId,
@@ -164,23 +171,51 @@ export default function SkillsScreen({
   capabilities,
   retryCapabilities,
   writesAdvertised = false,
+  onRecordCreated,
+  listOnly = false,
 }: {
   route: SkillsRoute
   capabilities: CapabilityState
   retryCapabilities: () => void
   writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
+  listOnly?: boolean
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const [showCreate, setShowCreate] = useState(false)
   const [showImport, setShowImport] = useState(false)
+  const [searchInput, setSearchInput] = useState(route.q ?? '')
+  useEffect(() => setSearchInput(route.q ?? ''), [route.q])
   const skillsState = featureState(capabilities, 'skills')
   const filesState = featureState(capabilities, 'files')
   const canRead = skillsState === 'enabled' || skillsState === 'unknown'
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
   const list = useApiData(
-    `skills-${route.page}-${route.projectId ?? ''}-${route.importanceMin ?? ''}`,
-    (signal) =>
-      listSkills(
+    `skills-${route.page}-${route.projectId ?? ''}-${route.importanceMin ?? ''}-${route.q ?? ''}`,
+    async (signal) => {
+      if (route.q) {
+        const all = await collectResourcePages(async (limit, pageOffset, pageSignal) => {
+          const page = await listSkills(
+            {
+              projectId: route.projectId,
+              importanceThreshold: route.importanceMin,
+              limit,
+              offset: pageOffset,
+            },
+            pageSignal,
+          )
+          return { items: page.skills, total: page.total, limit: page.limit, offset: page.offset }
+        }, signal)
+        const needle = route.q.toLowerCase()
+        const filtered = all.items.filter((sk) => sk.name.toLowerCase().includes(needle))
+        return {
+          skills: filtered.slice(offset, offset + RESOURCE_PAGE_SIZE),
+          total: filtered.length,
+          limit: RESOURCE_PAGE_SIZE,
+          offset,
+        }
+      }
+      return listSkills(
         {
           projectId: route.projectId,
           importanceThreshold: route.importanceMin,
@@ -188,19 +223,25 @@ export default function SkillsScreen({
           offset,
         },
         signal,
-      ),
+      )
+    },
     canRead,
   )
   const items = list.state.status === 'ready' ? list.state.data.skills : []
   const total = list.state.status === 'ready' ? list.state.data.total : 0
   const totalPages = resourceTotalPages(total, RESOURCE_PAGE_SIZE)
 
-  function update(params: { projectId?: number | null; importanceMin?: number | null }) {
+  function update(params: {
+    projectId?: number | null
+    importanceMin?: number | null
+    q?: string | null
+  }) {
     navigate(
       skillsHref({
         skillId: route.skillId,
         projectId: route.projectId,
         importanceMin: route.importanceMin,
+        q: route.q,
         ...params,
       }),
     )
@@ -238,71 +279,130 @@ export default function SkillsScreen({
         </div>
       )}
       <ResourceLayout
+        listOnly={listOnly}
         listTitle="Skills"
-        listSummary={
-          list.state.status === 'ready' ? (
-            <span className="text-[10px] text-muted">{list.state.data.total} total</span>
-          ) : null
-        }
         detailTitle="Skill detail"
         selectedId={route.skillId}
         backHref={skillsHref({
           page: route.page,
           projectId: route.projectId,
           importanceMin: route.importanceMin,
+          q: route.q,
         })}
         list={
           <>
-            <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
-              <ProjectSelect
-                value={route.projectId}
-                onChange={(projectId) => update({ projectId })}
-              />
-              <label htmlFor="skill-importance-filter" className="sr-only">
-                Minimum importance
-              </label>
-              <select
-                id="skill-importance-filter"
-                aria-label="Minimum importance"
-                value={route.importanceMin ?? ''}
-                onChange={(event) =>
-                  update({
-                    importanceMin: event.target.value === '' ? null : Number(event.target.value),
-                  })
-                }
-                className="field max-w-[150px]"
-              >
-                <option value="">Any importance</option>
-                {Array.from({ length: 10 }, (_, index) => index + 1).map((value) => (
-                  <option key={value} value={value}>
-                    Importance {value}+
-                  </option>
-                ))}
-              </select>
-              {writeMode && !showCreate && (
-                <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
-                  New skill
-                </button>
-              )}
-              {writeMode && !showImport && (
-                <button type="button" className="btn-compact" onClick={() => setShowImport(true)}>
-                  Import skill
-                </button>
-              )}
-            </div>
+            <BrowserControlsBar
+              className="border-b border-line px-3 py-2.5"
+              search={{
+                value: searchInput,
+                onChange: setSearchInput,
+                placeholder: 'Search titles',
+                label: 'Search skills by name',
+                onSubmit: () => update({ q: searchInput.trim() || null }),
+              }}
+              controls={[
+                {
+                  id: 'project',
+                  width: 140,
+                  node: (
+                    <>
+                      <ProjectSelect
+                        value={route.projectId}
+                        onChange={(projectId) => update({ projectId })}
+                      />
+                    </>
+                  ),
+                },
+                {
+                  id: 'importance',
+                  width: 140,
+                  node: (
+                    <>
+                      <label htmlFor="skill-importance-filter" className="sr-only">
+                        Minimum importance
+                      </label>
+                      <select
+                        id="skill-importance-filter"
+                        aria-label="Minimum importance"
+                        value={route.importanceMin ?? ''}
+                        onChange={(event) =>
+                          update({
+                            importanceMin:
+                              event.target.value === '' ? null : Number(event.target.value),
+                          })
+                        }
+                        className="field max-w-[150px]"
+                      >
+                        <option value="">Any importance</option>
+                        {Array.from({ length: 10 }, (_, index) => index + 1).map((value) => (
+                          <option key={value} value={value}>
+                            Importance {value}+
+                          </option>
+                        ))}
+                      </select>
+                    </>
+                  ),
+                },
+              ]}
+              count={{
+                value: list.state.status === 'ready' ? list.state.data.total : null,
+                text: list.state.status === 'ready' ? `${list.state.data.total} total` : 'Loading',
+              }}
+              activeSummary={
+                [
+                  route.projectId !== null ? `Project #${route.projectId}` : null,
+                  route.importanceMin !== null ? `Importance ${route.importanceMin}+` : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ') || null
+              }
+              trailing={
+                <>
+                  {writeMode && (
+                    <button
+                      type="button"
+                      className="btn-compact"
+                      aria-expanded={showCreate}
+                      onClick={() => setShowCreate((value) => !value)}
+                    >
+                      New skill
+                    </button>
+                  )}
+                  {writeMode && (
+                    <button
+                      type="button"
+                      className="btn-compact"
+                      aria-expanded={showImport}
+                      onClick={() => setShowImport((value) => !value)}
+                    >
+                      Import skill
+                    </button>
+                  )}
+                </>
+              }
+            />
             {writeMode && showCreate && (
-              <div className="border-b border-line p-3">
+              <div className="relative border-b border-line p-3">
+                <CreateFormCloseButton
+                  label="Close new skill form"
+                  onClose={() => setShowCreate(false)}
+                />
                 <SkillCreateForm
-                  onCreated={() => {
+                  onCreated={(result) => {
                     setShowCreate(false)
                     list.retry()
+                    onRecordCreated?.('skill', result.id)
                   }}
                   onWriteRefused={() => undefined}
                 />
               </div>
             )}
             {writeMode && showImport && (
-              <div className="border-b border-line p-3">
+              <div className="relative border-b border-line p-3">
+                <CreateFormCloseButton
+                  label="Close import skill form"
+                  onClose={() => setShowImport(false)}
+                />
                 <SkillImportForm onImported={() => list.retry()} onWriteRefused={() => undefined} />
               </div>
             )}
@@ -326,11 +426,13 @@ export default function SkillsScreen({
                   firstHref={skillsHref({
                     projectId: route.projectId,
                     importanceMin: route.importanceMin,
+                    q: route.q,
                   })}
                   lastHref={skillsHref({
                     page: totalPages,
                     projectId: route.projectId,
                     importanceMin: route.importanceMin,
+                    q: route.q,
                   })}
                 />
               ) : (
@@ -348,6 +450,7 @@ export default function SkillsScreen({
                         page: route.page,
                         projectId: route.projectId,
                         importanceMin: route.importanceMin,
+                        q: route.q,
                       })}
                       data-resource-id={skill.id}
                       aria-current={route.skillId === skill.id ? 'true' : undefined}
@@ -381,6 +484,7 @@ export default function SkillsScreen({
                     page,
                     projectId: route.projectId,
                     importanceMin: route.importanceMin,
+                    q: route.q,
                   })
                 }
               />

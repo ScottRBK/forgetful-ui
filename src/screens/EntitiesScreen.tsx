@@ -6,6 +6,7 @@ import {
   type EntitySummary,
   type EntityTypeName,
 } from '../api/types'
+import { BrowserControlsBar, CreateFormCloseButton } from '../components/BrowserControlsBar'
 import { DetailField } from '../components/DetailField'
 import { EntityFilterVersionNotice } from '../components/EntityFilterVersionNotice'
 import {
@@ -26,6 +27,7 @@ import { formatDate } from '../lib/format'
 import { pageItems } from '../lib/pagination'
 import type { EntitiesRoute } from '../router'
 import { entitiesHref, memoriesHref, navigate } from '../router'
+import type { RecordCreatedHandler } from './graph/state'
 
 const PAGE_SIZE = 20
 
@@ -86,16 +88,19 @@ function RelatedEntityLink({
   )
 }
 
-function EntityDetail({
+export function EntityDetail({
   entityId,
   route,
   summaries,
   writesAdvertised = false,
+  onDeleted,
 }: {
   entityId: number
   route: EntitiesRoute
   summaries: Map<number, EntitySummary>
   writesAdvertised?: boolean
+  /** Hosted detail surface: close the surface instead of navigating. */
+  onDeleted?: () => void
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const detail = useApiData(`entity-${entityId}`, (signal) => getEntity(entityId, signal))
@@ -112,7 +117,7 @@ function EntityDetail({
     if (detail.state.httpStatus === 404) {
       return (
         <EmptyPanel title="Entity not found">
-          <p>This entity is unavailable.</p>
+          <p>No entity with id {entityId} exists. It was requested in the entities browser.</p>
         </EmptyPanel>
       )
     }
@@ -167,7 +172,7 @@ function EntityDetail({
           <EntityEditor entity={entity} onSaved={detail.retry} onWriteRefused={() => undefined} />
           <EntityDelete
             entity={entity}
-            onDeleted={() => navigate(entitiesHref({}))}
+            onDeleted={() => (onDeleted ? onDeleted() : navigate(entitiesHref({})))}
             onWriteRefused={() => undefined}
           />
         </div>
@@ -285,10 +290,18 @@ export default function EntitiesScreen({
   route,
   forgetfulVersion = null,
   writesAdvertised = false,
+  onRecordCreated,
+  listOnly = false,
+  onListSummaries,
 }: {
   route: EntitiesRoute
   forgetfulVersion?: string | null
   writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
+  listOnly?: boolean
+  /** Reports this page's summaries upward so the detail surface can
+   *  name related entities without fetching unselected records. */
+  onListSummaries?: (summaries: Map<number, EntitySummary>) => void
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const [showCreate, setShowCreate] = useState(false)
@@ -309,6 +322,10 @@ export default function EntitiesScreen({
   const total = list.state.status === 'ready' ? list.state.data.total : 0
   // Names for related entities come from this page's summaries, never a fetch.
   const summaries = new Map(entities.map((entity) => [entity.id, entity]))
+  // biome-ignore lint/correctness/useExhaustiveDependencies: reporting is keyed to the loaded page's rows
+  useEffect(() => {
+    if (list.state.status === 'ready') onListSummaries?.(summaries)
+  }, [entities])
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
   const pages = pageItems(route.page, totalPages)
   const showEntityFilterNotice = route.q !== null && !entityListFilterSupported(forgetfulVersion)
@@ -338,77 +355,81 @@ export default function EntitiesScreen({
 
   return (
     <ResourceLayout
+      listOnly={listOnly}
       listTitle="Entities"
-      listSummary={
-        list.state.status === 'ready' ? (
-          <span className="text-[10px] text-muted">{total.toLocaleString()} total</span>
-        ) : null
-      }
       detailTitle="Entity detail"
       selectedId={route.entityId}
       backHref={entitiesHref(listQueryContext(route))}
       list={
         <>
-          <div className="flex flex-wrap items-end gap-2 border-b border-line px-3 py-2.5">
-            <form
-              className="flex min-w-0 flex-1 items-center gap-1.5 sm:max-w-md"
-              onSubmit={(event) => {
-                event.preventDefault()
-                applyNameSearch()
-              }}
-            >
-              <label htmlFor="entity-name-search" className="sr-only">
-                Search entities by name
-              </label>
-              <input
-                id="entity-name-search"
-                aria-label="Search entities by name"
-                value={nameInput}
-                onChange={(event) => setNameInput(event.target.value)}
-                placeholder="Search name or AKA"
-                className="field min-w-0 flex-1"
-              />
-              <button type="submit" aria-label="Apply search" className="btn-compact">
-                Apply
-              </button>
-            </form>
-            <label htmlFor="entity-type-filter" className="sr-only">
-              Entity type filter
-            </label>
-            <select
-              id="entity-type-filter"
-              aria-label="Entity type filter"
-              value={route.entityType ?? ''}
-              onChange={(event) => {
-                const value = event.target.value
-                updateType(value === '' ? null : (value as EntityTypeName))
-              }}
-              className="field max-w-[160px]"
-            >
-              <option value="">All types</option>
-              {ENTITY_TYPE_OPTIONS.map((type) => (
-                <option key={type} value={type}>
-                  {type}
-                </option>
-              ))}
-            </select>
-            {writeMode && !showCreate && (
-              <button type="button" className="btn-compact" onClick={() => setShowCreate(true)}>
-                New entity
-              </button>
-            )}
-          </div>
-          {showEntityFilterNotice ? (
-            <div className="border-b border-line px-3 py-2">
-              <EntityFilterVersionNotice show />
-            </div>
-          ) : null}
+          <BrowserControlsBar
+            className="border-b border-line px-3 py-2.5"
+            search={{
+              value: nameInput,
+              onChange: setNameInput,
+              placeholder: 'Search name or AKA',
+              label: 'Search entities by name',
+              onSubmit: applyNameSearch,
+            }}
+            controls={[
+              {
+                id: 'entity-type',
+                width: 150,
+                node: (
+                  <>
+                    <label htmlFor="entity-type-filter" className="sr-only">
+                      Entity type filter
+                    </label>
+                    <select
+                      id="entity-type-filter"
+                      aria-label="Entity type filter"
+                      value={route.entityType ?? ''}
+                      onChange={(event) => {
+                        const value = event.target.value
+                        updateType(value === '' ? null : (value as EntityTypeName))
+                      }}
+                      className="field max-w-[160px]"
+                    >
+                      <option value="">All types</option>
+                      {ENTITY_TYPE_OPTIONS.map((type) => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                ),
+              },
+            ]}
+            count={{
+              value: list.state.status === 'ready' ? total : null,
+              text: list.state.status === 'ready' ? `${total.toLocaleString()} total` : 'Loading',
+            }}
+            activeSummary={route.entityType ? `Type: ${route.entityType}` : null}
+            trailing={
+              writeMode ? (
+                <button
+                  type="button"
+                  className="btn-compact"
+                  aria-expanded={showCreate}
+                  onClick={() => setShowCreate((value) => !value)}
+                >
+                  New entity
+                </button>
+              ) : null
+            }
+          />
           {writeMode && showCreate && (
-            <div className="border-b border-line p-3">
+            <div className="relative border-b border-line p-3">
+              <CreateFormCloseButton
+                label="Close new entity form"
+                onClose={() => setShowCreate(false)}
+              />
               <EntityCreateForm
-                onCreated={() => {
+                onCreated={(result) => {
                   setShowCreate(false)
                   list.retry()
+                  onRecordCreated?.('entity', result.id)
                 }}
                 onWriteRefused={() => undefined}
               />

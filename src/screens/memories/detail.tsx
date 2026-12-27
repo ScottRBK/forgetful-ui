@@ -1,45 +1,39 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  ApiError,
-  errorNamesField,
-  getMemory,
-  isAbortError,
-  listMemories,
-  type MemoryCreateResult,
-  type PluginWarning,
-  SEMANTIC_SEARCH_K,
-  searchMemoriesSemantic,
-} from '../../api/client'
+import { useEffect, useMemo, useState } from 'react'
+import type { PluginWarning } from '../../api/client'
 import type {
   LinkedMemoryRecord,
   MemoryRecord,
   MemorySearchScore,
   ProjectRecord,
 } from '../../api/types'
-import { EmptyPanel, ErrorPanel, LoadingRows } from '../../components/Feedback'
-import { ArrowLeftIcon, ArrowRightIcon, ExternalIcon, RefreshIcon } from '../../components/Icons'
+import { ErrorPanel } from '../../components/Feedback'
+import { ExternalIcon } from '../../components/Icons'
 import IdTitleList from '../../components/IdTitleList'
 import { MemoryArchive } from '../../components/MemoryArchive'
-import { MemoryCreate } from '../../components/MemoryCreate'
 import { MemoryEditor } from '../../components/MemoryEditor'
 import { MemoryLinks } from '../../components/MemoryLinks'
 import { PluginWarnings } from '../../components/WriteFeedback'
-import { useProjectOptions } from '../../hooks/useProjectOptions'
-import { useResizablePane } from '../../hooks/useResizablePane'
 import { useWriteMode } from '../../hooks/useWriteMode'
-import { formatDate, formatShortDate, pluralMemories, safeHttpUrl } from '../../lib/format'
-import { clearIdTitleCache } from '../../lib/idTitles'
-import {
-  datetimeLocalValueToIso,
-  hasActiveMemoryFilters,
-  isoToDatetimeLocalValue,
-} from '../../lib/memoryFilters'
-import { pageItems } from '../../lib/pagination'
-import { orderMemoriesBySemanticScores, semanticScoreById } from '../../lib/semanticSearch'
-import type { MemoryRoute, MemorySearchMode, MemorySortBy } from '../../router'
-import { graphHref, memoriesHref, navigate, replaceNavigate } from '../../router'
+import { formatDate, safeHttpUrl } from '../../lib/format'
+import type { MemoryRoute, MemorySearchMode } from '../../router'
+import { graphHref, memoriesHref } from '../../router'
 
-export const DETAIL_SKELETON = ['one', 'two', 'three', 'four', 'five'] as const
+const DETAIL_SKELETON = ['one', 'two', 'three', 'four', 'five'] as const
+
+export type ListState =
+  | { status: 'loading' }
+  | {
+      status: 'ready'
+      memories: MemoryRecord[]
+      linkedMemories: LinkedMemoryRecord[]
+      scores: MemorySearchScore[]
+      truncated: boolean
+      notice: string | null
+      mode: MemorySearchMode
+      total: number
+      offset: number
+    }
+  | { status: 'error'; message: string }
 
 export type DetailState =
   | { status: 'idle' }

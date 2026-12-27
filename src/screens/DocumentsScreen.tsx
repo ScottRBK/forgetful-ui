@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getDocument, listDocuments } from '../api/client'
+import { BrowserControlsBar, CreateFormCloseButton } from '../components/BrowserControlsBar'
 import { DetailField } from '../components/DetailField'
 import { DocumentCreateForm, DocumentDelete, DocumentEditor } from '../components/DocumentWrite'
 import { EmptyPanel, ErrorPanel } from '../components/Feedback'
@@ -10,9 +11,15 @@ import { ResourceLayout } from '../components/ResourceLayout'
 import { useApiData } from '../hooks/useApiData'
 import { useWriteMode } from '../hooks/useWriteMode'
 import { formatDate } from '../lib/format'
-import { RESOURCE_PAGE_SIZE, resourceOffset, resourceTotalPages } from '../lib/resourcePages'
+import {
+  collectResourcePages,
+  RESOURCE_PAGE_SIZE,
+  resourceOffset,
+  resourceTotalPages,
+} from '../lib/resourcePages'
 import type { DocumentsRoute } from '../router'
 import { documentsHref, navigate } from '../router'
+import type { RecordCreatedHandler } from './graph/state'
 
 function DocumentDetail({
   documentId,
@@ -100,19 +107,55 @@ function DocumentDetail({
 export default function DocumentsScreen({
   route,
   writesAdvertised = false,
+  onRecordCreated,
+  listOnly = false,
 }: {
   route: DocumentsRoute
   writesAdvertised?: boolean
+  onRecordCreated?: RecordCreatedHandler
+  listOnly?: boolean
 }) {
   const writeMode = useWriteMode(writesAdvertised)
   const [showCreate, setShowCreate] = useState(false)
   const [typeInput, setTypeInput] = useState(route.documentType ?? '')
   useEffect(() => setTypeInput(route.documentType ?? ''), [route.documentType])
+  const [searchInput, setSearchInput] = useState(route.q ?? '')
+  useEffect(() => setSearchInput(route.q ?? ''), [route.q])
   const offset = resourceOffset(route.page, RESOURCE_PAGE_SIZE)
   const list = useApiData(
-    `documents-${route.page}-${route.projectId ?? ''}-${route.documentType ?? ''}`,
-    (signal) =>
-      listDocuments(
+    `documents-${route.page}-${route.projectId ?? ''}-${route.documentType ?? ''}-${route.q ?? ''}`,
+    async (signal) => {
+      if (route.q) {
+        // The server has no document title search: collect every page
+        // (server-side project/type filters still apply) and substring
+        // filter by title client-side, with honest filtered totals.
+        const all = await collectResourcePages(async (limit, pageOffset, pageSignal) => {
+          const page = await listDocuments(
+            {
+              projectId: route.projectId,
+              documentType: route.documentType,
+              limit,
+              offset: pageOffset,
+            },
+            pageSignal,
+          )
+          return {
+            items: page.documents,
+            total: page.total,
+            limit: page.limit,
+            offset: page.offset,
+          }
+        }, signal)
+        const needle = route.q.toLowerCase()
+        const filtered = all.items.filter((d) => d.title.toLowerCase().includes(needle))
+        return {
+          documents: filtered.slice(offset, offset + RESOURCE_PAGE_SIZE),
+          total: filtered.length,
+          limit: RESOURCE_PAGE_SIZE,
+          offset,
+        }
+      }
+      return listDocuments(
         {
           projectId: route.projectId,
           documentType: route.documentType,
@@ -120,13 +163,18 @@ export default function DocumentsScreen({
           offset,
         },
         signal,
-      ),
+      )
+    },
   )
   const documents = list.state.status === 'ready' ? list.state.data.documents : []
   const total = list.state.status === 'ready' ? list.state.data.total : 0
   const totalPages = resourceTotalPages(total, RESOURCE_PAGE_SIZE)
 
-  function update(params: { projectId?: number | null; documentType?: string | null }) {
+  function update(params: {
+    projectId?: number | null
+    documentType?: string | null
+    q?: string | null
+  }) {
     navigate(
       documentsHref({
         documentId: route.documentId,
@@ -139,63 +187,118 @@ export default function DocumentsScreen({
 
   return (
     <ResourceLayout
+      listOnly={listOnly}
       listTitle="Documents"
-      listSummary={
-        list.state.status === 'ready' ? (
-          <span className="text-[10px] text-muted">{list.state.data.total} total</span>
-        ) : null
-      }
       detailTitle="Document detail"
       selectedId={route.documentId}
       backHref={documentsHref({
         page: route.page,
         projectId: route.projectId,
         documentType: route.documentType,
+        q: route.q,
       })}
       list={
         <>
-          {writeMode && (
-            <div className="border-b border-line px-3 py-2.5">
-              {showCreate ? (
-                <DocumentCreateForm
-                  onCreated={(result) => navigate(documentsHref({ documentId: result.id }))}
-                  onWriteRefused={() => undefined}
-                />
-              ) : (
-                <button type="button" className="btn-secondary" onClick={() => setShowCreate(true)}>
+          <BrowserControlsBar
+            className="border-b border-line px-3 py-2.5"
+            trailing={
+              writeMode ? (
+                <button
+                  type="button"
+                  className="btn-compact"
+                  aria-expanded={showCreate}
+                  onClick={() => setShowCreate((value) => !value)}
+                >
                   New document
                 </button>
-              )}
+              ) : null
+            }
+            search={{
+              value: searchInput,
+              onChange: setSearchInput,
+              placeholder: 'Search titles',
+              label: 'Search documents by title',
+              onSubmit: () => update({ q: searchInput.trim() || null }),
+            }}
+            controls={[
+              {
+                id: 'project',
+                width: 140,
+                node: (
+                  <>
+                    <ProjectSelect
+                      value={route.projectId}
+                      onChange={(projectId) => update({ projectId })}
+                    />
+                  </>
+                ),
+              },
+              {
+                id: 'document-type',
+                width: 210,
+                node: (
+                  <>
+                    <form
+                      className="flex min-w-0 items-center gap-1.5"
+                      onSubmit={(event) => {
+                        event.preventDefault()
+                        update({ documentType: typeInput.trim() || null })
+                      }}
+                    >
+                      <label htmlFor="document-type-filter" className="sr-only">
+                        Document type filter
+                      </label>
+                      <input
+                        id="document-type-filter"
+                        aria-label="Document type filter"
+                        value={typeInput}
+                        onChange={(event) => setTypeInput(event.target.value)}
+                        placeholder="Document type"
+                        className="field max-w-[180px]"
+                      />
+                      <button
+                        type="submit"
+                        aria-label="Apply document type filter"
+                        className="btn-compact"
+                      >
+                        Apply
+                      </button>
+                    </form>
+                  </>
+                ),
+              },
+            ]}
+            count={{
+              value: list.state.status === 'ready' ? list.state.data.total : null,
+              text: list.state.status === 'ready' ? `${list.state.data.total} total` : 'Loading',
+            }}
+            activeSummary={
+              [
+                route.projectId !== null ? `Project #${route.projectId}` : null,
+                route.documentType ? `Type: ${route.documentType}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ') || null
+            }
+          />
+          {writeMode && showCreate && (
+            <div className="relative border-b border-line px-3 py-2.5">
+              <CreateFormCloseButton
+                label="Close new document form"
+                onClose={() => setShowCreate(false)}
+              />
+              <DocumentCreateForm
+                onCreated={(result) => {
+                  if (onRecordCreated) {
+                    onRecordCreated('document', result.id, result.title)
+                  } else {
+                    navigate(documentsHref({ documentId: result.id }))
+                  }
+                }}
+                onWriteRefused={() => undefined}
+              />
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2.5">
-            <ProjectSelect
-              value={route.projectId}
-              onChange={(projectId) => update({ projectId })}
-            />
-            <form
-              className="flex min-w-0 items-center gap-1.5"
-              onSubmit={(event) => {
-                event.preventDefault()
-                update({ documentType: typeInput.trim() || null })
-              }}
-            >
-              <label htmlFor="document-type-filter" className="sr-only">
-                Document type filter
-              </label>
-              <input
-                id="document-type-filter"
-                aria-label="Document type filter"
-                value={typeInput}
-                onChange={(event) => setTypeInput(event.target.value)}
-                placeholder="Document type"
-                className="field max-w-[180px]"
-              />
-              <button type="submit" aria-label="Apply document type filter" className="btn-compact">
-                Apply
-              </button>
-            </form>
-          </div>
           {list.state.status === 'loading' && (
             <p className="p-4 text-[12px] text-muted">Loading documents…</p>
           )}
@@ -216,11 +319,13 @@ export default function DocumentsScreen({
                 firstHref={documentsHref({
                   projectId: route.projectId,
                   documentType: route.documentType,
+                  q: route.q,
                 })}
                 lastHref={documentsHref({
                   page: totalPages,
                   projectId: route.projectId,
                   documentType: route.documentType,
+                  q: route.q,
                 })}
               />
             ) : (
@@ -238,6 +343,7 @@ export default function DocumentsScreen({
                       page: route.page,
                       projectId: route.projectId,
                       documentType: route.documentType,
+                      q: route.q,
                     })}
                     data-resource-id={document.id}
                     aria-current={route.documentId === document.id ? 'true' : undefined}

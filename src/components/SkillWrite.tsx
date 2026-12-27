@@ -927,7 +927,7 @@ export function SkillImportForm({
       </label>
       <div>
         <button type="submit" className="btn-secondary" disabled={importing}>
-          {importing ? 'Importing…' : 'Import skill'}
+          {importing ? 'Importing…' : 'Import'}
         </button>
       </div>
       {state.status === 'imported' && (
