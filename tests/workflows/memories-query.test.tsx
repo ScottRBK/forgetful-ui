@@ -117,7 +117,7 @@ describe('Supported memory sorting and filtering', () => {
     const clear = screen.getByRole('link', { name: 'Clear filters' })
     expect(clear).toHaveAttribute('href', '#/memories?sort=importance&order=asc')
 
-    await user.click(screen.getByRole('button', { name: 'Refresh memories' }))
+    await user.click(screen.getByRole('button', { name: 'Refresh memories and detail' }))
     await waitFor(() => {
       expect(memoryRequest(fetcher)?.url.searchParams.get('importance_min')).toBe('7')
     })

@@ -47,6 +47,7 @@ export interface GraphRoute extends MemoryQuery {
   nodeTypes: GraphNodeType[]
   hiddenNodeTypes: GraphNodeType[]
   hiddenEdgeGroups: EdgeGroupId[]
+  crossPageEdges: boolean
 }
 
 export interface DashboardRoute {
@@ -118,6 +119,18 @@ export interface EntitiesRoute {
   q: string | null
 }
 
+export interface SessionsRoute {
+  kind: 'sessions'
+  sessionId: number | null
+  page: number
+}
+
+export interface SessionsRoute {
+  kind: 'sessions'
+  sessionId: number | null
+  page: number
+}
+
 export interface TimelineRoute {
   kind: 'timeline'
   page: number
@@ -141,6 +154,7 @@ export type AppRoute =
   | FilesRoute
   | SkillsRoute
   | EntitiesRoute
+  | SessionsRoute
   | TimelineRoute
   | UnknownRoute
 
@@ -327,6 +341,9 @@ export function parseRoute(hash: string): AppRoute {
       hiddenNodeTypes: normalizeHiddenGraphNodeTypes(
         (params.get('hide') ?? '').split(',').filter(Boolean),
       ),
+      // Cross-page memory links are on unless the shared link turned them
+      // off: the overview requested them before the toggle existed.
+      crossPageEdges: params.get('cross') !== '0',
       hiddenEdgeGroups: normalizeHiddenEdgeGroups(
         (params.get('hideEdges') ?? '').split(',').filter(Boolean),
       ),
@@ -434,6 +451,24 @@ export function parseRoute(hash: string): AppRoute {
     }
   }
 
+  if (first === 'sessions' && segments.length <= 2) {
+    const params = paramsOf(query)
+    return {
+      kind: 'sessions',
+      sessionId: segments[1] ? optionalPositiveInt(segments[1]) : null,
+      page: positiveInt(params.get('page'), 1),
+    }
+  }
+
+  if (first === 'sessions' && segments.length <= 2) {
+    const params = paramsOf(query)
+    return {
+      kind: 'sessions',
+      sessionId: segments[1] ? optionalPositiveInt(segments[1]) : null,
+      page: positiveInt(params.get('page'), 1),
+    }
+  }
+
   if (first === 'timeline' && segments.length === 1) {
     const params = paramsOf(query)
     return {
@@ -482,6 +517,7 @@ export function graphHref(params: {
   nodeTypes?: readonly GraphNodeType[]
   hiddenNodeTypes?: readonly GraphNodeType[]
   hiddenEdgeGroups?: readonly EdgeGroupId[]
+  crossPageEdges?: boolean
   sortBy?: MemorySortBy
   sortOrder?: MemorySortOrder
   importanceMin?: number | null
@@ -503,6 +539,7 @@ export function graphHref(params: {
     types: defaultTypes ? null : nodeTypes.join(','),
     hide: normalizeHiddenGraphNodeTypes(params.hiddenNodeTypes ?? []).join(','),
     hideEdges: normalizeHiddenEdgeGroups(params.hiddenEdgeGroups ?? []).join(','),
+    cross: params.crossPageEdges === false ? '0' : null,
   })
   return `#/graph${query}`
 }
@@ -644,6 +681,13 @@ export function timelineHref(params: {
     action: params.action ?? null,
   })
   return `#/timeline${query}`
+}
+
+export function sessionsHref(params: { sessionId?: number | null; page?: number } = {}): string {
+  const sessionId = params.sessionId ?? null
+  const page = params.page ?? 1
+  const query = queryString({ page: page > 1 ? page : null })
+  return sessionId === null ? `#/sessions${query}` : `#/sessions/${sessionId}${query}`
 }
 
 export function navigate(href: string): void {
