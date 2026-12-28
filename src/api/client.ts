@@ -323,6 +323,8 @@ export function searchMemoriesSemantic(
 ): Promise<MemorySemanticSearchResponse> {
   // Deliberately no query_context in the body: HTTP callers must be able to
   // search by meaning alone (ScottRBK/forgetful#268). Do not add a placeholder.
+  // The obsolete mode rides along only when the caller chose one, so the
+  // default (not obsolete) request is byte-identical to the historical one.
   const wireObsolete = obsoleteWireValue(obsolete)
   return postJson<MemorySemanticSearchResponse>(
     `${apiRoot()}/memories/search`,
@@ -443,6 +445,20 @@ export function getGraphOverview(
      * cluster can turn it off, which the shared URL records.
      */
     crossPageEdges?: boolean
+    /** Opt-in compact projection (servers that know it answer one
+     *  bounded whole-graph response; older servers ignore these
+     *  params and answer paginated — callers must check meta). */
+    projection?: 'compact'
+    maxNodes?: number
+    /**
+     * Graph obsolete mode (UI spelling), sent as the `obsolete` query
+     * parameter through `obsoleteWireValue`: `all` includes obsolete
+     * memories alongside current ones, `only` travels as `obsolete`
+     * and returns obsolete memories (with the neighbours the server
+     * keeps for them). Absent means the default not-obsolete view,
+     * which is also what a server that predates the parameter answers.
+     */
+    obsolete?: 'all' | 'only' | null
   },
   signal?: AbortSignal,
 ): Promise<GraphOverviewResponse> {
@@ -455,13 +471,22 @@ export function getGraphOverview(
       sort_by: 'created_at',
       sort_order: 'asc',
       cross_page_edges: params.crossPageEdges === false ? 'false' : 'true',
+      projection: params.projection,
+      max_nodes: params.maxNodes,
+      obsolete: obsoleteWireValue(params.obsolete),
     }),
     signal,
   )
 }
 
 export function getSubgraph(
-  params: { nodeId: string; depth: number; maxNodes: number },
+  params: {
+    nodeId: string
+    depth: number
+    maxNodes: number
+    /** Graph obsolete mode (`obsolete` query parameter); absent is the default not-obsolete view. */
+    obsolete?: 'all' | 'only' | null
+  },
   signal?: AbortSignal,
 ): Promise<SubgraphResponse> {
   const query = new URLSearchParams({
@@ -469,6 +494,8 @@ export function getSubgraph(
     depth: String(params.depth),
     max_nodes: String(params.maxNodes),
   })
+  const wireObsolete = obsoleteWireValue(params.obsolete)
+  if (wireObsolete) query.set('obsolete', wireObsolete)
   return getJson<SubgraphResponse>(`${apiRoot()}/graph/subgraph?${query.toString()}`, signal)
 }
 

@@ -52,6 +52,19 @@ export function linkPairKey(a: string, b: string): string {
   return a < b ? `${a}|${b}` : `${b}|${a}`
 }
 
+/**
+ * The node an activity frame reports as accessed, for the brief
+ * access highlight: a single-record read/query/access frame naming
+ * a graph node type. Collection-wide read/query frames (entity 0
+ * with a result count) name no node and highlight nothing.
+ */
+export function accessHighlightNodeId(frame: ActivityStreamFrame): string | null {
+  if (frame.action !== 'read' && frame.action !== 'queried' && frame.action !== 'accessed')
+    return null
+  if (frame.entity_id === 0 || !isGraphNodeType(frame.entity_type)) return null
+  return `${frame.entity_type}_${frame.entity_id}`
+}
+
 export function snapshotRecord(frame: ActivityStreamFrame): GraphNodeRecord | null {
   const snapshot = frame.snapshot
   if (!snapshot || !isGraphNodeType(frame.entity_type)) return null
@@ -290,7 +303,12 @@ export function useMergedGraph({
                 : null
           if (anchor === null) continue
           try {
-            const incoming = await getSubgraph({ nodeId: anchor, depth: 1, maxNodes: 25 })
+            const incoming = await getSubgraph({
+              nodeId: anchor,
+              depth: 1,
+              maxNodes: 25,
+              obsolete: scopeNow.obsolete ?? null,
+            })
             for (const node of incoming.nodes) {
               if (!presentIds.has(node.id) && !removedIds.has(node.id) && typeAllowed(node.type)) {
                 addedNodes.push(node)
@@ -340,6 +358,7 @@ export function useMergedGraph({
             nodeId: directId,
             depth: 1,
             maxNodes: remaining,
+            obsolete: scopeNow.obsolete ?? null,
           })
           // Reachability from what is already drawn (plus the scoped project).
           const seeds = new Set(presentIds)

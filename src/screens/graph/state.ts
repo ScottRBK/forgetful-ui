@@ -45,8 +45,6 @@ export type RecordCreatedHandler = (type: GraphNodeType, id: number, label?: str
  * `max_nodes` to its own graph limit, so the completeness line reports a
  * still-truncated unlimited view as capped rather than whole-account.
  */
-export const MAX_NODES = 100
-
 export const UNLIMITED_MAX_NODES = 100_000
 
 export function maxNodesForBudget(budget: GraphNodeBudget | null, fallback: number): number {
@@ -214,11 +212,11 @@ export interface OverviewData {
   pageLimit: number
   /** Transport that produced this data: 'compact' when the server
    *  answered the compact projection, null for the paginated walk. */
-  projection?: 'compact' | null
+  projection: 'compact' | null
   /** Server-reported whole-graph node total (compact meta), when known. */
-  nodesTotal?: number | null
+  nodesTotal: number | null
   /** Server-reported whole-graph edge total (compact meta), when known. */
-  edgesTotal?: number | null
+  edgesTotal: number | null
   /** Graph obsolete mode this data was fetched with (null = not obsolete). */
   obsolete?: 'all' | 'only' | null
 }
