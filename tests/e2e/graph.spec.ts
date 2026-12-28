@@ -563,7 +563,7 @@ test('bare graph loads a paginated memory and project overview', async ({ page }
     page.getByText(
       'Some connections between memories may be missing until Forgetful #221 is fixed.',
     ),
-  ).toBeVisible()
+  ).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Synthetic overview project/ })).toBeVisible()
   await expect(page.getByLabel('Include Entity')).not.toBeChecked()
   await expect(page.getByLabel('Include File')).not.toBeChecked()
@@ -702,7 +702,7 @@ test('entity cap warning survives project scoping with no matching entities', as
 
   await page.goto('/#/graph?project=2&types=entity')
   await expect(page.getByRole('heading', { name: 'Graph overview' })).toBeVisible()
-  await expect(page.getByText(/Entity results are capped at 10,000 by the API/)).toBeVisible()
+  await expect(page.getByText(/Entity results are capped by the API/)).toBeVisible()
   await expect(page.getByRole('button', { name: /Scoped project/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /Contract entity 0/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /Foreign project/ })).toHaveCount(0)

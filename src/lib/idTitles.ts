@@ -45,8 +45,9 @@ interface Deferred {
 }
 
 // No session cache: titles are de-duplicated only while a request is in
-// flight, so a refresh or remount always re-resolves and a rename elsewhere
-// cannot strand a stale chip label. One pending entry per id covers both
+// flight, so a remount always re-resolves. Mounted hooks re-resolve when
+// the cache is explicitly cleared (explicit refreshes and post-write
+// refetches), via the subscription below. One pending entry per id covers both
 // queued-but-unsent ids and ids in a request already in flight, so
 // concurrent askers join the same work.
 const pending: Record<IdTitleKind, Map<number, Deferred>> = {
@@ -81,6 +82,21 @@ const unavailable: Record<IdTitleKind, boolean> = {
   codeArtifact: false,
 }
 
+let cacheVersion = 0
+const cacheListeners = new Set<() => void>()
+
+/** Subscribes to cache clears so mounted title hooks re-resolve afterwards. */
+export function subscribeIdTitleCache(listener: () => void): () => void {
+  cacheListeners.add(listener)
+  return () => {
+    cacheListeners.delete(listener)
+  }
+}
+
+export function idTitleCacheVersion(): number {
+  return cacheVersion
+}
+
 export function clearIdTitleCache(): void {
   for (const kind of ['memory', 'task', 'document', 'file', 'codeArtifact'] as const) {
     for (const entry of pending[kind].values()) entry.resolve(new Map())
@@ -89,6 +105,8 @@ export function clearIdTitleCache(): void {
     scheduled[kind] = false
     unavailable[kind] = false
   }
+  cacheVersion += 1
+  for (const listener of cacheListeners) listener()
 }
 
 function usableIds(ids: readonly number[]): number[] {
@@ -130,6 +148,11 @@ function flushQueue(kind: IdTitleKind): void {
 
   for (let start = 0; start < ids.length; start += MAX_IDS_PER_REQUEST) {
     const chunk = ids.slice(start, start + MAX_IDS_PER_REQUEST)
+    // Capture the pending entries this request answers. A cache clear
+    // resolves and forgets them, and a re-resolve creates fresh entries for
+    // the same ids; looking entries up again at completion would let this
+    // fetch resolve a newer generation's entry with its older titles.
+    const chunkEntries = chunk.map((id) => pending[kind].get(id))
     void (async () => {
       const found = new Map<number, string>()
       try {
@@ -144,10 +167,13 @@ function flushQueue(kind: IdTitleKind): void {
           unavailable[kind] = true
         }
       } finally {
-        for (const id of chunk) {
-          const entry = pending[kind].get(id)
-          pending[kind].delete(id)
-          entry?.resolve(found.has(id) ? new Map([[id, found.get(id) as string]]) : new Map())
+        for (let index = 0; index < chunk.length; index += 1) {
+          const id = chunk[index] as number
+          const entry = chunkEntries[index]
+          if (entry !== undefined && pending[kind].get(id) === entry) {
+            pending[kind].delete(id)
+            entry.resolve(found.has(id) ? new Map([[id, found.get(id) as string]]) : new Map())
+          }
         }
       }
     })()
