@@ -1,12 +1,22 @@
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import App from '../../src/App'
-import { entitiesHref, memoriesHref } from '../../src/router'
-import { deferred, type FetchStub, installFetchStub, jsonResponse } from '../helpers/fetchStub'
+import { parseRoute } from '../../src/router'
+import {
+  echoPageResponse,
+  installFetchStub,
+  jsonResponse,
+  pagedResponse,
+  type RouteStub,
+} from '../helpers/fetchStub'
 import { memory, project } from '../helpers/synthetic'
 
-const connectionRoutes = [
+// The standalone search page is gone: its address resolves to graph
+// state (the memories panel with the query applied). Entity results
+// from the old global search have no graph equivalent; the entities
+// panel takes the same query on its own (covered below).
+const connectionRoutes: RouteStub[] = [
   { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
   {
     match: '/api/v1/auth/info',
@@ -14,631 +24,378 @@ const connectionRoutes = [
   },
   {
     match: '/api/v1/projects',
-    handler: () => jsonResponse({ projects: [project(1, 'Synthetic project')], total: 1 }),
+    handler: (request) => pagedResponse([project(7, 'Synthetic project')], request, 'projects'),
   },
 ]
 
-function apiRequests(fetcher: FetchStub, pathname: string) {
-  return fetcher.requests.filter((request) => request.url.pathname === pathname)
-}
+beforeEach(() => {
+  Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+  window.localStorage.clear()
+})
 
-function searchParamsRecord(url: URL): Record<string, string> {
-  const record: Record<string, string> = {}
-  url.searchParams.forEach((value, key) => {
-    record[key] = value
-  })
-  return record
-}
-
-function syntheticEntity(id: number, name: string, entityType = 'Organization') {
-  return {
-    id,
-    name,
-    entity_type: entityType,
-    tags: [],
-    aka: [],
-    project_ids: [1],
-    created_at: '2026-01-01T00:00:00Z',
-    updated_at: '2026-01-02T00:00:00Z',
-  }
-}
-
-function searchConnectionRoutes(
-  routes: { match: string; handler: Parameters<typeof installFetchStub>[0][number]['handler'] }[],
-) {
-  return installFetchStub([...connectionRoutes, ...routes])
-}
-
-function stableSearchSuccessRoutes() {
-  return [
-    {
-      match: '/api/v1/memories',
-      handler: () =>
-        jsonResponse({
-          memories: [memory(1, { title: 'Stable memory' })],
-          total: 1,
-          limit: 10,
-          offset: 0,
-        }),
-    },
-    {
-      match: '/api/v1/entities',
-      handler: () =>
-        jsonResponse({
-          entities: [syntheticEntity(2, 'Stable entity')],
-          total: 1,
-          limit: 10,
-          offset: 0,
-        }),
-    },
-  ] as const
-}
-
-describe('Global search screen', () => {
-  it('shows the empty state with focus and no list API calls when q is absent', async () => {
-    window.history.replaceState(null, '', '/#/search')
-    const fetcher = installFetchStub([...connectionRoutes])
-
-    render(<App />)
-    expect(await screen.findByText('Type to search memories and entities')).toBeInTheDocument()
-
-    const input = screen.getByLabelText('Search memories and entities')
-    expect(input).toHaveFocus()
-    expect(apiRequests(fetcher, '/api/v1/memories')).toHaveLength(0)
-    expect(apiRequests(fetcher, '/api/v1/entities')).toHaveLength(0)
-  })
-
-  it('loads both sections for a committed q with exact query params and row links', async () => {
-    window.history.replaceState(null, '', '/#/search?q=acme')
-    const fetcher = installFetchStub([
-      ...connectionRoutes,
-      {
-        match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [memory(42, { title: 'Acme release notes', importance: 8 })],
-            total: 3,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () =>
-          jsonResponse({
-            entities: [syntheticEntity(7, 'Acme Corp')],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-    ])
-
-    render(<App />)
-
-    await waitFor(() => {
-      expect(apiRequests(fetcher, '/api/v1/memories')).toHaveLength(1)
-      expect(apiRequests(fetcher, '/api/v1/entities')).toHaveLength(1)
-    })
-
-    const memoryCall = apiRequests(fetcher, '/api/v1/memories')[0]
-    const entityCall = apiRequests(fetcher, '/api/v1/entities')[0]
-    if (!memoryCall || !entityCall) throw new Error('Expected memory and entity list calls')
-    expect(searchParamsRecord(memoryCall.url)).toEqual({
-      q: 'acme',
-      limit: '10',
-      offset: '0',
-      sort_by: 'updated_at',
-      sort_order: 'desc',
-    })
-    expect(searchParamsRecord(entityCall.url)).toEqual({
-      q: 'acme',
-      limit: '10',
-      offset: '0',
-    })
-
-    expect(screen.getByRole('heading', { name: /Memories \(3\)/ })).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: /Entities \(1\)/ })).toBeInTheDocument()
-
-    const memoryLink = screen.getByRole('link', { name: /Acme release notes/ })
-    expect(memoryLink).toHaveAttribute('href', '#/memories/42?q=acme')
-    expect(within(memoryLink).getByText('8')).toBeInTheDocument()
-
-    const entityLink = screen.getByRole('link', { name: /Acme Corp/ })
-    expect(entityLink).toHaveAttribute('href', entitiesHref({ entityId: 7, q: 'acme' }))
-    expect(within(entityLink).getByText('Organization')).toBeInTheDocument()
-  })
-
-  it('hides See all links when section total equals 10', async () => {
-    window.history.replaceState(null, '', '/#/search?q=acme')
-    installFetchStub([
-      ...connectionRoutes,
-      {
-        match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: Array.from({ length: 10 }, (_, index) =>
-              memory(100 + index, { title: `Memory ${index}` }),
-            ),
-            total: 10,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () =>
-          jsonResponse({
-            entities: [syntheticEntity(1, 'Entity at ten')],
-            total: 10,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-    ])
-
-    render(<App />)
-    await screen.findByRole('heading', { name: /Memories \(10\)/ })
-    expect(screen.queryByRole('link', { name: /See all/ })).not.toBeInTheDocument()
-  })
-
-  it('shows See all links only when a section total exceeds 10', async () => {
-    window.history.replaceState(null, '', '/#/search?q=acme')
-    installFetchStub([
-      ...connectionRoutes,
-      {
-        match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [],
-            total: 11,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () =>
-          jsonResponse({
-            entities: [syntheticEntity(1, 'Acme one')],
-            total: 3,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-    ])
-
-    render(<App />)
-    expect(await screen.findByRole('link', { name: 'See all 11' })).toHaveAttribute(
-      'href',
-      memoriesHref({ q: 'acme' }),
+describe('graph search obsolete indicator', () => {
+  it('marks obsolete memory hits with the same Obsolete indicator as the memory browser', async () => {
+    // q drives the rs32 panel; sq + graphObsolete=all drive the
+    // projection-layer panel (which filters obsolete hits by default).
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?browser=search&q=acme&sq=acme&types=memory&graphObsolete=all&obsolete=all',
     )
-    expect(screen.queryByRole('link', { name: 'See all 3' })).not.toBeInTheDocument()
-  })
-
-  it('isolates memory errors from the entities section and retries memories only', async () => {
-    window.history.replaceState(null, '', '/#/search?q=acme')
-    let memoryAttempts = 0
-    const fetcher = searchConnectionRoutes([
-      {
-        match: '/api/v1/memories',
-        handler: () => {
-          memoryAttempts += 1
-          if (memoryAttempts === 1) return jsonResponse({ error: 'Temporary failure' }, 503)
-          return jsonResponse({
-            memories: [memory(3, { title: 'Recovered memory' })],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          })
-        },
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () =>
-          jsonResponse({
-            entities: [syntheticEntity(4, 'Stable entity')],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-    ])
-
-    render(<App />)
-    expect(await screen.findByRole('link', { name: /Stable entity/ })).toBeInTheDocument()
-    const memoryAlert = await screen.findByRole('alert')
-    expect(memoryAlert).toHaveTextContent('Could not load memories')
-
-    const entityCallsBefore = apiRequests(fetcher, '/api/v1/entities').length
-    await userEvent.setup().click(within(memoryAlert).getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByRole('link', { name: /Recovered memory/ })).toBeInTheDocument()
-    expect(memoryAttempts).toBe(2)
-    expect(apiRequests(fetcher, '/api/v1/entities')).toHaveLength(entityCallsBefore)
-  })
-
-  it('retries failed search sections independently when both requests fail', async () => {
-    window.history.replaceState(null, '', '/#/search?q=acme')
-    let memoryAttempts = 0
-    let entityAttempts = 0
-    const fetcher = searchConnectionRoutes([
-      {
-        match: '/api/v1/memories',
-        handler: () => {
-          memoryAttempts += 1
-          if (memoryAttempts === 1) return jsonResponse({ error: 'Memory outage' }, 503)
-          return jsonResponse({
-            memories: [memory(5, { title: 'Memory after retry' })],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          })
-        },
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () => {
-          entityAttempts += 1
-          if (entityAttempts === 1) return jsonResponse({ error: 'Entity outage' }, 503)
-          return jsonResponse({
-            entities: [syntheticEntity(6, 'Entity after retry')],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          })
-        },
-      },
-    ])
-
-    render(<App />)
-    const alerts = await screen.findAllByRole('alert')
-    expect(alerts).toHaveLength(2)
-    const memoryAlert = alerts.find((alert) => within(alert).queryByText('Could not load memories'))
-    const entityAlert = alerts.find((alert) => within(alert).queryByText('Could not load entities'))
-    if (!memoryAlert || !entityAlert) throw new Error('Expected separate memory and entity alerts')
-
-    await userEvent.setup().click(within(memoryAlert).getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByRole('link', { name: /Memory after retry/ })).toBeInTheDocument()
-    expect(memoryAttempts).toBe(2)
-    expect(entityAttempts).toBe(1)
-
-    const entityCallsBefore = apiRequests(fetcher, '/api/v1/entities').length
-    const entityAlertAfterMemoryRetry = await screen.findByRole('alert')
-    expect(entityAlertAfterMemoryRetry).toHaveTextContent('Could not load entities')
-    await userEvent
-      .setup()
-      .click(within(entityAlertAfterMemoryRetry).getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByRole('link', { name: /Entity after retry/ })).toBeInTheDocument()
-    expect(entityAttempts).toBe(2)
-    expect(apiRequests(fetcher, '/api/v1/entities')).toHaveLength(entityCallsBefore + 1)
-  })
-
-  it('isolates entity errors from the memories section and retries entities only', async () => {
-    window.history.replaceState(null, '', '/#/search?q=acme')
-    let entityAttempts = 0
-    const fetcher = searchConnectionRoutes([
-      {
-        match: '/api/v1/memories',
-        handler: stableSearchSuccessRoutes()[0].handler,
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () => {
-          entityAttempts += 1
-          if (entityAttempts === 1) return jsonResponse({ error: 'Temporary failure' }, 503)
-          return jsonResponse({
-            entities: [syntheticEntity(2, 'Recovered entity')],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          })
-        },
-      },
-    ])
-
-    render(<App />)
-    expect(await screen.findByRole('link', { name: /Stable memory/ })).toBeInTheDocument()
-    const entityAlert = await screen.findByRole('alert')
-    expect(entityAlert).toHaveTextContent('Could not load entities')
-
-    const memoryCallsBefore = apiRequests(fetcher, '/api/v1/memories').length
-    await userEvent.setup().click(within(entityAlert).getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByRole('link', { name: /Recovered entity/ })).toBeInTheDocument()
-    expect(entityAttempts).toBe(2)
-    expect(apiRequests(fetcher, '/api/v1/memories')).toHaveLength(memoryCallsBefore)
-  })
-
-  it('shows a per-section empty state without affecting the other section', async () => {
-    window.history.replaceState(null, '', '/#/search?q=acme')
+    const memoryRequests: URL[] = []
     installFetchStub([
       ...connectionRoutes,
-      {
-        match: '/api/v1/memories',
-        handler: () => jsonResponse({ memories: [], total: 0, limit: 10, offset: 0 }),
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () =>
-          jsonResponse({
-            entities: [syntheticEntity(3, 'Only entity')],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-    ])
-
-    render(<App />)
-    expect(await screen.findByText('No memories match')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Only entity/ })).toBeInTheDocument()
-  })
-
-  it('aborts stale requests on submit and ignores typing without submit', async () => {
-    const slowFirstMemories = deferred<Response>()
-    const slowFirstEntities = deferred<Response>()
-    const alphaSignals: { memory: AbortSignal | null; entity: AbortSignal | null } = {
-      memory: null,
-      entity: null,
-    }
-    window.history.replaceState(null, '', '/#/search?q=alpha')
-    const fetcher = searchConnectionRoutes([
       {
         match: '/api/v1/memories',
         handler: (request) => {
-          const q = request.url.searchParams.get('q')
-          if (q === 'alpha') {
-            alphaSignals.memory = request.signal
-            return slowFirstMemories.promise
-          }
-          return jsonResponse({
-            memories: [memory(9, { title: 'Fresh memory row' })],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          })
-        },
-      },
-      {
-        match: '/api/v1/entities',
-        handler: (request) => {
-          const q = request.url.searchParams.get('q')
-          if (q === 'alpha') {
-            alphaSignals.entity = request.signal
-            return slowFirstEntities.promise
-          }
-          return jsonResponse({
-            entities: [syntheticEntity(10, 'Fresh entity row')],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          })
+          memoryRequests.push(request.url)
+          return echoPageResponse(
+            [
+              memory(101, { title: 'Acme obsolete hit', is_obsolete: true }),
+              memory(102, { title: 'Acme fresh hit', is_obsolete: false }),
+            ],
+            request,
+            'memories',
+            2,
+          )
         },
       },
     ])
-
     render(<App />)
-    const user = userEvent.setup()
-    const input = await screen.findByLabelText('Search memories and entities')
-    const beforeTyping = apiRequests(fetcher, '/api/v1/memories').length
-    const beforeTypingEntities = apiRequests(fetcher, '/api/v1/entities').length
+    const obsoleteHit = await screen.findByRole('button', { name: /Acme obsolete hit/ })
+    // The indicator rides on the obsolete hit row itself, with the
+    // memory browser's copper styling, and not on the fresh hit.
+    expect(within(obsoleteHit).getByText('Obsolete').className).toContain('text-copper')
+    expect(
+      within(screen.getByRole('button', { name: /Acme fresh hit/ })).queryByText('Obsolete'),
+    ).not.toBeInTheDocument()
+    // The active obsolete filter rides the request to the server.
+    expect(memoryRequests.length).toBeGreaterThan(0)
+    expect(memoryRequests.every((u) => u.searchParams.get('obsolete') === 'all')).toBe(true)
+  })
+})
 
-    await user.type(input, 'beta')
-    expect(apiRequests(fetcher, '/api/v1/memories')).toHaveLength(beforeTyping)
-    expect(apiRequests(fetcher, '/api/v1/entities')).toHaveLength(beforeTypingEntities)
-
-    await user.click(screen.getByRole('button', { name: 'Apply search' }))
-    expect(await screen.findByRole('link', { name: /Fresh memory row/ })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Fresh entity row/ })).toBeInTheDocument()
-    expect(alphaSignals.memory).not.toBeNull()
-    expect(alphaSignals.entity).not.toBeNull()
-    expect(alphaSignals.memory?.aborted).toBe(true)
-    expect(alphaSignals.entity?.aborted).toBe(true)
-
-    slowFirstMemories.resolve(
-      jsonResponse({
-        memories: [memory(8, { title: 'Stale memory row' })],
-        total: 1,
-        limit: 10,
-        offset: 0,
-      }),
-    )
-    slowFirstEntities.resolve(
-      jsonResponse({
-        entities: [syntheticEntity(11, 'Stale entity row')],
-        total: 1,
-        limit: 10,
-        offset: 0,
-      }),
-    )
-    await new Promise((resolve) => setTimeout(resolve, 30))
-    expect(screen.queryByText('Stale memory row')).not.toBeInTheDocument()
-    expect(screen.queryByText('Stale entity row')).not.toBeInTheDocument()
+describe('legacy search address', () => {
+  it('parses to the search panel with the query as a graph parameter', () => {
+    const route = parseRoute('#/search?q=acme')
+    expect(route.kind).toBe('graph')
+    if (route.kind !== 'graph') throw new Error('expected graph route')
+    expect(route.browser).toBe('search')
+    expect(route.searchQ).toBe('acme')
+    expect(route.q).toBeNull()
+    expect(route.focus).toBeNull()
   })
 
-  it('submits the global search when Enter is pressed in the query field', async () => {
-    window.history.replaceState(null, '', '/#/search')
-    const fetcher = installFetchStub([
-      ...connectionRoutes,
-      {
-        match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [memory(12, { title: 'Enter search memory' })],
-            total: 1,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () => jsonResponse({ entities: [], total: 0, limit: 10, offset: 0 }),
-      },
-    ])
-
-    render(<App />)
-    const user = userEvent.setup()
-    const input = await screen.findByLabelText('Search memories and entities')
-    await user.type(input, 'gamma{Enter}')
-
-    expect(window.location.hash).toBe('#/search?q=gamma')
-    expect(input).toHaveFocus()
-    await user.type(input, 'x')
-    expect(input).toHaveValue('gammax')
-    expect(await screen.findByRole('link', { name: /Enter search memory/ })).toBeInTheDocument()
-    expect(apiRequests(fetcher, '/api/v1/memories')).toHaveLength(1)
-  })
-
-  it('keeps untrimmed q in the URL, API calls, and See all links', async () => {
-    window.history.replaceState(null, '', '/#/search?q=%20acme')
-    const fetcher = installFetchStub([
-      ...connectionRoutes,
-      {
-        match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [],
-            total: 42,
-            limit: 10,
-            offset: 0,
-          }),
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () => jsonResponse({ entities: [], total: 0, limit: 10, offset: 0 }),
-      },
-    ])
-
-    render(<App />)
-    await waitFor(() => {
-      expect(apiRequests(fetcher, '/api/v1/memories')[0]?.url.searchParams.get('q')).toBe(' acme')
-    })
-    expect(apiRequests(fetcher, '/api/v1/entities')[0]?.url.searchParams.get('q')).toBe(' acme')
-    expect(screen.getByRole('link', { name: 'See all 42' })).toHaveAttribute(
-      'href',
-      memoriesHref({ q: ' acme' }),
-    )
-
-    const user = userEvent.setup()
-    await user.clear(screen.getByLabelText('Search memories and entities'))
-    await user.click(screen.getByRole('button', { name: 'Apply search' }))
-    expect(window.location.hash).toBe('#/search')
-    expect(await screen.findByText('Type to search memories and entities')).toBeInTheDocument()
-  })
-
-  it('surfaces malformed memory and entity pages as section errors', async () => {
-    window.history.replaceState(null, '', '/#/search?q=acme')
+  it('keeps graph search sq separate from the memories browser q', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=memories&q=alpha')
     installFetchStub([
       ...connectionRoutes,
       {
         match: '/api/v1/memories',
-        handler: () => jsonResponse({ total: 12, limit: 10, offset: 0 }),
+        handler: (request) =>
+          echoPageResponse([memory(101, { title: 'Alpha memory' })], request, 'memories', 1),
       },
       {
-        match: '/api/v1/entities',
+        match: '/api/v1/graph',
         handler: () =>
           jsonResponse({
-            entities: [syntheticEntity(21, 'Counted entity'), null],
-            total: 2,
-            limit: 10,
-            offset: 0,
+            nodes: [
+              {
+                id: 'memory_101',
+                type: 'memory',
+                label: 'Alpha memory',
+                data: { id: 101, importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: {
+              memory_count: 1,
+              total_memory_count: 1,
+              offset: 0,
+              limit: 100,
+              has_more: false,
+              entity_count: 0,
+              project_count: 0,
+              document_count: 0,
+              code_artifact_count: 0,
+              file_count: 0,
+              skill_count: 0,
+              plan_count: 0,
+              task_count: 0,
+              edge_count: 0,
+            },
           }),
       },
     ])
-
     render(<App />)
-    const alerts = await screen.findAllByRole('alert')
-    expect(alerts.some((alert) => alert.textContent?.includes('Could not load memories'))).toBe(
-      true,
-    )
-    expect(alerts.some((alert) => alert.textContent?.includes('Could not load entities'))).toBe(
-      true,
-    )
-    expect(screen.queryByText('No memories match')).not.toBeInTheDocument()
-    expect(screen.queryByRole('link', { name: /Counted entity/ })).not.toBeInTheDocument()
+    const user = userEvent.setup()
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    await user.keyboard('/')
+    const search = await screen.findByLabelText('Search selected node types')
+    await user.type(search, 'beta')
+    await user.keyboard('{Enter}')
+    await waitFor(() => expect(window.location.hash).toContain('sq=beta'))
+    expect(window.location.hash).toContain('q=alpha')
+    await user.click(screen.getByRole('button', { name: 'Close Search panel' }))
+    await waitFor(() => expect(window.location.hash).not.toContain('sq='))
+    expect(window.location.hash).not.toContain('browser=search')
+    // The memories browser query survives untouched.
+    expect(window.location.hash).toContain('q=alpha')
   })
 
-  it('syncs the search input when hashchange navigates between queries', async () => {
-    window.history.replaceState(null, '', '/#/search?q=alpha')
-    installFetchStub([
-      ...connectionRoutes,
-      {
-        match: '/api/v1/memories',
-        handler: () => jsonResponse({ memories: [], total: 0, limit: 10, offset: 0 }),
-      },
-      {
-        match: '/api/v1/entities',
-        handler: () => jsonResponse({ entities: [], total: 0, limit: 10, offset: 0 }),
-      },
-    ])
-
-    render(<App />)
-    const input = await screen.findByLabelText('Search memories and entities')
-    expect(input).toHaveValue('alpha')
-
-    window.history.replaceState(null, '', '/#/search?q=beta')
-    window.dispatchEvent(new HashChangeEvent('hashchange'))
-    expect(await screen.findByDisplayValue('beta')).toBeInTheDocument()
-
-    window.history.replaceState(null, '', '/#/search?q=alpha')
-    window.dispatchEvent(new HashChangeEvent('hashchange'))
-    expect(await screen.findByDisplayValue('alpha')).toBeInTheDocument()
-  })
-
-  it('URL-encodes special characters in q for API calls and navigation links', async () => {
-    const rawQ = 'a&b+c%20'
-    window.history.replaceState(null, '', `/#/search?q=${encodeURIComponent(rawQ)}`)
+  it('searches only the selected node types', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=search&sq=acme&types=memory')
     const fetcher = installFetchStub([
       ...connectionRoutes,
       {
         match: '/api/v1/memories',
-        handler: () =>
-          jsonResponse({
-            memories: [],
-            total: 11,
-            limit: 10,
-            offset: 0,
-          }),
+        handler: (request) =>
+          echoPageResponse([memory(101, { title: 'Acme hit memory' })], request, 'memories', 1),
       },
       {
         match: '/api/v1/entities',
+        handler: (request) => echoPageResponse([], request, 'entities', 0),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Acme hit memory/ })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Entities' })).not.toBeInTheDocument()
+    expect(fetcher.requests.some((request) => request.url.pathname === '/api/v1/entities')).toBe(
+      false,
+    )
+  })
+
+  it('graph search memory hits follow graphObsolete=only', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?browser=search&sq=acme&types=memory&graphObsolete=only',
+    )
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: (request) =>
+          echoPageResponse(
+            [
+              memory(101, { title: 'Acme live memory', is_obsolete: false }),
+              memory(102, { title: 'Acme retired memory', is_obsolete: true }),
+            ],
+            request,
+            'memories',
+            2,
+          ),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Acme retired memory/ })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Acme live memory/ })).not.toBeInTheDocument()
+    const memoryRequest = fetcher.requests.find(
+      (request) => request.url.pathname === '/api/v1/memories',
+    )
+    expect(memoryRequest?.url.searchParams.get('include_obsolete')).toBe('true')
+  })
+
+  it('searches every selected type, grouped with totals', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?browser=search&sq=acme&types=memory,project,entity,document,code_artifact,file,skill,plan,task',
+    )
+    installFetchStub([
+      {
+        match: '/api/v1/projects',
+        handler: (request) =>
+          echoPageResponse([project(7, 'Acme project')], request, 'projects', 1),
+      },
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: (request) =>
+          echoPageResponse([memory(101, { title: 'Acme hit memory' })], request, 'memories', 1),
+      },
+      {
+        match: '/api/v1/entities',
+        handler: (request) => echoPageResponse([], request, 'entities', 0),
+      },
+      {
+        match: '/api/v1/documents',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 201, title: 'Acme document', document_type: 'note' }],
+            request,
+            'documents',
+            1,
+          ),
+      },
+      {
+        match: '/api/v1/code-artifacts',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 301, title: 'Acme code', language: 'TypeScript' }],
+            request,
+            'code_artifacts',
+            1,
+          ),
+      },
+      {
+        match: '/api/v1/files',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 401, filename: 'acme.txt', mime_type: 'text/plain' }],
+            request,
+            'files',
+            1,
+          ),
+      },
+      {
+        match: '/api/v1/skills',
+        handler: (request) =>
+          echoPageResponse([{ id: 501, name: 'Acme skill', importance: 5 }], request, 'skills', 1),
+      },
+      {
+        match: '/api/v1/plans',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 55, title: 'Acme plan', status: 'active', project_id: 7 }],
+            request,
+            'plans',
+            1,
+          ),
+      },
+      {
+        match: '/api/v1/tasks',
+        handler: (request) =>
+          echoPageResponse(
+            [{ id: 66, title: 'Acme task', state: 'todo', plan_id: 55 }],
+            request,
+            'tasks',
+            1,
+          ),
+      },
+    ])
+    render(<App />)
+    expect(await screen.findByRole('button', { name: /Acme hit memory/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme project/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme document/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme code/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /acme\.txt/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme skill/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme plan/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Acme task/ })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: /Entities \(0\)/ })).toBeInTheDocument()
+  })
+
+  it('opens the search panel filtered by the search query', async () => {
+    window.history.replaceState(null, '', '/#/search?q=acme&types=memory,entity')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/graph/subgraph',
         handler: () =>
           jsonResponse({
-            entities: [syntheticEntity(30, 'Special entity')],
-            total: 1,
-            limit: 10,
-            offset: 0,
+            nodes: [
+              {
+                id: 'memory_101',
+                type: 'memory',
+                label: 'Acme hit memory',
+                depth: 0,
+                data: { id: 101, title: 'Acme hit memory', importance: 5 },
+              },
+            ],
+            edges: [],
+            meta: { center_node_id: 'memory_101', depth: 1, truncated: false },
           }),
+      },
+      {
+        match: '/api/v1/memories/101',
+        handler: () => jsonResponse(memory(101, { title: 'Acme hit memory' })),
+      },
+      {
+        match: '/api/v1/memories',
+        handler: (request) =>
+          echoPageResponse([memory(101, { title: 'Acme hit memory' })], request, 'memories', 1),
+      },
+      {
+        match: '/api/v1/entities',
+        handler: (request) => echoPageResponse([], request, 'entities', 0),
       },
     ])
 
     render(<App />)
-    await waitFor(() => {
-      expect(apiRequests(fetcher, '/api/v1/memories')[0]?.url.searchParams.get('q')).toBe(rawQ)
-      expect(apiRequests(fetcher, '/api/v1/entities')[0]?.url.searchParams.get('q')).toBe(rawQ)
-    })
 
-    expect(screen.getByRole('link', { name: 'See all 11' })).toHaveAttribute(
-      'href',
-      memoriesHref({ q: rawQ }),
-    )
-    expect(screen.getByRole('link', { name: /Special entity/ })).toHaveAttribute(
-      'href',
-      entitiesHref({ entityId: 30, q: rawQ }),
-    )
-    expect(window.location.hash).toBe(`#/search?q=${encodeURIComponent(rawQ)}`)
+    expect(await screen.findByRole('button', { name: /Acme hit memory/ })).toBeInTheDocument()
+    expect(await screen.findByText('No entities match')).toBeInTheDocument()
+    expect(await screen.findByRole('region', { name: 'Graph canvas' })).toBeInTheDocument()
+    const listRequest = fetcher.requests
+      .filter((request) => request.url.pathname === '/api/v1/memories')
+      .at(-1)
+    expect(listRequest?.url.searchParams.get('q')).toBe('acme')
+    await userEvent.click(screen.getByRole('button', { name: /Acme hit memory/ }))
+    // In-place selection: no navigation, detail opens in the right column.
+    expect(window.location.hash).not.toContain('node=memory_101')
+    expect(await screen.findByRole('heading', { name: 'Acme hit memory' })).toBeInTheDocument()
   })
 
-  it('places Search second in the sidebar and marks it active on the search route', async () => {
-    window.history.replaceState(null, '', '/#/search')
-    installFetchStub([...connectionRoutes])
+  it('updates the graph query when the panel search is submitted', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=memories')
+    installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/memories',
+        handler: (request) =>
+          echoPageResponse([memory(101, { title: 'Panel hit memory' })], request, 'memories', 1),
+      },
+    ])
 
     render(<App />)
-    await screen.findByText('Type to search memories and entities')
+    const user = userEvent.setup()
+    const search = await screen.findByLabelText('Search memories')
+    await user.type(search, 'beta')
+    await user.click(screen.getByRole('button', { name: 'Apply search' }))
 
-    const nav = screen.getByRole('navigation', { name: 'Main navigation' })
-    const links = within(nav).getAllByRole('link')
-    expect(links[0]).toHaveTextContent('Dashboard')
-    expect(links[1]).toHaveTextContent('Search')
-    expect(links[1]).toHaveAttribute('aria-current', 'page')
+    await waitFor(() => {
+      expect(window.location.hash).toContain('q=beta')
+    })
+    expect(window.location.hash).toContain('browser=memories')
+    expect(await screen.findByRole('link', { name: 'Panel hit memory' })).toBeInTheDocument()
+  })
+
+  it('opens the entities panel filtered by q as the entity-search equivalent', async () => {
+    window.history.replaceState(null, '', '/#/graph?browser=entities&q=acme')
+    const fetcher = installFetchStub([
+      ...connectionRoutes,
+      {
+        match: '/api/v1/entities',
+        handler: (request) =>
+          echoPageResponse(
+            [
+              {
+                id: 9,
+                name: 'Acme entity',
+                entity_type: 'Organization',
+                custom_type: null,
+                notes: '',
+                tags: [],
+                aka: [],
+                project_ids: [7],
+                created_at: '2026-01-01T00:00:00Z',
+                updated_at: '2026-01-02T00:00:00Z',
+              },
+            ],
+            request,
+            'entities',
+            1,
+          ),
+      },
+    ])
+
+    render(<App />)
+
+    expect(await screen.findByRole('link', { name: /Acme entity/ })).toBeInTheDocument()
+    const listRequest = fetcher.requests
+      .filter((request) => request.url.pathname === '/api/v1/entities')
+      .at(-1)
+    expect(listRequest?.url.searchParams.get('q')).toBe('acme')
   })
 })
