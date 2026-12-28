@@ -604,6 +604,8 @@ export function useUrlDetailSelection({
   return resolved
 }
 
+export type GraphSurfaceKey = 'stream' | 'detail' | 'board' | 'browser' | 'inView' | 'focus'
+
 export function useGraphEscapeStack({
   layout,
   setLayout,
@@ -618,6 +620,8 @@ export function useGraphEscapeStack({
   onCloseDetail,
   boardPlanId,
   onCloseBoard,
+  surfaceTouched,
+  onClearFocus,
 }: {
   layout: GraphLayoutState
   setLayout: React.Dispatch<React.SetStateAction<GraphLayoutState>>
@@ -632,6 +636,13 @@ export function useGraphEscapeStack({
   onCloseDetail: () => void
   boardPlanId: number | null
   onCloseBoard: () => void
+  /**
+   * Last-interacted stamps per surface (higher = more recent). Escape
+   * dismisses the most recently touched open surface; ties fall back
+   * to the fixed priority order below.
+   */
+  surfaceTouched?: Readonly<Partial<Record<GraphSurfaceKey, number>>>
+  onClearFocus?: () => void
 }): void {
   // Stepwise, innermost first: activity stream, task to plan, the
   // detail surface (back to the remembered browser), the browser
@@ -643,13 +654,6 @@ export function useGraphEscapeStack({
       if (event.defaultPrevented || event.repeat) return
       const target = event.target as HTMLElement | null
       if (typeof target?.closest === 'function' && target.closest('[data-budget-help-root]')) return
-      if (layout.streamOpen) {
-        setLayout((current) => ({ ...current, streamOpen: false }))
-        document.getElementById('toggle-stream-panel')?.focus()
-        event.stopPropagation()
-        event.preventDefault()
-        return
-      }
       const escapeNode = effectiveNodeRef.current
       // Task-to-plan only while the task detail is actually open; after
       // it closes, the route focus may still name the task (selection is
@@ -662,47 +666,79 @@ export function useGraphEscapeStack({
               ? (planContextTask?.planId ?? route.planAnchorId)
               : null
           : null
-      if (escapePlanId !== null) {
-        backToPlanRef.current(
-          escapePlanId,
-          escapeNode?.type === 'task'
-            ? (nodeNumber(escapeNode.id) ?? undefined)
-            : route.focus?.type === 'task'
-              ? route.focus.id
-              : undefined,
-        )
-        event.stopPropagation()
-        event.preventDefault()
-        return
+      const priority: GraphSurfaceKey[] = [
+        'stream',
+        'detail',
+        'board',
+        'browser',
+        'inView',
+        'focus',
+      ]
+      const open: GraphSurfaceKey[] = []
+      if (layout.streamOpen) open.push('stream')
+      if (leftView === 'detail' && detailVisible) open.push('detail')
+      if (boardPlanId !== null) open.push('board')
+      if (leftView === 'browser' && layout.leftOpen && browseCollection !== '') open.push('browser')
+      if (layout.inViewOpen) open.push('inView')
+      if (route.focus !== null && route.browserIdRaw === null && onClearFocus !== undefined) {
+        open.push('focus')
       }
-      if (boardPlanId !== null) {
-        onCloseBoard()
-        event.stopPropagation()
-        event.preventDefault()
-        return
+      if (open.length === 0) return
+      const touched = surfaceTouched ?? {}
+      let chosen = open[0]
+      if (chosen === undefined) return
+      for (const key of open.slice(1)) {
+        const ts = touched[key] ?? 0
+        const bestTs = touched[chosen] ?? 0
+        if (ts > bestTs || (ts === bestTs && priority.indexOf(key) < priority.indexOf(chosen))) {
+          chosen = key
+        }
       }
-      if (leftView === 'detail' && detailVisible) {
-        onCloseDetail()
-        event.stopPropagation()
-        event.preventDefault()
-        return
+      switch (chosen) {
+        case 'stream': {
+          setLayout((current) => ({ ...current, streamOpen: false }))
+          document.getElementById('toggle-stream-panel')?.focus()
+          break
+        }
+        case 'detail': {
+          if (escapePlanId !== null) {
+            backToPlanRef.current(
+              escapePlanId,
+              escapeNode?.type === 'task'
+                ? (nodeNumber(escapeNode.id) ?? undefined)
+                : route.focus?.type === 'task'
+                  ? route.focus.id
+                  : undefined,
+            )
+          } else {
+            onCloseDetail()
+          }
+          break
+        }
+        case 'board': {
+          onCloseBoard()
+          break
+        }
+        case 'browser': {
+          const closed = browseCollection
+          setBrowseCollection('')
+          navigate(graphRouteHref(route, { browser: null }))
+          setLayout((current) => ({ ...current, leftOpen: false }))
+          document.getElementById(`sidebar-type-${closed}`)?.focus()
+          break
+        }
+        case 'inView': {
+          setLayout((current) => ({ ...current, inViewOpen: false }))
+          document.getElementById('toggle-inview-panel')?.focus()
+          break
+        }
+        case 'focus': {
+          onClearFocus?.()
+          break
+        }
       }
-      if (leftView === 'browser' && layout.leftOpen && browseCollection !== '') {
-        const closed = browseCollection
-        setBrowseCollection('')
-        navigate(graphRouteHref(route, { browser: null }))
-        setLayout((current) => ({ ...current, leftOpen: false }))
-        document.getElementById(`sidebar-type-${closed}`)?.focus()
-        event.stopPropagation()
-        event.preventDefault()
-        return
-      }
-      if (layout.inViewOpen) {
-        setLayout((current) => ({ ...current, inViewOpen: false }))
-        document.getElementById('toggle-inview-panel')?.focus()
-        event.stopPropagation()
-        event.preventDefault()
-      }
+      event.stopPropagation()
+      event.preventDefault()
     }
     window.addEventListener('keydown', onKeyDown, true)
     return () => window.removeEventListener('keydown', onKeyDown, true)
@@ -720,6 +756,8 @@ export function useGraphEscapeStack({
     boardPlanId,
     onCloseBoard,
     planContextTask?.planId,
+    surfaceTouched,
+    onClearFocus,
   ])
 }
 

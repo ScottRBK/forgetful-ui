@@ -15,9 +15,9 @@ describe('node label painting', () => {
     expect(shouldDrawNodeLabel(memory, { selected: false, hovered: false, globalScale: 0.5 })).toBe(
       false,
     )
-    expect(shouldDrawNodeLabel(project, { selected: false, hovered: false, globalScale: 0.5 })).toBe(
-      true,
-    )
+    expect(
+      shouldDrawNodeLabel(project, { selected: false, hovered: false, globalScale: 0.5 }),
+    ).toBe(true)
   })
 
   it('hides the hovered node label so only its tooltip shows', () => {

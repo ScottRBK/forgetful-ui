@@ -379,6 +379,36 @@ function GraphShellOverview({
     setLayout,
   })
 
+  // Last-interacted surface stamps for Escape: each surface records
+  // a touch when it opens (effects declared lowest-priority first so
+  // URL-opened surfaces keep the historical fixed order on ties).
+  const surfaceTouchedRef = useRef<Record<string, number>>({})
+  const surfaceTouchSeqRef = useRef(0)
+  const touchSurface = useCallback((key: string) => {
+    surfaceTouchSeqRef.current += 1
+    surfaceTouchedRef.current[key] = surfaceTouchSeqRef.current
+  }, [])
+  const focusKey = route.focus !== null ? `${route.focus.type}_${route.focus.id}` : null
+  useEffect(() => {
+    if (focusKey !== null) touchSurface('focus')
+  }, [focusKey, touchSurface])
+  useEffect(() => {
+    if (layout.inViewOpen) touchSurface('inView')
+  }, [layout.inViewOpen, touchSurface])
+  useEffect(() => {
+    if (leftView === 'browser' && layout.leftOpen && browseCollection !== '')
+      touchSurface('browser')
+  }, [leftView, layout.leftOpen, browseCollection, touchSurface])
+  useEffect(() => {
+    if (boardPlanId !== null) touchSurface('board')
+  }, [boardPlanId, touchSurface])
+  useEffect(() => {
+    if (leftView === 'detail' && detailVisible) touchSurface('detail')
+  }, [leftView, detailVisible, touchSurface])
+  useEffect(() => {
+    if (effectiveStreamOpen) touchSurface('stream')
+  }, [effectiveStreamOpen, touchSurface])
+
   useGraphEscapeStack({
     layout,
     setLayout,
@@ -393,6 +423,8 @@ function GraphShellOverview({
     onCloseDetail: closeDetail,
     boardPlanId,
     onCloseBoard: () => closeBoardRef.current(),
+    surfaceTouched: surfaceTouchedRef.current,
+    onClearFocus: () => navigate(graphRouteHref(route, { focus: null, depth: 1 })),
   })
   const captureInspectorTrigger = useInspectorFocusReturn(effectiveId)
   captureRef.current = captureInspectorTrigger
