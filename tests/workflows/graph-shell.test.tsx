@@ -2066,18 +2066,23 @@ describe('stage-2 chrome behaviours', () => {
     window.history.replaceState(
       null,
       '',
-      '/#/graph?node=plan_55&browser=plans&browserId=55&board=55',
+      '/#/graph?browser=plans&browserId=55&board=55&boardMode=stacked',
     )
     installFetchStub(shellRoutes(false, false, false))
     render(<App />)
+    const user = userEvent.setup()
     expect(await screen.findByRole('region', { name: 'Task board' })).toBeInTheDocument()
-    // The canvas host carries the annotation-hidden marker while eclipsed,
-    // so no node labels or focused-node rings paint over the board.
+    await screen.findByRole('region', { name: 'Graph canvas' })
+    // Stacked: the canvas host paints annotations normally.
+    expect(document.querySelector('[data-hide-annotations="true"]')).toBeNull()
+    // Eclipsing the canvas hides its labels/rings: the host carries the
+    // annotation-hidden marker so nothing paints over the board.
+    await user.click(screen.getByRole('button', { name: 'Toggle board display mode' }))
     await waitFor(
       () => expect(document.querySelector('[data-hide-annotations="true"]')).not.toBeNull(),
-      { timeout: 30_000 },
+      { timeout: 10_000 },
     )
-  }, 40000)
+  }, 20000)
 
   it('advertises no Esc instruction in the board header', async () => {
     window.history.replaceState(

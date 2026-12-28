@@ -51,6 +51,7 @@ export function GraphCanvasPanel({
   loading = false,
   depth,
   accessHighlightId = null,
+  annotationsHidden = false,
 }: {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -62,9 +63,14 @@ export function GraphCanvasPanel({
   loading?: boolean
   depth?: number
   accessHighlightId?: string | null
+  annotationsHidden?: boolean
 }) {
   return (
-    <div className="absolute inset-0" aria-busy={loading || undefined}>
+    <div
+      className="absolute inset-0"
+      aria-busy={loading || undefined}
+      data-hide-annotations={annotationsHidden || undefined}
+    >
       <Suspense
         fallback={
           <div
@@ -86,6 +92,7 @@ export function GraphCanvasPanel({
           loading={loading}
           depth={depth}
           accessHighlightId={accessHighlightId}
+          hideAnnotations={annotationsHidden}
         />
       </Suspense>
       {loading && (
@@ -599,7 +606,6 @@ function TaskBoardSurface({
             {boardDetailLabel}
           </button>
         )}
-        <span className="text-[10px] text-muted-dark">Esc to close</span>
         <button
           type="button"
           className="btn-secondary ml-auto inline-flex items-center gap-1.5"
@@ -839,6 +845,7 @@ export function GraphBoardSection({
               theme={theme}
               loading={graphLoading}
               accessHighlightId={accessHighlightId}
+              annotationsHidden={boardEclipsed}
               depth={route.depth}
             />
           </div>

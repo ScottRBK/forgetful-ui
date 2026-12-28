@@ -25,6 +25,25 @@ import {
   syncGraphStore,
 } from './graphStore'
 
+export function shouldDrawNodeLabel(
+  node: { type: string },
+  opts: {
+    selected: boolean
+    hovered: boolean
+    globalScale: number
+    accessHighlighted?: boolean
+    annotationsHidden?: boolean
+  },
+): boolean {
+  if (opts.annotationsHidden === true) return false
+  // Hover shows the node's tooltip only; its painted label hides
+  // until the pointer leaves (a selected node keeps its label).
+  if (opts.hovered && !opts.selected) return false
+  if (node.type === 'project') return true
+  if (opts.selected || opts.accessHighlighted === true) return true
+  return node.type === 'memory' && opts.globalScale >= 1.15
+}
+
 interface GraphCanvasProps {
   nodes: GraphNodeRecord[]
   edges: SubgraphEdge[]
@@ -49,6 +68,11 @@ interface GraphCanvasProps {
    * and hover/selection highlights still win where they overlap.
    */
   accessHighlightId?: string | null
+  /**
+   * The task board eclipses the canvas: paint no node labels, centre
+   * rings or other annotations under it.
+   */
+  hideAnnotations?: boolean
 }
 
 const HIGHLIGHT = '#f6d7d6'
@@ -138,6 +162,7 @@ export default function GraphCanvas({
   loading = false,
   depth,
   accessHighlightId = null,
+  hideAnnotations = false,
 }: GraphCanvasProps) {
   const dark = theme !== 'light'
   const highlight = dark ? HIGHLIGHT : '#9d2c3d'
@@ -691,11 +716,13 @@ export default function GraphCanvas({
         const isCenter = node.id === centerId
         const highlighted = highlightedNodeIds.has(node.id)
         const accessHighlighted = node.id === accessHighlightId && !selected && !hovered
-        const showProjectLabel = node.type === 'project'
-        const showMemoryLabel =
-          node.type === 'memory' && (selected || hovered || globalScale >= 1.15)
-        const showLabel =
-          showProjectLabel || showMemoryLabel || selected || hovered || accessHighlighted
+        const showLabel = shouldDrawNodeLabel(node, {
+          selected,
+          hovered,
+          globalScale,
+          accessHighlighted,
+          annotationsHidden: hideAnnotations,
+        })
 
         context.beginPath()
         context.arc(x, y, radius, 0, Math.PI * 2)
@@ -723,13 +750,13 @@ export default function GraphCanvas({
                   : ringDefault
         context.stroke()
 
-        if (accessHighlighted) {
+        if (!hideAnnotations && accessHighlighted) {
           context.beginPath()
           context.arc(x, y, radius + 3.5, 0, Math.PI * 2)
           context.strokeStyle = accessRing
           context.lineWidth = 1.4
           context.stroke()
-        } else if (isCenter || highlighted) {
+        } else if (!hideAnnotations && (isCenter || highlighted)) {
           context.beginPath()
           context.arc(x, y, radius + 3.5, 0, Math.PI * 2)
           context.strokeStyle = highlighted ? ringOuterHighlighted : ringOuterCenter
@@ -764,6 +791,7 @@ export default function GraphCanvas({
       ringOuterHighlighted,
       accessHighlightId,
       accessRing,
+      hideAnnotations,
     ],
   )
 
