@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import App from '../../src/App'
@@ -83,9 +83,11 @@ describe('Memory list filters from #214', () => {
     await user.type(screen.getByLabelText('Updated to'), '2026-01-01T12:00')
     await user.click(screen.getByRole('button', { name: 'Apply updated range' }))
 
-    expect(screen.getByRole('alert')).toHaveTextContent(
-      'Updated from must not be after updated to.',
-    )
+    expect(
+      within(await screen.findByRole('complementary', { name: 'Collections dock' })).getByRole(
+        'alert',
+      ),
+    ).toHaveTextContent('Updated from must not be after updated to.')
     expect(fetcher.requests.length).toBe(before)
   })
 
@@ -113,13 +115,13 @@ describe('Memory list filters from #214', () => {
     await waitFor(() => {
       expect(memoryRequest(fetcher)?.url.searchParams.get('sort_by')).toBe('title')
     })
-    expect(window.location.hash).toBe('#/memories?sort=title')
+    expect(window.location.hash).toBe('#/graph?sort=title&browser=memories')
 
     await user.click(screen.getByRole('button', { name: 'Project' }))
     await waitFor(() => {
       expect(memoryRequest(fetcher)?.url.searchParams.get('sort_by')).toBe('project_name')
     })
-    expect(window.location.hash).toBe('#/memories?sort=project')
+    expect(window.location.hash).toBe('#/graph?sort=project&browser=memories')
   })
 
   it('clears an empty search q and does not send q to the API', async () => {
@@ -148,6 +150,6 @@ describe('Memory list filters from #214', () => {
     await waitFor(() => {
       expect(memoryRequest(fetcher)?.url.searchParams.has('q')).toBe(false)
     })
-    expect(window.location.hash).toBe('#/memories')
+    expect(window.location.hash).toBe('#/graph?browser=memories')
   })
 })
