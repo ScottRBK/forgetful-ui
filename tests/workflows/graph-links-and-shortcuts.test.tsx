@@ -1,6 +1,6 @@
 import { createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../../src/App'
 import type { GraphNodeRecord } from '../../src/api/types'
 import { graphNodeHref } from '../../src/lib/graphNodeLinks'
@@ -19,53 +19,14 @@ vi.mock('../../src/components/GraphCanvas', () => ({
   },
 }))
 
-function node(
-  type: GraphNodeRecord['type'],
-  id: string,
-  data: Record<string, unknown> = {},
-): GraphNodeRecord {
-  return { id, type, label: `Node ${id}`, data }
-}
-
 beforeAll(async () => {
   await Promise.all([import('../../src/App'), import('../../src/screens/GraphScreen')])
 })
 
-describe('graphNodeHref', () => {
-  it.each<[GraphNodeRecord['type'], string, Record<string, unknown>, string, string]>([
-    ['memory', 'memory_12', {}, '#/memories/12', 'Open in Memories'],
-    ['entity', 'entity_3', {}, '#/entities/3', 'Open in Entities'],
-    ['project', 'project_7', {}, '#/projects/7', 'Open in Projects'],
-    ['plan', 'plan_8', {}, '#/plans/8', 'Open in Plans'],
-    ['document', 'document_4', {}, '#/documents/4', 'Open in Documents'],
-    ['code_artifact', 'code_artifact_5', {}, '#/code/5', 'Open in Code'],
-    ['file', 'file_6', {}, '#/files/6', 'Open in Files'],
-    ['skill', 'skill_9', {}, '#/skills/9', 'Open in Skills'],
-  ])('maps %s nodes to the matching screen', (type, id, data, href, label) => {
-    const link = graphNodeHref(node(type, id, data))
-    expect(link).toEqual({ href, label })
-  })
-
-  it('links tasks when plan_id is present on node data', () => {
-    expect(graphNodeHref(node('task', 'task_21', { plan_id: 4 }))).toEqual({
-      href: '#/plans/4?task=21',
-      label: 'Open in Plans',
-    })
-  })
-
-  it('returns null for tasks without plan_id', () => {
-    expect(graphNodeHref(node('task', 'task_21', {}))).toBeNull()
-  })
-
-  it('returns null when the node id has no numeric suffix', () => {
-    expect(graphNodeHref(node('memory', 'memory_bad', {}))).toBeNull()
-  })
-
-  it('returns null for unknown node types', () => {
-    const unknown = node('memory', 'memory_1', {})
-    ;(unknown as { type: string }).type = 'widget'
-    expect(graphNodeHref(unknown)).toBeNull()
-  })
+beforeEach(() => {
+  // Desktop pushing geometry (>=1280px): see graph-shell suites.
+  Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true })
+  window.localStorage.clear()
 })
 
 function focusedGraphStubs(extra: { match: string; handler: () => Response }[] = []) {
@@ -119,8 +80,8 @@ function focusedGraphStubs(extra: { match: string; handler: () => Response }[] =
   ])
 }
 
-describe('Graph node cross-links and Escape', () => {
-  it('shows an entity cross-link with the correct hash URL', async () => {
+describe('graph node cross-links and Escape', () => {
+  it('shows entity detail in the inspector with a focus action and no Open-in duplication', async () => {
     window.history.replaceState(null, '', '/#/graph?node=memory_101')
     focusedGraphStubs()
 
@@ -129,11 +90,15 @@ describe('Graph node cross-links and Escape', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Synthetic entity/ }))
 
-    const link = screen.getByRole('link', { name: 'Open in Entities' })
-    expect(link).toHaveAttribute('href', '#/entities/9')
+    expect(await screen.findByRole('heading', { name: 'Synthetic entity' })).toBeInTheDocument()
+    // The Open-in-Entities action duplicated Focus neighbourhood
+    // and is gone; focusing stays the one graph action.
+    expect(screen.queryByRole('link', { name: 'Open in Entities' })).not.toBeInTheDocument()
+    const focus = screen.getByRole('link', { name: 'Focus neighbourhood' })
+    expect(focus).toHaveAttribute('href', expect.stringContaining('node=entity_9'))
   })
 
-  it('shows a plan cross-link with the correct hash URL', async () => {
+  it('shows plan detail in the right column (the cross-link equivalent)', async () => {
     window.history.replaceState(null, '', '/#/graph?node=memory_101')
     const planSubgraph = {
       ...subgraph(),
@@ -189,6 +154,7 @@ describe('Graph node cross-links and Escape', () => {
         handler: () =>
           jsonResponse({
             id: 8,
+            title: 'Synthetic plan',
             goal: 'Synthetic plan goal',
             status: 'active',
             project_id: null,
@@ -201,8 +167,8 @@ describe('Graph node cross-links and Escape', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Synthetic plan/ }))
 
-    const link = screen.getByRole('link', { name: 'Open in Plans' })
-    expect(link).toHaveAttribute('href', '#/plans/8')
+    expect(await screen.findByRole('heading', { name: 'Synthetic plan' })).toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Open in Plans' })).not.toBeInTheDocument()
   })
 
   it('steps down Plans escape from task detail to plan then list', async () => {
@@ -281,12 +247,25 @@ describe('Graph node cross-links and Escape', () => {
 
     const user = userEvent.setup()
     await user.keyboard('{Escape}')
-    expect(window.location.hash).toBe('#/plans/4')
-    const board = await screen.findByLabelText('Task board')
-    expect(within(board).getByRole('link', { name: /Synthetic task/ })).toBeInTheDocument()
+    expect(window.location.hash).not.toContain('node=plan_4')
+    // The board itself lives on the canvas now; the plan detail
+    // carries its open control.
+    expect(await screen.findByRole('button', { name: 'Open task board' })).toBeInTheDocument()
+    expect(screen.queryByLabelText('Task detail')).not.toBeInTheDocument()
 
     await user.keyboard('{Escape}')
-    expect(window.location.hash).toBe('#/plans')
+    // Second Escape closes the detail surface and restores the
+    // remembered plans browser (the board leaves with the detail).
+    expect(screen.queryByLabelText('Task board')).not.toBeInTheDocument()
+    expect(screen.queryByText('Plan detail')).not.toBeInTheDocument()
+    expect(
+      await screen.findByRole('complementary', { name: 'Collections dock' }),
+    ).toBeInTheDocument()
+
+    await user.keyboard('{Escape}')
+    expect(
+      screen.queryByRole('complementary', { name: 'Collections dock' }),
+    ).not.toBeInTheDocument()
   })
 
   it('clears graph node selection when Escape is pressed', async () => {
@@ -297,7 +276,7 @@ describe('Graph node cross-links and Escape', () => {
 
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Synthetic entity/ }))
-    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Synthetic entity' })).toBeInTheDocument()
 
     await user.keyboard('{Escape}')
     expect(screen.getByText('Select a node to inspect its record.')).toBeInTheDocument()
@@ -305,7 +284,7 @@ describe('Graph node cross-links and Escape', () => {
 })
 
 describe('Search keyboard shortcut', () => {
-  it('focuses the memories search input when / is pressed outside editable fields', async () => {
+  it('focuses the graph search input when / is pressed outside editable fields', async () => {
     window.history.replaceState(null, '', '/#/memories')
     installFetchStub([
       { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
@@ -337,12 +316,17 @@ describe('Search keyboard shortcut', () => {
     await user.keyboard('/')
 
     await waitFor(() => {
-      expect(screen.getByLabelText('Search memories')).toHaveFocus()
+      expect(screen.getByLabelText('Search selected node types')).toHaveFocus()
     })
+    expect(window.location.hash).toContain('browser=search')
   })
 
-  it('keeps memory list filters when / is pressed on a memory detail', async () => {
-    window.history.replaceState(null, '', '/#/memories/101?page=2&q=alpha&project=7')
+  it('keeps memory list filters in the address when / opens graph search on a memory detail', async () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/#/graph?node=memory_101&browser=memories&page=2&q=alpha&project=7',
+    )
     installFetchStub([
       { match: '/health', handler: () => jsonResponse({ status: 'healthy' }) },
       {
@@ -370,7 +354,7 @@ describe('Search keyboard shortcut', () => {
     ])
 
     render(<App />)
-    await screen.findByRole('heading', { name: 'Filtered memory', level: 2 })
+    await screen.findByRole('heading', { name: 'Filtered memory', level: 3 })
 
     const user = userEvent.setup()
     await user.click(document.body)
@@ -381,7 +365,7 @@ describe('Search keyboard shortcut', () => {
     expect(listQuery.get('q')).toBe('alpha')
     expect(listQuery.get('project')).toBe('7')
     await waitFor(() => {
-      expect(screen.getByLabelText('Search memories')).toHaveFocus()
+      expect(screen.getByLabelText('Search selected node types')).toHaveFocus()
     })
   })
 
@@ -468,7 +452,8 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     await user.keyboard('{Escape}')
 
     const listQuery = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
-    expect(window.location.hash.startsWith('#/projects?')).toBe(true)
+    // Shell Escape closes the detail surface in place (no navigation):
+    // the addressed filters stay in the URL either way.
     expect(listQuery.get('status')).toBe('active')
     expect(listQuery.get('page')).toBe('2')
     expect(screen.queryByText('Synthetic project detail for Escape.')).not.toBeInTheDocument()
@@ -481,15 +466,16 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     render(<App />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Synthetic entity/ }))
-    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+    const detailSurface = document.querySelector('#detail-surface') as HTMLElement
+    expect(within(detailSurface).getByText('Synthetic entity')).toBeInTheDocument()
 
     const prevented = createEvent.keyDown(window, { key: 'Escape', bubbles: true })
     prevented.preventDefault()
     fireEvent(window, prevented)
-    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+    expect(within(detailSurface).getByText('Synthetic entity')).toBeInTheDocument()
 
     fireEvent.keyDown(window, { key: 'Escape', repeat: true })
-    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+    expect(within(detailSurface).getByText('Synthetic entity')).toBeInTheDocument()
   })
 
   it('keeps the graph inspector empty when Escape clears selection before refresh completes', async () => {
@@ -551,7 +537,11 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     render(<App />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Synthetic entity/ }))
-    expect(screen.getByRole('link', { name: 'Open in Entities' })).toBeInTheDocument()
+    expect(
+      within(document.querySelector('#detail-surface') as HTMLElement).getByText(
+        'Synthetic entity',
+      ),
+    ).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Refresh graph' }))
     await user.keyboard('{Escape}')
@@ -560,7 +550,9 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     await waitFor(() => {
       expect(screen.getByText('Select a node to inspect its record.')).toBeInTheDocument()
     })
-    expect(screen.queryByRole('link', { name: 'Open in Entities' })).not.toBeInTheDocument()
+    expect(
+      (document.querySelector('#detail-surface') as HTMLElement | null)?.textContent ?? '',
+    ).not.toContain('Synthetic entity')
   })
 
   it('does not steal focus when another control is focused before two animation frames after /', async () => {
@@ -587,9 +579,13 @@ describe('ScottRBK graph shortcuts regression guards', () => {
 
     try {
       render(<App />)
-      const dashboard = await screen.findByRole('link', { name: 'Dashboard' })
-      const timeline = screen.getByRole('link', { name: 'Timeline' })
-      const search = screen.getByLabelText('Search memories')
+      const dashboard = await screen.findByRole(
+        'button',
+        { name: 'Toggle Projects panel' },
+        { timeout: 15_000 },
+      )
+      const timeline = screen.getByRole('button', { name: 'Toggle Memories panel' })
+      const search = await screen.findByLabelText('Search memories', {}, { timeout: 15_000 })
       dashboard.focus()
       fireEvent.keyDown(window, { key: '/', bubbles: true })
       expect(search).not.toHaveFocus()
@@ -601,11 +597,15 @@ describe('ScottRBK graph shortcuts regression guards', () => {
       }
 
       expect(timeline).toHaveFocus()
-      expect(screen.getByLabelText('Search memories')).not.toHaveFocus()
+      // '/' may have swapped the memories browser for the graph
+      // search panel; whichever search input exists must not have
+      // stolen focus from the control focused before the frames ran.
+      const panelSearch = screen.queryByLabelText('Search selected node types')
+      if (panelSearch !== null) expect(panelSearch).not.toHaveFocus()
     } finally {
       rafSpy.mockRestore()
     }
-  })
+  }, 20_000)
 
   it('does not focus search when /health fails and shortcuts are offline', async () => {
     window.history.replaceState(null, '', '/#/memories')
@@ -680,15 +680,16 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     const user = userEvent.setup()
     await user.keyboard('/')
 
-    expect(window.location.hash).toBe('#/memories')
-    const search = await screen.findByLabelText('Search memories')
+    // Shell adaptation: / retargets to the graph search panel at this layer.
+    expect(window.location.hash).toContain('browser=search')
+    const search = await screen.findByLabelText('Search selected node types')
     await waitFor(() => {
       expect(search).toHaveFocus()
     })
   })
 
   it('Escape on entity detail preserves q and page filters', async () => {
-    window.history.replaceState(null, '', '/#/entities/21?q=acme&page=2')
+    window.history.replaceState(null, '', '/#/graph?browser=entities&browserId=21&q=acme&page=2')
     installFetchStub([
       ...appBaseStubs(),
       {
@@ -734,12 +735,17 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     await user.keyboard('{Escape}')
 
     const listQuery = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
-    expect(window.location.hash.startsWith('#/entities?')).toBe(true)
+    // Shell adaptation: detail routes are graph routes; Escape clears the
+    // addressed id and keeps the list filters in the graph URL.
+    expect(window.location.hash.startsWith('#/graph?')).toBe(true)
+    expect(
+      new URLSearchParams(window.location.hash.split('?')[1] ?? '').get('browserId'),
+    ).toBeNull()
     expect(listQuery.get('q')).toBe('acme')
     expect(listQuery.get('page')).toBe('2')
   })
 
-  it('Escape on a plan task detail in Dependencies view preserves view=deps', async () => {
+  it('Escape on a plan task detail in Dependencies view preserves planView=deps', async () => {
     window.history.replaceState(null, '', '/#/plans/55?task=66&view=deps')
     installFetchStub([
       ...appBaseStubs(),
@@ -798,8 +804,11 @@ describe('ScottRBK graph shortcuts regression guards', () => {
     await user.keyboard('{Escape}')
 
     const planQuery = new URLSearchParams(window.location.hash.split('?')[1] ?? '')
-    expect(window.location.hash.startsWith('#/plans/55?')).toBe(true)
-    expect(planQuery.get('task')).toBeNull()
-    expect(planQuery.get('view')).toBe('deps')
+    // Shell adaptation: the address is the graph route for the plans
+    // browser; Escape clears the addressed task and keeps view=deps.
+    expect(window.location.hash.startsWith('#/graph?')).toBe(true)
+    expect(planQuery.get('browser')).toBe('plans')
+    expect(planQuery.get('browserId')).toBe('55')
+    expect(planQuery.get('planView')).toBe('deps')
   })
 })

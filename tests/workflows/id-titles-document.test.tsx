@@ -53,14 +53,14 @@ describe('document id titles when a title is present', () => {
     )
 
     const first = await screen.findByRole('link', { name: 'Document title 731' })
-    expect(first).toHaveAttribute('href', '#/documents/731')
+    expect(first).toHaveAttribute('href', '#/graph?node=document_731&browser=documents')
     expect(first).toHaveAttribute('title', 'Document title 731')
     expect(first.classList.contains('chip')).toBe(true)
     expect(first.classList.contains('bg-teal-soft')).toBe(true)
     expect(first.classList.contains('text-teal-ink')).toBe(true)
     expect(first.classList.contains('rounded-full')).toBe(false)
     const second = screen.getByRole('link', { name: 'Document title 732' })
-    expect(second).toHaveAttribute('href', '#/documents/732')
+    expect(second).toHaveAttribute('href', '#/graph?node=document_732&browser=documents')
     expect(second).toHaveAttribute('title', 'Document title 732')
     expect(second.classList.contains('chip')).toBe(true)
     expect(second.classList.contains('rounded-full')).toBe(false)
@@ -69,7 +69,7 @@ describe('document id titles when a title is present', () => {
   })
 
   it('links the Linked documents row on the skills screen to the document route', async () => {
-    window.history.replaceState(null, '', '/#/skills/76')
+    window.history.replaceState(null, '', '/#/graph?node=skill_76&browser=skills')
     installFetchStub([
       ...connectionRoutes,
       {
@@ -112,11 +112,11 @@ describe('document id titles when a title is present', () => {
     render(<App />)
 
     const first = await screen.findByRole('link', { name: 'Document title 731' })
-    expect(first).toHaveAttribute('href', '#/documents/731')
+    expect(first).toHaveAttribute('href', '#/graph?node=document_731&browser=documents')
     expect(first.classList.contains('chip')).toBe(true)
     expect(first.classList.contains('rounded-full')).toBe(false)
     const second = screen.getByRole('link', { name: 'Document title 732' })
-    expect(second).toHaveAttribute('href', '#/documents/732')
+    expect(second).toHaveAttribute('href', '#/graph?node=document_732&browser=documents')
     expect(second.classList.contains('chip')).toBe(true)
     expect(second.classList.contains('rounded-full')).toBe(false)
     // Kinds the mock gives no title stay plain id chips on the same screen.

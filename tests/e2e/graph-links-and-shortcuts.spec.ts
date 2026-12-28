@@ -152,24 +152,22 @@ async function installReadOnlyApi(page: import('@playwright/test').Page) {
   })
 }
 
-test('graph entity cross-link navigates to Entities', async ({ page }) => {
+test('graph entity detail opens in the inspector with a graph cross-link', async ({ page }) => {
   const requests: string[] = []
   page.on('request', (request) => requests.push(request.method()))
   await installReadOnlyApi(page)
 
   await page.goto('/#/graph?node=memory_101')
   await page.getByRole('button', { name: /Synthetic entity/ }).click()
+  await expect(page.getByRole('heading', { name: 'Synthetic entity', level: 3 })).toBeVisible()
   await expect(page.getByRole('link', { name: 'Open in Entities' })).toHaveAttribute(
     'href',
-    '#/entities/9',
+    '#/graph?node=entity_9&browser=entities',
   )
-  await page.getByRole('link', { name: 'Open in Entities' }).click()
-  await expect(page).toHaveURL(/#\/entities\/9$/)
-  await expect(page.getByRole('heading', { name: 'Synthetic entity', level: 3 })).toBeVisible()
   expect(requests.every((method) => method === 'GET')).toBe(true)
 })
 
-test('Escape closes graph node detail and / focuses memory search', async ({ page }) => {
+test('Escape closes graph node detail and / focuses graph search', async ({ page }) => {
   await installReadOnlyApi(page)
 
   await page.goto('/#/graph?node=memory_101')
@@ -183,5 +181,5 @@ test('Escape closes graph node detail and / focuses memory search', async ({ pag
   await expect(page.getByLabel('Search memories')).toBeVisible()
   await page.locator('body').click()
   await page.keyboard.press('/')
-  await expect(page.getByLabel('Search memories')).toBeFocused()
+  await expect(page.getByLabel('Search selected node types')).toBeFocused()
 })

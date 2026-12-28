@@ -1,4 +1,5 @@
 import { pageItems } from '../lib/pagination'
+import { navigate } from '../router'
 import { ArrowLeftIcon, ArrowRightIcon } from './Icons'
 
 interface PaginationBarProps {
@@ -9,6 +10,22 @@ interface PaginationBarProps {
   received: number
   label: string
   hrefForPage: (page: number) => string
+}
+
+/** Graph page links route through navigate() so preserved graph
+ *  params (types/hidden/budget) ride along and paging replaces
+ *  the current entry instead of pushing per page. */
+function pageLinkProps(href: string): { href: string; onClick?: (e: React.MouseEvent) => void } {
+  if (!href.startsWith('#/graph')) return { href }
+  return {
+    href,
+    onClick: (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0)
+        return
+      event.preventDefault()
+      navigate(href)
+    },
+  }
 }
 
 export function PaginationBar({
@@ -53,6 +70,7 @@ export function PaginationBar({
               <a
                 key={item}
                 href={hrefForPage(item)}
+                onClick={pageLinkProps(hrefForPage(item)).onClick}
                 aria-label={`Page ${item}`}
                 className="page-link"
               >
@@ -63,7 +81,7 @@ export function PaginationBar({
         </nav>
         <div className="flex items-center gap-1.5">
           {page > 1 ? (
-            <a href={hrefForPage(page - 1)} className="btn-compact">
+            <a {...pageLinkProps(hrefForPage(page - 1))} className="btn-compact">
               <ArrowLeftIcon className="h-3 w-3" />
               Previous
             </a>
@@ -74,7 +92,12 @@ export function PaginationBar({
             </span>
           )}
           {page < totalPages ? (
-            <a href={hrefForPage(page + 1)} aria-label="Next page" className="btn-compact">
+            <a
+              href={hrefForPage(page + 1)}
+              onClick={pageLinkProps(hrefForPage(page + 1)).onClick}
+              aria-label="Next page"
+              className="btn-compact"
+            >
               Next
               <ArrowRightIcon className="h-3 w-3" />
             </a>
