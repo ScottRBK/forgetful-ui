@@ -134,7 +134,7 @@ test('reads the available remaining pages without mutations', async ({ page }) =
     page.getByText(
       'Some connections between memories may be missing until Forgetful #221 is fixed.',
     ),
-  ).toBeVisible()
+  ).toHaveCount(0)
   await expect(
     page.locator('canvas').or(page.getByText('No graph records', { exact: true })),
   ).toBeVisible({ timeout: 45_000 })

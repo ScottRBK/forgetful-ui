@@ -1,23 +1,29 @@
 import type { ReactHTMLElement } from 'react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { ForceGraphMethods, LinkObject, NodeObject } from 'react-force-graph-2d'
+import type { ForceGraphMethods } from 'react-force-graph-2d'
 import ForceGraph2D from 'react-force-graph-2d'
 import type { GraphNodeRecord, SubgraphEdge } from '../api/types'
 import { edgeGroupStyleFor, edgeRelationshipSubtype, scaledDash } from '../lib/graphEdges'
 import { nodeColorFor } from '../lib/graphStyle'
-
-interface GraphNode extends NodeObject {
-  id: string
-  type: string
-  label: string
-  importance: number
-}
-
-interface GraphLink extends LinkObject {
-  id: string
-  type: string
-  data?: Record<string, unknown> | null
-}
+import {
+  boundsExceedView,
+  computeLayoutPositions,
+  fitZoomForBounds,
+  graphBounds,
+  type LayoutLinkInput,
+  type LayoutNodeInput,
+  PROJECT_GRAVITY_STRENGTH,
+  PROJECT_RING_STRENGTH,
+} from './graphLayout'
+import {
+  createGraphStore,
+  endpointId,
+  type GraphLink,
+  type GraphNode,
+  type GraphStore,
+  seedPositionFor,
+  syncGraphStore,
+} from './graphStore'
 
 interface GraphCanvasProps {
   nodes: GraphNodeRecord[]
@@ -25,15 +31,20 @@ interface GraphCanvasProps {
   selectedId: string | null
   centerId: string | null
   onSelect: (id: string) => void
+  theme?: 'light' | 'dark'
+  /** Edges skipped because an endpoint is outside the current node set. */
+  onSkippedEdges?: (count: number) => void
+  /**
+   * Initial load in progress: interactions lock, arrivals are
+   * worker-refined and gently settled per batch, and the camera
+   * widens incrementally (never zooming back in) as bounds grow.
+   * Snapshot-restore resumes after the load lands.
+   */
+  loading?: boolean
 }
 
 const HIGHLIGHT = '#f6d7d6'
 const HIGHLIGHT_LINK = 'rgba(246,215,214,0.95)'
-
-function importanceFrom(node: GraphNodeRecord): number {
-  const value = node.data.importance
-  return typeof value === 'number' && Number.isFinite(value) ? value : 5
-}
 
 function nodeRadius(node: GraphNode): number {
   if (node.type === 'memory') return 4.5 + Math.max(0, Math.min(10, node.importance)) * 0.45
@@ -44,15 +55,6 @@ function nodeRadius(node: GraphNode): number {
 function drawRadius(node: GraphNode, globalScale: number): number {
   const minimumScreenRadius = node.type === 'project' ? 4.5 : 2.2
   return Math.max(nodeRadius(node), minimumScreenRadius / Math.max(globalScale, 0.001))
-}
-
-function endpointId(value: unknown): string | null {
-  if (typeof value === 'string' || typeof value === 'number') return String(value)
-  if (value && typeof value === 'object' && 'id' in value) {
-    const id = (value as { id?: unknown }).id
-    return typeof id === 'string' || typeof id === 'number' ? String(id) : null
-  }
-  return null
 }
 
 function shorten(value: string, limit: number): string {
@@ -76,25 +78,109 @@ function safeTooltipLabel(node: GraphNode): ReactHTMLElement<HTMLElement> {
   return element as unknown as ReactHTMLElement<HTMLElement>
 }
 
+let sharedLayoutWorker: Worker | null | undefined
+
+function getLayoutWorker(): Worker | null {
+  if (sharedLayoutWorker !== undefined) return sharedLayoutWorker
+  try {
+    sharedLayoutWorker = new Worker(new URL('./graphLayout.worker.ts', import.meta.url), {
+      type: 'module',
+    })
+  } catch {
+    sharedLayoutWorker = null
+  }
+  return sharedLayoutWorker
+}
+
+function computePositionsInWorker(
+  nodesIn: LayoutNodeInput[],
+  linksIn: LayoutLinkInput[],
+  ticks?: number,
+): Promise<Map<string, { x: number; y: number }>> {
+  const worker = getLayoutWorker()
+  if (worker === null) {
+    return Promise.resolve(computeLayoutPositions(nodesIn, linksIn, ticks))
+  }
+  return new Promise((resolve) => {
+    const finish = (positions?: Map<string, { x: number; y: number }>) => {
+      window.clearTimeout(timer)
+      worker.removeEventListener('message', onMessage)
+      worker.removeEventListener('error', onError)
+      resolve(positions ?? computeLayoutPositions(nodesIn, linksIn, ticks))
+    }
+    const onMessage = (event: MessageEvent<Array<{ id: string; x: number; y: number }>>) => {
+      finish(new Map(event.data.map((entry) => [entry.id, { x: entry.x, y: entry.y }])))
+    }
+    const onError = () => finish()
+    const timer = window.setTimeout(() => finish(), 3000)
+    worker.addEventListener('message', onMessage)
+    worker.addEventListener('error', onError)
+    worker.postMessage({ nodes: nodesIn, links: linksIn, ticks })
+  })
+}
+
 export default function GraphCanvas({
   nodes,
   edges,
   selectedId,
   centerId,
   onSelect,
+  onSkippedEdges,
+  theme = 'dark',
+  loading = false,
 }: GraphCanvasProps) {
+  const dark = theme !== 'light'
+  const highlight = dark ? HIGHLIGHT : '#9d2c3d'
+  const highlightLink = dark ? HIGHLIGHT_LINK : 'rgba(157, 44, 61, 0.95)'
+  const boardBg = dark ? '#0c1722' : '#f4f3ee'
+  const labelColor = dark ? '#cfdde2' : '#384853'
+  const labelBright = dark ? '#f8fafc' : '#0a5c55'
+  const ringDefault = dark ? 'rgba(232, 245, 242, 0.32)' : 'rgba(22, 35, 46, 0.35)'
+  const ringCenter = dark ? '#e8f5f2' : '#16232e'
+  const ringHighlighted = dark ? '#9ce7dc' : '#0a5c55'
+  const ringOuterHighlighted = dark ? 'rgba(156, 231, 220, 0.65)' : 'rgba(10, 92, 85, 0.5)'
+  const ringOuterCenter = dark ? 'rgba(94, 234, 212, 0.45)' : 'rgba(22, 35, 46, 0.4)'
   const containerRef = useRef<HTMLDivElement | null>(null)
   const graphRef = useRef<ForceGraphMethods<GraphNode, GraphLink> | undefined>(undefined)
   const autoFitPending = useRef(true)
-  const configuredData = useRef<typeof graphData | null>(null)
+  // Camera before the latest batch: react-force-graph auto-zooms to
+  // 4/cbrt(nodeCount) on every data update while zoom is untouched,
+  // which would move the camera on every page arrival. Restoring
+  // the pre-batch camera after render keeps paging camera-stable;
+  // the one-time initial fit still runs afterwards on engine stop.
+  const cameraSnapshot = useRef<{ k: number; cx: number; cy: number } | null>(null)
+  const prevSelectedRef = useRef<string | null>(null)
+  const lastDragEndAtRef = useRef(0)
+  const userInteractedRef = useRef(false)
+  const loadingRef = useRef(loading)
+  loadingRef.current = loading
+  const loadingFitDoneRef = useRef(false)
   const zoomRef = useRef(1)
   const [size, setSize] = useState({ width: 0, height: 0 })
+  // react-force-graph needs a real 2D context; where none exists
+  // (jsdom) the board renders its labelled container only.
+  const canvasSupported = useMemo(() => {
+    try {
+      return document.createElement('canvas').getContext('2d') !== null
+    } catch {
+      return false
+    }
+  }, [])
   const [hoveredId, setHoveredId] = useState<string | null>(null)
 
   useEffect(() => {
     const element = containerRef.current
     if (!element) return
 
+    if (typeof ResizeObserver === 'undefined') {
+      // No observer available (jsdom, very old engines): measure
+      // once so the canvas can still size itself.
+      setSize({
+        width: Math.max(1, element.clientWidth),
+        height: Math.max(1, element.clientHeight),
+      })
+      return
+    }
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0]
       if (!entry) return
@@ -105,43 +191,389 @@ export default function GraphCanvas({
     return () => observer.disconnect()
   }, [])
 
+  // Identity-preserving graph store: paged batches append into the
+  // same node objects (keeping their simulation coordinates), new
+  // nodes seed beside a linked neighbour already on screen, and
+  // nothing is re-seeded at the origin when data grows.
+  const storeRef = useRef<GraphStore>(createGraphStore())
+  const [dataVersion, setDataVersion] = useState(0)
+  const forcesConfigured = useRef(false)
+
+  const syncGeneration = useRef(0)
+  const draggedIdsRef = useRef<Set<string>>(new Set())
+  const projectOfRef = useRef<Map<string, string>>(new Map())
+  // Arrivals awaiting an off-thread refine. One worker call at a
+  // time (the shared worker answers in order); batches arriving
+  // mid-call queue for the next pass instead of racing listeners.
+  const refineQueueRef = useRef<Set<string>>(new Set())
+  const refineBusyRef = useRef(false)
+  const glideTargetsRef = useRef<Map<string, { x: number; y: number }>>(new Map())
+  const glideRafRef = useRef<number | null>(null)
+  // Glide bumps redraw the canvas without a sync batch: the
+  // snapshot/restore effect must not reheat or refit on them.
+  const glideBumpRef = useRef(false)
+  const glideFramesRef = useRef(0)
+  const glideStep = (): void => {
+    const targets = glideTargetsRef.current
+    glideFramesRef.current += 1
+    if (targets.size === 0 || glideFramesRef.current > 240) {
+      // Hard cap: snap any stragglers and stop (a target the live
+      // forces keep pushing away from must not loop forever).
+      for (const [id, target] of targets) {
+        const node = storeRef.current.nodeById.get(id)
+        if (node && !draggedIdsRef.current.has(id)) {
+          node.x = target.x
+          node.y = target.y
+        }
+      }
+      targets.clear()
+      glideFramesRef.current = 0
+      glideRafRef.current = null
+      setDataVersion((value) => value + 1)
+      return
+    }
+    let moved = false
+    for (const [id, target] of [...targets]) {
+      const node = storeRef.current.nodeById.get(id)
+      if (!node || draggedIdsRef.current.has(id)) {
+        targets.delete(id)
+        continue
+      }
+      const x = typeof node.x === 'number' ? node.x : target.x
+      const y = typeof node.y === 'number' ? node.y : target.y
+      const dx = target.x - x
+      const dy = target.y - y
+      if (Math.abs(dx) < 0.75 && Math.abs(dy) < 0.75) {
+        node.x = target.x
+        node.y = target.y
+        targets.delete(id)
+      } else {
+        node.x = x + dx * 0.12
+        node.y = y + dy * 0.12
+      }
+      moved = true
+    }
+    if (moved) {
+      glideBumpRef.current = true
+      setDataVersion((value) => value + 1)
+    }
+    if (targets.size > 0) {
+      glideRafRef.current = window.requestAnimationFrame(glideStep)
+    } else {
+      glideRafRef.current = null
+    }
+  }
+  const startGlide = (): void => {
+    if (glideRafRef.current === null && glideTargetsRef.current.size > 0) {
+      glideRafRef.current = window.requestAnimationFrame(glideStep)
+    }
+  }
+  const scheduleRefine = (ids: readonly string[]): void => {
+    for (const id of ids) refineQueueRef.current.add(id)
+    if (refineBusyRef.current || refineQueueRef.current.size === 0) return
+    refineBusyRef.current = true
+    void (async () => {
+      try {
+        while (refineQueueRef.current.size > 0) {
+          const queued = new Set(refineQueueRef.current)
+          refineQueueRef.current.clear()
+          const store = storeRef.current
+          const layoutNodes: LayoutNodeInput[] = store.nodes.map((node) => {
+            const id = String(node.id)
+            const carried: LayoutNodeInput = {
+              id,
+              x: typeof node.x === 'number' ? node.x : undefined,
+              y: typeof node.y === 'number' ? node.y : undefined,
+              projectId: projectOfRef.current.get(id),
+            }
+            return queued.has(id) && !draggedIdsRef.current.has(id)
+              ? carried
+              : { ...carried, pinned: true }
+          })
+          const layoutLinks: LayoutLinkInput[] = store.links.flatMap((link) => {
+            const source = endpointId(link.source)
+            const target = endpointId(link.target)
+            return source !== null && target !== null ? [{ source, target }] : []
+          })
+          const computed = await computePositionsInWorker(layoutNodes, layoutLinks, 80)
+          if (loadingRef.current) {
+            // During load the sim is held (short cooldown), so
+            // arrivals can glide to their refined spots frame by
+            // frame instead of teleporting per batch.
+            for (const id of queued) {
+              const stored = store.nodeById.get(id)
+              const pos = computed.get(id)
+              if (stored && pos && !draggedIdsRef.current.has(id)) {
+                glideTargetsRef.current.set(id, pos)
+              }
+            }
+            startGlide()
+          } else {
+            // Post-load arrivals land directly; the reheated live
+            // simulation settles them from there (and stops).
+            let changed = false
+            for (const id of queued) {
+              const stored = store.nodeById.get(id)
+              const pos = computed.get(id)
+              if (stored && pos && !draggedIdsRef.current.has(id)) {
+                stored.x = pos.x
+                stored.y = pos.y
+                changed = true
+              }
+            }
+            if (changed) setDataVersion((value) => value + 1)
+          }
+        }
+      } finally {
+        refineBusyRef.current = false
+      }
+    })()
+  }
+  // Incremental fit: when the placed bounds spill outside the
+  // view, glide the camera (zoom out only, centre easing toward
+  // the bounds centre over a long transition) so growth reads as
+  // the view opening up, never as a jump or a zoom-in.
+  const widenIfBoundsExceedView = (graph: ForceGraphMethods<GraphNode, GraphLink>): void => {
+    const bounds = graphBounds(storeRef.current.nodes)
+    if (bounds === null || size.width === 0 || size.height === 0) return
+    try {
+      const topLeft = graph.screen2GraphCoords(0, 0)
+      const bottomRight = graph.screen2GraphCoords(size.width, size.height)
+      if (!topLeft || !bottomRight) return
+      const k = graph.zoom() || 1
+      const pad = (72 + 0.1 * Math.min(size.width, size.height)) / Math.max(k, 0.001)
+      if (
+        boundsExceedView(
+          bounds,
+          { minX: topLeft.x, minY: topLeft.y, maxX: bottomRight.x, maxY: bottomRight.y },
+          pad,
+        )
+      ) {
+        const fitK = fitZoomForBounds(bounds, size.width, size.height, 72)
+        if (fitK < k * 0.98) graph.zoom(fitK, 600)
+        graph.centerAt((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, 600)
+      }
+    } catch {
+      // Camera not ready (canvas unsized): the next batch retries.
+    }
+  }
+  // biome-ignore lint/correctness/useExhaustiveDependencies: sync runs on prop batches; helpers read refs live
+  useEffect(() => {
+    let cancelled = false
+    syncGeneration.current += 1
+    const generation = syncGeneration.current
+    void (async () => {
+      const store = storeRef.current
+      const beforeIds = new Set(store.nodeById.keys())
+      if (cancelled || generation !== syncGeneration.current) return
+      const graphForSnapshot = graphRef.current
+      if (graphForSnapshot) {
+        try {
+          const k = graphForSnapshot.zoom()
+          const centre = graphForSnapshot.centerAt()
+          if (typeof k === 'number' && centre) {
+            cameraSnapshot.current = { k, cx: centre.x, cy: centre.y }
+          }
+        } catch {
+          // No camera to preserve yet (canvas not sized).
+        }
+      }
+      const arrivedIds = nodes.filter((node) => !beforeIds.has(node.id)).map((node) => node.id)
+      const { skippedEdges } = syncGraphStore(store, nodes, edges)
+      const projectOf = new Map<string, string>()
+      for (const node of store.nodes) {
+        if (node.type === 'project') projectOf.set(node.id, node.id)
+        const pid = node.data?.project_id
+        if (typeof pid === 'number') projectOf.set(node.id, `project_${pid}`)
+      }
+      for (const link of store.links) {
+        const source = endpointId(link.source)
+        const target = endpointId(link.target)
+        if (source && target && target.startsWith('project_')) projectOf.set(source, target)
+      }
+      projectOfRef.current = projectOf
+      if (arrivedIds.length > 0) scheduleRefine(arrivedIds)
+      onSkippedEdges?.(skippedEdges)
+      setHoveredId(null)
+      if (containerRef.current) containerRef.current.dataset.graphEngine = 'running'
+      setDataVersion((value) => value + 1)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [nodes, edges, onSkippedEdges])
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the identity store rebuilds per dataVersion bump
   const graphData = useMemo(
-    () => ({
-      nodes: nodes.map((node) => ({
-        ...node,
-        id: node.id,
-        label: node.label,
-        type: node.type,
-        importance: importanceFrom(node),
-      })),
-      links: edges.map((edge) => ({
-        ...edge,
-        id: edge.id,
-        source: edge.source,
-        target: edge.target,
-      })),
-    }),
-    [nodes, edges],
+    () => ({ nodes: storeRef.current.nodes, links: storeRef.current.links }),
+    // Rebuilt per sync batch: the arrays (and node objects) keep
+    // identity, only the wrapper handed to force-graph is new.
+    [dataVersion],
   )
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: a new dataset starts a new fit
+  // Passive effect on purpose: react-force-graph applies graphData (and
+  // its auto-zoom) from its own passive effect, which runs
+  // before ours, so restoring here wins over the library zoom.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: dataVersion bump is the trigger; size is read live
   useEffect(() => {
-    autoFitPending.current = true
-    setHoveredId(null)
-    if (containerRef.current) containerRef.current.dataset.graphEngine = 'running'
-  }, [graphData])
+    const graph = graphRef.current
+    if (!graph) return
+    if (glideBumpRef.current) {
+      glideBumpRef.current = false
+      return
+    }
+    if (loading) {
+      // Incremental growth: frame on the first batch, then widen
+      // only (zoom monotonic out) as bounds grow, with a gentle
+      // reheat per batch so arrivals settle where they land.
+      // Worker refinement (sync effect) spreads each batch among
+      // the placed nodes meanwhile; there is no end-of-load snap.
+      if (storeRef.current.nodes.length > 0) {
+        if (!loadingFitDoneRef.current) {
+          loadingFitDoneRef.current = true
+          // Overview framing consumes the one-time fit; a focused view
+          // keeps it pending so the settled neighbourhood gets its fit.
+          if (!centerId) autoFitPending.current = false
+          graph.zoomToFit(250, 72)
+        } else if (!userInteractedRef.current) {
+          widenIfBoundsExceedView(graph)
+        }
+      }
+      return
+    }
+    loadingFitDoneRef.current = false
+    const snapshot = cameraSnapshot.current
+    if (snapshot) {
+      graph.centerAt(snapshot.cx, snapshot.cy)
+      graph.zoom(snapshot.k)
+    }
+    if (!userInteractedRef.current) widenIfBoundsExceedView(graph)
+    // Live simulation: each appended batch reheats once so arrivals
+    // drift in under the same forces that settle a drag (and the
+    // loading->loaded transition reheats once for the settle).
+    if (dataVersion > 0 && storeRef.current.nodes.length > 0) {
+      graph.d3ReheatSimulation()
+    }
+  }, [dataVersion, loading, centerId])
 
   useEffect(() => {
     const graph = graphRef.current
-    if (!graph || graphData.nodes.length === 0 || size.width === 0 || size.height === 0) return
-    if (configuredData.current === graphData) return
-    configuredData.current = graphData
+    if (!graph || forcesConfigured.current || size.width === 0 || size.height === 0) return
+    forcesConfigured.current = true
     const charge = graph.d3Force('charge')
-    charge?.strength?.(-320)
+    charge?.strength?.(-160)
     const link = graph.d3Force('link') as { distance?: (value: number) => void } | undefined
-    link?.distance?.(150)
-    graph.d3ReheatSimulation()
-  }, [graphData, size.width, size.height])
+    link?.distance?.(190)
+    const collide = graph.d3Force('collide') as { radius?: (value: unknown) => void } | undefined
+    collide?.radius?.((node: GraphNode) => nodeRadius(node) + 8)
+    graph.d3Force(
+      'projectRing',
+      Object.assign(
+        (alpha: number) => {
+          const projectOf = projectOfRef.current
+          const hubs = storeRef.current.nodes.filter(
+            (node) => node.type === 'project' && projectOf.get(String(node.id)) === node.id,
+          )
+          if (hubs.length === 0) return
+          const radius = Math.max(260, Math.sqrt(storeRef.current.nodes.length) * 22)
+          hubs.forEach((node, index) => {
+            if (typeof node.x !== 'number' || typeof node.y !== 'number') return
+            const angle = (index / hubs.length) * Math.PI * 2
+            node.vx =
+              (node.vx ?? 0) + (Math.cos(angle) * radius - node.x) * PROJECT_RING_STRENGTH * alpha
+            node.vy =
+              (node.vy ?? 0) + (Math.sin(angle) * radius - node.y) * PROJECT_RING_STRENGTH * alpha
+          })
+        },
+        { initialize: () => undefined },
+      ),
+    )
+    graph.d3Force(
+      'projectGravity',
+      Object.assign(
+        (alpha: number) => {
+          const projectOf = projectOfRef.current
+          if (projectOf.size === 0) return
+          const centres = new Map<string, { x: number; y: number; n: number }>()
+          for (const node of storeRef.current.nodes) {
+            const key = projectOf.get(String(node.id))
+            if (!key || typeof node.x !== 'number' || typeof node.y !== 'number') continue
+            const c = centres.get(key) ?? { x: 0, y: 0, n: 0 }
+            c.x += node.x
+            c.y += node.y
+            c.n += 1
+            centres.set(key, c)
+          }
+          const hubByProject = new Map<string, GraphNode>()
+          for (const node of storeRef.current.nodes) {
+            if (node.type === 'project') hubByProject.set(String(node.id), node)
+          }
+          for (const node of storeRef.current.nodes) {
+            const key = projectOf.get(String(node.id))
+            if (!key || typeof node.x !== 'number' || typeof node.y !== 'number') continue
+            const hub = hubByProject.get(key)
+            const c = centres.get(key)
+            const tx = hub && typeof hub.x === 'number' ? hub.x : c ? c.x / c.n : null
+            const ty = hub && typeof hub.y === 'number' ? hub.y : c ? c.y / c.n : null
+            if (tx === null || ty === null) continue
+            node.vx = (node.vx ?? 0) + (tx - node.x) * PROJECT_GRAVITY_STRENGTH * alpha
+            node.vy = (node.vy ?? 0) + (ty - node.y) * PROJECT_GRAVITY_STRENGTH * alpha
+          }
+        },
+        {
+          initialize: () => undefined,
+        },
+      ),
+    )
+  }, [size.width, size.height])
+
+  // Pan-on-select: a newly selected node is centred smoothly (zoom
+  // unchanged unless it was off-screen and too small to read).
+  // Declared after the snapshot-restore effect so it wins within a
+  // commit; the next batch snapshot then preserves the panned camera.
+  useEffect(() => {
+    const prev = prevSelectedRef.current
+    prevSelectedRef.current = selectedId
+    if (!selectedId || selectedId === prev) return
+    // A selection landing on drag release (click after dragging the
+    // node itself) must not yank the camera: the node is already
+    // under the cursor.
+    if (Date.now() - lastDragEndAtRef.current < 500) return
+    const graph = graphRef.current
+    const node = storeRef.current.nodeById.get(selectedId)
+    if (!graph || !node || typeof node.x !== 'number' || typeof node.y !== 'number') return
+    try {
+      const screen = graph.graph2ScreenCoords(node.x, node.y)
+      const margin = 48
+      const offscreen =
+        screen.x < margin ||
+        screen.x > size.width - margin ||
+        screen.y < margin ||
+        screen.y > size.height - margin
+      graph.centerAt(node.x, node.y, 600)
+      if (offscreen) {
+        const k = graph.zoom()
+        const r = drawRadius(node, k)
+        if (r > 0 && r < 10) {
+          graph.zoom(Math.min(3, k * (10 / r)), 600)
+        }
+      }
+    } catch {
+      // Camera not ready (canvas unsized): selection detail still opens.
+    }
+  }, [selectedId, size.width, size.height])
+
+  useEffect(() => {
+    if (centerId) autoFitPending.current = true
+  }, [centerId])
+
+  useEffect(() => {
+    const onReframe = (): void => {
+      graphRef.current?.zoomToFit(600, 72)
+    }
+    window.addEventListener('forgetful-ui:reframe-graph', onReframe)
+    return () => window.removeEventListener('forgetful-ui:reframe-graph', onReframe)
+  }, [])
 
   const activeId = hoveredId ?? selectedId
   const highlightedNodeIds = useMemo(() => {
@@ -181,23 +613,23 @@ export default function GraphCanvas({
 
         context.beginPath()
         context.arc(x, y, radius, 0, Math.PI * 2)
-        context.fillStyle = nodeColorFor(node.type)
+        context.fillStyle = nodeColorFor(node.type, dark)
         context.fill()
         context.lineWidth = selected || hovered ? 2.4 : highlighted ? 1.8 : isCenter ? 1.7 : 1
         context.strokeStyle =
           selected || hovered
-            ? HIGHLIGHT
+            ? highlight
             : highlighted
-              ? '#9ce7dc'
+              ? ringHighlighted
               : isCenter
-                ? '#e8f5f2'
-                : 'rgba(232,245,242,0.32)'
+                ? ringCenter
+                : ringDefault
         context.stroke()
 
         if (isCenter || highlighted) {
           context.beginPath()
           context.arc(x, y, radius + 3.5, 0, Math.PI * 2)
-          context.strokeStyle = highlighted ? 'rgba(156,231,220,0.65)' : 'rgba(94,234,212,0.45)'
+          context.strokeStyle = highlighted ? ringOuterHighlighted : ringOuterCenter
           context.lineWidth = 0.8
           context.stroke()
         }
@@ -207,12 +639,26 @@ export default function GraphCanvas({
           context.font = `${fontSize}px ui-sans-serif, system-ui, sans-serif`
           context.textAlign = 'center'
           context.textBaseline = 'top'
-          context.fillStyle = selected || hovered ? '#f8fafc' : '#cfdde2'
+          context.fillStyle = selected || hovered ? labelBright : labelColor
           const limit = selected || hovered ? 34 : 24
           context.fillText(shorten(node.label, limit), x, y + radius + 3 / globalScale)
         }
       },
-    [centerId, highlightedNodeIds, hoveredId, selectedId],
+    [
+      centerId,
+      highlightedNodeIds,
+      hoveredId,
+      selectedId,
+      dark,
+      highlight,
+      labelBright,
+      labelColor,
+      ringCenter,
+      ringDefault,
+      ringHighlighted,
+      ringOuterCenter,
+      ringOuterHighlighted,
+    ],
   )
 
   const drawPointer = useMemo(
@@ -257,18 +703,24 @@ export default function GraphCanvas({
   return (
     <div
       ref={containerRef}
-      className="relative h-full w-full"
+      className="relative h-full w-full pt-11"
       role="img"
       aria-label={`Knowledge graph with ${nodes.length} nodes and ${edges.length} edges`}
       onPointerLeave={() => setHoveredId(null)}
+      onPointerDown={() => {
+        userInteractedRef.current = true
+      }}
+      onWheel={() => {
+        userInteractedRef.current = true
+      }}
     >
-      {size.width > 0 && size.height > 0 && (
+      {size.width > 0 && size.height > 0 && canvasSupported && (
         <ForceGraph2D<GraphNode, GraphLink>
           ref={graphRef}
           width={size.width}
           height={size.height}
           graphData={graphData}
-          backgroundColor="#0c1722"
+          backgroundColor={boardBg}
           onRenderFramePre={(context) => {
             // The library already paints its backgroundColor, so this fill
             // changes nothing on screen; it only makes the canvas pixels
@@ -276,7 +728,7 @@ export default function GraphCanvas({
             const { canvas } = context
             context.save()
             context.setTransform(1, 0, 0, 1, 0, 0)
-            context.fillStyle = '#0c1722'
+            context.fillStyle = boardBg
             context.fillRect(0, 0, canvas.width, canvas.height)
             context.restore()
           }}
@@ -285,7 +737,7 @@ export default function GraphCanvas({
           linkTarget="target"
           nodeLabel={safeTooltipLabel}
           linkLabel={linkTooltip}
-          nodeColor={(node) => nodeColorFor(node.type)}
+          nodeColor={(node) => nodeColorFor(node.type, dark)}
           nodeVal={(node) =>
             node.type === 'memory' ? 1 + node.importance / 4 : node.type === 'project' ? 4 : 1.4
           }
@@ -294,8 +746,13 @@ export default function GraphCanvas({
           nodePointerAreaPaint={drawPointer}
           linkColor={(link) =>
             linkIsActive(link)
-              ? HIGHLIGHT_LINK
-              : withAlpha(edgeGroupStyleFor(link.type).color, 0.55)
+              ? highlightLink
+              : withAlpha(
+                  dark
+                    ? edgeGroupStyleFor(link.type).color
+                    : edgeGroupStyleFor(link.type).chromeColor,
+                  0.55,
+                )
           }
           linkWidth={(link) => (linkIsActive(link) ? 1.8 : edgeGroupStyleFor(link.type).width)}
           linkLineDash={(link) => {
@@ -304,10 +761,21 @@ export default function GraphCanvas({
           }}
           linkDirectionalArrowLength={4}
           linkDirectionalArrowColor={(link) =>
-            linkIsActive(link) ? HIGHLIGHT_LINK : withAlpha(edgeGroupStyleFor(link.type).color, 0.8)
+            linkIsActive(link)
+              ? highlightLink
+              : withAlpha(
+                  dark
+                    ? edgeGroupStyleFor(link.type).color
+                    : edgeGroupStyleFor(link.type).chromeColor,
+                  0.8,
+                )
           }
           linkDirectionalArrowRelPos={0.92}
           onNodeHover={(node) => setHoveredId(node ? String(node.id) : null)}
+          onNodeDragEnd={(node) => {
+            draggedIdsRef.current.add(String(node.id))
+            lastDragEndAtRef.current = Date.now()
+          }}
           onNodeClick={(node) => {
             if (typeof node.id === 'string') onSelect(node.id)
           }}
@@ -319,26 +787,25 @@ export default function GraphCanvas({
             }
           }}
           onEngineStop={() => {
-            if (!autoFitPending.current) {
-              if (containerRef.current) containerRef.current.dataset.graphEngine = 'stopped'
-              return
-            }
-            autoFitPending.current = false
             const graph = graphRef.current
-            if (!graph) return
-            graph.zoomToFit(0, 72)
-            if (graph.zoom() > 1.5) graph.zoom(1.5, 0)
+            if (!graph || loading) return
+            if (autoFitPending.current && storeRef.current.nodes.length > 0) {
+              autoFitPending.current = false
+              graph.zoomToFit(0, 72)
+              if (graph.zoom() > 1.5) graph.zoom(1.5, 0)
+            }
             if (containerRef.current) containerRef.current.dataset.graphEngine = 'stopped'
           }}
-          cooldownTicks={90}
-          warmupTicks={20}
+          cooldownTicks={loading ? 18 : 90}
+          cooldownTime={3000}
+          warmupTicks={0}
           d3AlphaDecay={0.035}
           d3VelocityDecay={0.32}
-          minZoom={0.02}
+          minZoom={0.001}
           maxZoom={4}
-          enableNodeDrag
-          enableZoomInteraction
-          enablePanInteraction
+          enableNodeDrag={!loading}
+          enableZoomInteraction={!loading}
+          enablePanInteraction={!loading}
         />
       )}
     </div>
