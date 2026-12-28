@@ -97,7 +97,6 @@ export function GraphCanvasPanel({
           depth={depth}
           accessHighlightId={accessHighlightId}
           hideAnnotations={annotationsHidden}
-          hideAnnotations={annotationsHidden}
           layoutFrozen={layoutFrozen}
           spreadActive={spreadActive}
         />
@@ -861,7 +860,6 @@ export function GraphBoardSection({
               theme={theme}
               loading={graphLoading}
               accessHighlightId={accessHighlightId}
-              annotationsHidden={boardEclipsed}
               annotationsHidden={boardEclipsed}
               layoutFrozen={layoutFrozen}
               spreadActive={layoutSpread}
