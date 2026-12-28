@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, isAbortError } from '../api/client'
+import { clearIdTitleCache } from '../lib/idTitles'
 
 export type ApiDataState<T> =
   | { status: 'idle' }
@@ -50,5 +51,14 @@ export function useApiData<T>(
     }
   }, [key, enabled, token])
 
-  return { state, retry: () => setToken((value) => value + 1) }
+  return {
+    state,
+    retry: () => {
+      // Retry is the funnel for explicit refreshes and for the refetch
+      // every screen triggers after a save, so a renamed record's title
+      // cannot stay stale in mounted title lists.
+      clearIdTitleCache()
+      setToken((value) => value + 1)
+    },
+  }
 }

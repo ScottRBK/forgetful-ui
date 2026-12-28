@@ -118,6 +118,12 @@ export interface EntitiesRoute {
   q: string | null
 }
 
+export interface SessionsRoute {
+  kind: 'sessions'
+  sessionId: number | null
+  page: number
+}
+
 export interface TimelineRoute {
   kind: 'timeline'
   page: number
@@ -141,6 +147,7 @@ export type AppRoute =
   | FilesRoute
   | SkillsRoute
   | EntitiesRoute
+  | SessionsRoute
   | TimelineRoute
   | UnknownRoute
 
@@ -434,6 +441,15 @@ export function parseRoute(hash: string): AppRoute {
     }
   }
 
+  if (first === 'sessions' && segments.length <= 2) {
+    const params = paramsOf(query)
+    return {
+      kind: 'sessions',
+      sessionId: segments[1] ? optionalPositiveInt(segments[1]) : null,
+      page: positiveInt(params.get('page'), 1),
+    }
+  }
+
   if (first === 'timeline' && segments.length === 1) {
     const params = paramsOf(query)
     return {
@@ -644,6 +660,13 @@ export function timelineHref(params: {
     action: params.action ?? null,
   })
   return `#/timeline${query}`
+}
+
+export function sessionsHref(params: { sessionId?: number | null; page?: number } = {}): string {
+  const sessionId = params.sessionId ?? null
+  const page = params.page ?? 1
+  const query = queryString({ page: page > 1 ? page : null })
+  return sessionId === null ? `#/sessions${query}` : `#/sessions/${sessionId}${query}`
 }
 
 export function navigate(href: string): void {
